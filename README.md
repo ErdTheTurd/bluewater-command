@@ -14,7 +14,9 @@ npm run dev
 - **WASD** helm · **Mouse** aim · **Click / Space** fire
 - **Tab** / **Shift+Tab** next friendly unit
 - **1-9** jump to group · **Ctrl/Cmd+1-9** bind current unit
-- **Shift** boost (jets) · **M** map · **Esc** pause
+- **/** or **Enter** local command bar · **Shift** boost (jets) · **M** map · **Esc** pause
+
+Local slash commands (`/help` for the list) cover god mode, shop coins, warp, fleet escorts, weather, mines, boss strike group, and more. World-changing commands go through the sim as deterministic `WorldCmd`s for a future host path. Online multiplayer is still planned separately.
 
 ## Scripts
 

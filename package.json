@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "build:preview": "tsc && vite build --base ./ --outDir preview",
     "preview": "vite preview",
-    "test": "tsx tests/sim.test.ts",
+    "test": "tsx tests/sim.test.ts && tsx tests/commands.test.ts",
     "test:smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {

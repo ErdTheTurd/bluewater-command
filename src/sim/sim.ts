@@ -8,12 +8,11 @@ import {
   MAP_H,
   MAP_W,
   TICK_HZ,
-  UNIT_STATS,
   WIN_SHARE,
 } from './constants';
 import { clampCommand, emptyCommand } from './commands';
 import { buildTheater, isLandKind, landAt } from './map';
-import { dist } from './math';
+import { angleDiff, clamp, dist } from './math';
 import { Rng } from './rng';
 import { tickAi } from './ai';
 import { checkVictory, countOwned, tickTerritory } from './territory';
@@ -34,11 +33,19 @@ import type {
   FactionId,
   UnitCommand,
   UnitKind,
+  WorldCmd,
   WorldConfig,
   WorldState,
 } from './types';
+import { damageUnit } from './powers/damage';
+import { loadCoins } from './powers/coins';
+import { loadNextChallengeIds } from './powers/challenges';
+import { applyWorldCmd } from './powers/worldCmd';
+import { autodriveCommand, stepPowers } from './powers/step';
+import { effectiveStats, GOD_AURA_RADIUS } from './powers/stats';
 
 export { TICK_HZ, DT, MAP_W, MAP_H };
+export { applyWorldCmd, GOD_AURA_RADIUS };
 
 export function createWorld(
   seed: number,
@@ -114,6 +121,10 @@ export function createWorld(
     ensureStarterAssets(territories, ownership, f as FactionId, rng);
   }
 
+  const coins = typeof localStorage !== 'undefined' ? loadCoins() : { homing: 0, pathing: false };
+  const challengeIds =
+    typeof localStorage !== 'undefined' ? loadNextChallengeIds() : ['gun3', 'sup8', 'survive120'];
+
   const world: WorldState = {
     config,
     tick: 0,
@@ -129,6 +140,8 @@ export function createWorld(
     projectiles: [],
     effects: [],
     events: [],
+    queuedEvents: [],
+    pendingTeleports: [],
     playerFaction: 0,
     controlId: 0,
     strategicView: false,
@@ -136,6 +149,24 @@ export function createWorld(
     incomeTimer: INCOME_INTERVAL * 0.5,
     message: 'Map is live. Take the ports.',
     messageT: 4,
+    weather: 'calm',
+    wind: {
+      angle: rng.range(0, Math.PI * 2),
+      targetAngle: rng.range(0, Math.PI * 2),
+      strength: 1,
+      shiftTimer: 30,
+      fast: 0,
+    },
+    whirlpools: [],
+    mines: [],
+    escorts: [],
+    supplies: [],
+    boss: null,
+    shopHoming: coins.homing ?? 0,
+    shopPathing: !!coins.pathing,
+    challengeIds,
+    supplyTimer: 4,
+    upgradeTimer: 35 + rng.range(0, 20),
   };
 
   // Spawn starting fleets
@@ -264,11 +295,24 @@ export function rngFromWorld(world: WorldState): Rng {
   return new Rng(world.rngSeed);
 }
 
+/** Queue a deterministic world command to apply at the start of the next step. */
+const pendingCmds: Array<{ unitId: number; cmd: WorldCmd }> = [];
+
+export function queueWorldCmd(unitId: number, cmd: WorldCmd): void {
+  pendingCmds.push({ unitId, cmd });
+}
+
 export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): void {
   if (world.phase !== 'playing') return;
 
   const rng = new Rng(world.rngSeed);
   world.events.length = 0;
+
+  // Host-style: apply world commands before unit movement
+  while (pendingCmds.length) {
+    const c = pendingCmds.shift()!;
+    applyWorldCmd(world, c.unitId, c.cmd, rng);
+  }
 
   // Player jump / control
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(world.controlId);
@@ -329,12 +373,27 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
 
   const playerUnit = world.units.find((u) => u.id === world.controlId && u.alive);
   if (playerUnit) {
-    cmd = { ...cmd, unitId: playerUnit.id };
+    const auto = autodriveCommand(world, playerUnit);
+    if (auto) {
+      cmd = {
+        ...cmd,
+        unitId: playerUnit.id,
+        throttle: auto.throttle,
+        steer: auto.steer,
+        aimX: auto.aimX,
+        aimY: auto.aimY,
+        fire: auto.fire || cmd.fire,
+      };
+    } else {
+      cmd = { ...cmd, unitId: playerUnit.id };
+    }
     applyUnitCommand(world, playerUnit, cmd);
     if (cmd.fire) tryFire(world, playerUnit, cmd.aimX, cmd.aimY);
   }
 
   tickAi(world, rng, (u, c) => {
+    if (u.ghost) return;
+    if (u.freezeTimer > 0) return;
     applyUnitCommand(world, u, c);
   });
 
@@ -342,6 +401,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
   tickSupply(world);
   tickLandings(world, rng);
   tickProjectiles(world, rng);
+  stepPowers(world, rng);
   tickEffects(world);
   tickTerritory(world, rng);
   checkVictory(world);
@@ -355,9 +415,54 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
 
 function tickProjectiles(world: WorldState, rng: Rng): void {
   for (const p of world.projectiles) {
+    // Homing steer
+    if (p.homing && p.targetId) {
+      const t = world.units.find((u) => u.id === p.targetId && u.alive && !u.ghost);
+      if (t) {
+        const want = Math.atan2(t.y - p.y, t.x - p.x);
+        const cur = Math.atan2(p.vy, p.vx);
+        let da = angleDiff(cur, want);
+        da = clamp(da, -p.turnRate * DT, p.turnRate * DT);
+        const sp = Math.hypot(p.vx, p.vy) || 1;
+        const na = cur + da;
+        p.vx = Math.cos(na) * sp;
+        p.vy = Math.sin(na) * sp;
+      }
+    }
+    // Path around islands: soft push when heading into land
+    if (p.pathing && landAt(world.territories, p.x + p.vx * DT * 3, p.y + p.vy * DT * 3)) {
+      const a = Math.atan2(p.vy, p.vx) + 0.7;
+      const sp = Math.hypot(p.vx, p.vy) || 1;
+      p.vx = Math.cos(a) * sp;
+      p.vy = Math.sin(a) * sp;
+    }
+
     p.x += p.vx * DT;
     p.y += p.vy * DT;
     p.life -= DT;
+
+    if (p.kind === 'icbm' && p.life <= 0.05) {
+      const blast = p.blast || 90;
+      world.effects.push({
+        id: world.nextId++,
+        kind: 'explosion',
+        x: p.x,
+        y: p.y,
+        angle: 0,
+        life: 1.1,
+        maxLife: 1.1,
+        scale: 2.2,
+        faction: p.faction,
+      });
+      for (const u of world.units) {
+        if (!u.alive || u.isEscort) continue;
+        if (dist(p.x, p.y, u.x, u.y) > blast) continue;
+        damageUnit(world, u, p.damage, p.ownerId, 5, rng);
+      }
+      p.life = 0;
+      continue;
+    }
+
     if (p.life <= 0) {
       world.effects.push({
         id: world.nextId++,
@@ -367,17 +472,21 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
         angle: rng.range(0, Math.PI * 2),
         life: 0.7,
         maxLife: 0.7,
-        scale: p.kind === 'missile' ? 0.8 : 1.2,
+        scale: p.kind === 'missile' || p.kind === 'homing' ? 0.8 : 1.2,
         faction: p.faction,
       });
       continue;
     }
 
     for (const u of world.units) {
-      if (!u.alive || u.faction === p.faction) continue;
-      const r = UNIT_STATS[u.kind].radius + 6;
-      if (dist(p.x, p.y, u.x, u.y) < r) {
-        u.hp -= p.damage;
+      if (!u.alive || u.isEscort) continue;
+      const st = effectiveStats(u, world.shopHoming, world.shopPathing);
+      const r = st.radius + 6;
+      if (dist(p.x, p.y, u.x, u.y) >= r) continue;
+      const weapon = p.kind === 'homing' || p.kind === 'missile' ? 2 : 1;
+      const before = u.hp;
+      damageUnit(world, u, p.damage, p.ownerId, weapon, rng);
+      if (u.hp < before || !u.alive) {
         p.life = 0;
         world.effects.push({
           id: world.nextId++,
@@ -390,81 +499,11 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
           scale: 1.2,
           faction: p.faction,
         });
-        world.events.push({
-          type: 'hit',
-          x: u.x,
-          y: u.y,
-          unitId: u.id,
-          otherId: p.ownerId,
-          faction: p.faction,
-          value: p.damage,
-        });
-        if (u.hp <= 0) {
-          u.alive = false;
-          u.hp = 0;
-          const big = UNIT_STATS[u.kind].radius / 24;
-          world.effects.push({
-            id: world.nextId++,
-            kind: 'explosion',
-            x: u.x,
-            y: u.y,
-            angle: rng.range(0, Math.PI * 2),
-            life: 0.9,
-            maxLife: 0.9,
-            scale: Math.max(0.9, big),
-            faction: u.faction,
-          });
-          for (let k = 0; k < 2; k++) {
-            world.effects.push({
-              id: world.nextId++,
-              kind: 'smoke',
-              x: u.x + rng.range(-8, 8) * big,
-              y: u.y + rng.range(-8, 8) * big,
-              angle: rng.range(0, Math.PI * 2),
-              life: 3 + k * 0.8,
-              maxLife: 3 + k * 0.8,
-              scale: Math.max(1, big) * (1 + k * 0.4),
-              faction: u.faction,
-            });
-          }
-          world.effects.push({
-            id: world.nextId++,
-            kind: 'scorch',
-            x: u.x,
-            y: u.y,
-            angle: rng.range(0, Math.PI * 2),
-            life: 14,
-            maxLife: 14,
-            scale: Math.max(1, big),
-            faction: u.faction,
-          });
-          world.events.push({
-            type: 'kill',
-            x: u.x,
-            y: u.y,
-            unitId: u.id,
-            otherId: p.ownerId,
-            faction: p.faction,
-          });
-          const killer = world.units.find((x) => x.id === p.ownerId);
-          const victimName = u.name;
-          if (killer && killer.faction === world.playerFaction) {
-            world.message =
-              u.branch === 'sea'
-                ? `${victimName} sunk.`
-                : u.branch === 'air'
-                  ? `${victimName} down.`
-                  : `${victimName} knocked out.`;
-            world.messageT = 2.5;
-          }
-        }
         break;
       }
     }
   }
   world.projectiles = world.projectiles.filter((p) => p.life > 0);
-  world.units = world.units.filter((u) => u.alive || world.tick % 120 !== 0);
-  // Keep dead units briefly? Filter dead for gameplay cleanliness
   world.units = world.units.filter((u) => u.alive);
 }
 

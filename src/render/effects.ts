@@ -160,6 +160,33 @@ export function drawEffect(ctx: CanvasRenderingContext2D, e: Effect): void {
     }
     case 'scorch':
       break;
+    case 'ring':
+    case 'teleport': {
+      const a = (1 - t) * 0.85;
+      const r = (18 + t * 54) * s;
+      ctx.strokeStyle = `rgba(245,165,36,${a})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, r, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(230,235,239,${a * 0.45})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, r * 0.62, 0, TAU);
+      ctx.stroke();
+      break;
+    }
+    case 'nuke': {
+      const a = Math.min(1, t * 3) * (1 - t);
+      puff(ctx, e.x, e.y, 40 * s * (0.4 + t), '255,180,60', a * 0.5);
+      ctx.strokeStyle = `rgba(255,210,120,${a})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, 20 + t * 70 * s, 0, TAU);
+      ctx.stroke();
+      break;
+    }
+    case 'aura':
+      break;
   }
 }
 
@@ -168,7 +195,23 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile): vo
   const sp = Math.hypot(p.vx, p.vy) || 1;
   const nx = p.vx / sp;
   const ny = p.vy / sp;
-  if (p.kind === 'missile') {
+  if (p.kind === 'icbm') {
+    ctx.fillStyle = 'rgba(255,200,80,0.9)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, TAU);
+    ctx.fill();
+    const g = ctx.createLinearGradient(p.x, p.y, p.x, p.y - 40);
+    g.addColorStop(0, 'rgba(255,180,60,0.7)');
+    g.addColorStop(1, 'rgba(255,180,60,0)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x, p.y - 40);
+    ctx.stroke();
+    return;
+  }
+  if (p.kind === 'missile' || p.kind === 'homing') {
     const g = ctx.createLinearGradient(p.x, p.y, p.x - nx * 34, p.y - ny * 34);
     g.addColorStop(0, 'rgba(240,244,246,0.75)');
     g.addColorStop(1, 'rgba(240,244,246,0)');

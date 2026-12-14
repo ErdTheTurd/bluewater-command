@@ -8,5 +8,9 @@ interface Window {
     ready: () => boolean;
     camera: () => import('./render/camera').Camera;
     focus: (x: number, y: number, zoom?: number) => void;
+    cmd?: (raw: string) => unknown;
+    openCmd?: () => void;
+    openShop?: () => void;
+    openHelp?: () => void;
   };
 }
