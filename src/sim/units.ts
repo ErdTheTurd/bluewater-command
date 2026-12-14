@@ -3,6 +3,9 @@ import { angleDiff, clamp, dist, normAngle } from './math';
 import { clampToMap, landAt, nearestShore } from './map';
 import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
+import { fireEscortVolley } from './powers/escorts';
+import { sparedByOwner } from './powers/spare';
+import { effectiveStats } from './powers/stats';
 
 export function createUnit(
   world: WorldState,
@@ -41,20 +44,41 @@ export function createUnit(
     alive: true,
     controlLock: 0,
     name,
+    godMode: false,
+    angel: false,
+    ghost: false,
+    friendly: false,
+    cmdMagnet: false,
+    fleetOn: false,
+    autoDrive: false,
+    cmdSpeed: 1,
+    cmdSize: 1,
+    gunsOverride: 0,
+    freezeTimer: 0,
+    invuln: 0,
+    nukeReadyAt: 0,
+    mineReadyAt: 0,
+    swapReadyAt: 0,
+    sinceHit: 99,
+    isBoss: false,
+    isEscort: false,
   };
 }
 
 /**
  * Keep ships in water (hull margin so bows don't park on the beach) and tanks
- * on land. Jets ignore terrain. Landward velocity is stripped so units slide
- * along the shoreline instead of bouncing, tunneling, or getting stuck inland.
+ * on land. Jets ignore terrain. Ghost ships pass through. Landward velocity is
+ * stripped so units slide along the shoreline instead of bouncing or tunneling.
  */
 function applyTerrainConstraints(world: WorldState, u: UnitState): void {
+  if (u.ghost) return;
   if (u.branch === 'air') return;
 
   if (u.branch === 'sea') {
     // Docks sit ~80u offshore; a radius-scaled margin still lets ships kiss the pier.
-    const margin = Math.max(12, UNIT_STATS[u.kind].radius * 0.55);
+    // /size grows the hull, so the beach clearance must grow with it.
+    const scale = Math.max(0.35, u.cmdSize || 1);
+    const margin = Math.max(12, UNIT_STATS[u.kind].radius * scale * 0.55);
     resolveSeaUnit(world, u, margin);
     return;
   }
@@ -69,10 +93,11 @@ function applyTerrainConstraints(world: WorldState, u: UnitState): void {
 /** Push a sea unit into open water and kill the landward velocity component. */
 function resolveSeaUnit(world: WorldState, u: UnitState, margin: number): void {
   const stats = UNIT_STATS[u.kind];
+  const scale = Math.max(0.35, u.cmdSize || 1);
   const ca = Math.cos(u.angle);
   const sa = Math.sin(u.angle);
   // Center + bow/stern so long hulls cannot pivot onto the beach.
-  const span = stats.length * 0.38;
+  const span = stats.length * scale * 0.38;
 
   for (let iter = 0; iter < 5; iter++) {
     const pts = [
@@ -162,6 +187,16 @@ function resolveLandUnit(world: WorldState, u: UnitState): boolean {
 
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
   if (!u.alive) return;
+  if (u.invuln > 0) u.invuln = Math.max(0, u.invuln - DT);
+  if (u.freezeTimer > 0) {
+    u.freezeTimer = Math.max(0, u.freezeTimer - DT);
+    u.vx *= 0.9;
+    u.vy *= 0.9;
+    u.x += u.vx * DT;
+    u.y += u.vy * DT;
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    return;
+  }
   // controlLock must tick even while blocking input — otherwise a jump permanently
   // freezes helm and reload (early return used to skip the decrements below).
   if (u.controlLock > 0) {
@@ -175,7 +210,7 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
     applyTerrainConstraints(world, u);
     return;
   }
-  const stats = UNIT_STATS[u.kind];
+  const stats = effectiveStats(u, world.shopHoming, world.shopPathing);
 
   // Movement by branch
   if (u.branch === 'sea') {
@@ -187,8 +222,8 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
     u.angle = normAngle(u.angle + steer * stats.turnRate * turnScale * DT);
     const ax = Math.cos(u.angle) * stats.accel * throttle;
     const ay = Math.sin(u.angle) * stats.accel * throttle;
-    u.vx = (u.vx + ax * DT) * stats.drag;
-    u.vy = (u.vy + ay * DT) * stats.drag;
+    u.vx = (u.vx + ax * DT) * UNIT_STATS[u.kind].drag;
+    u.vy = (u.vy + ay * DT) * UNIT_STATS[u.kind].drag;
     const sp = Math.hypot(u.vx, u.vy);
     if (sp > stats.maxSpeed) {
       u.vx = (u.vx / sp) * stats.maxSpeed;
@@ -202,7 +237,7 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
     u.angle = normAngle(u.angle + steer * stats.turnRate * (cmd.secondary ? 1.25 : 1) * DT);
     const targetSp = stats.maxSpeed * throttle * afterburner;
     const cur = Math.hypot(u.vx, u.vy);
-    const next = cur + (targetSp - cur) * (1 - Math.pow(stats.drag, 60 * DT));
+    const next = cur + (targetSp - cur) * (1 - Math.pow(UNIT_STATS[u.kind].drag, 60 * DT));
     u.vx = Math.cos(u.angle) * next;
     u.vy = Math.sin(u.angle) * next;
     u.fuel = Math.max(0, u.fuel - DT * (cmd.secondary ? 2.2 : 1));
@@ -213,8 +248,8 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
     u.angle = normAngle(u.angle + steer * stats.turnRate * DT);
     const ax = Math.cos(u.angle) * stats.accel * throttle;
     const ay = Math.sin(u.angle) * stats.accel * throttle;
-    u.vx = (u.vx + ax * DT) * stats.drag;
-    u.vy = (u.vy + ay * DT) * stats.drag;
+    u.vx = (u.vx + ax * DT) * UNIT_STATS[u.kind].drag;
+    u.vy = (u.vy + ay * DT) * UNIT_STATS[u.kind].drag;
     const sp = Math.hypot(u.vx, u.vy);
     if (sp > stats.maxSpeed) {
       u.vx = (u.vx / sp) * stats.maxSpeed;
@@ -243,8 +278,8 @@ export function tryFire(
   aimX: number,
   aimY: number,
 ): boolean {
-  if (!u.alive || u.reload > 0 || u.ammo < 1) return false;
-  const stats = UNIT_STATS[u.kind];
+  if (!u.alive || u.reload > 0 || u.ammo < 1 || u.freezeTimer > 0) return false;
+  const stats = effectiveStats(u, world.shopHoming, world.shopPathing);
   const ang =
     u.branch === 'land'
       ? u.turret
@@ -256,32 +291,56 @@ export function tryFire(
   if (u.branch === 'sea') {
     const bearing = angleDiff(u.angle, ang);
     if (Math.abs(bearing) > 1.35 && u.kind !== 'carrier') {
-      // still allow but with facing preference — fire along aim if within hemisphere
       if (Math.abs(bearing) > 2.2) return false;
     }
   }
 
-  const d = dist(u.x, u.y, aimX, aimY);
-  if (d > stats.fireRange * 1.15 && u.branch !== 'air') {
-    // Fire along facing if aim out of range
+  const speed = stats.projectileSpeed;
+  const baseKind =
+    u.branch === 'air' ? 'missile' : u.branch === 'land' ? 'cannon' : 'shell';
+  const useHoming = stats.homing && (u.godMode || u.angel || u.branch === 'air' || u.branch === 'sea');
+  const guns = Math.max(1, stats.guns);
+  const spread = guns > 1 ? 0.08 : 0;
+
+  let targetId = 0;
+  if (useHoming) {
+    let best: UnitState | null = null;
+    let bestD = stats.homingRange || stats.fireRange;
+    for (const o of world.units) {
+      if (!o.alive || o.isEscort) continue;
+      if (sparedByOwner(world, u.id, o)) continue;
+      if (o.faction === u.faction) continue;
+      if (o.ghost) continue;
+      const d = dist(u.x, u.y, o.x, o.y);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    targetId = best?.id ?? 0;
   }
 
-  const speed = stats.projectileSpeed;
-  const kind =
-    u.branch === 'air' ? 'missile' : u.branch === 'land' ? 'cannon' : 'shell';
-
-  world.projectiles.push({
-    id: world.nextId++,
-    ownerId: u.id,
-    faction: u.faction,
-    x: u.x + Math.cos(ang) * (stats.radius + 6),
-    y: u.y + Math.sin(ang) * (stats.radius + 6),
-    vx: Math.cos(ang) * speed + u.vx * 0.2,
-    vy: Math.sin(ang) * speed + u.vy * 0.2,
-    life: stats.projectileLife,
-    damage: stats.fireDamage,
-    kind,
-  });
+  for (let i = 0; i < guns; i++) {
+    const frac = guns === 1 ? 0 : i / (guns - 1) - 0.5;
+    const shotAng = ang + frac * spread * guns;
+    world.projectiles.push({
+      id: world.nextId++,
+      ownerId: u.id,
+      faction: u.faction,
+      x: u.x + Math.cos(shotAng) * (stats.radius + 6),
+      y: u.y + Math.sin(shotAng) * (stats.radius + 6),
+      vx: Math.cos(shotAng) * speed + u.vx * 0.2,
+      vy: Math.sin(shotAng) * speed + u.vy * 0.2,
+      life: stats.projectileLife,
+      damage: stats.fireDamage / Math.sqrt(guns),
+      kind: useHoming ? 'homing' : baseKind,
+      homing: useHoming,
+      pathing: stats.pathing,
+      turnRate: stats.homingTurn,
+      targetId,
+      blast: 0,
+    });
+  }
 
   world.effects.push({
     id: world.nextId++,
@@ -303,8 +362,11 @@ export function tryFire(
     faction: u.faction,
   });
 
+  if (u.fleetOn) fireEscortVolley(world, u, aimX, aimY, stats.fireDamage);
+
   u.reload = stats.fireCooldown;
-  u.ammo -= 1;
+  u.ammo -= u.godMode ? 0 : 1;
+  if (u.godMode) u.ammo = Math.max(u.ammo, u.maxAmmo);
   return true;
 }
 
@@ -333,7 +395,7 @@ export function nearestEnemy(
   let best: UnitState | null = null;
   let bestD = maxRange;
   for (const o of world.units) {
-    if (!o.alive || o.faction === u.faction) continue;
+    if (!o.alive || o.faction === u.faction || o.ghost || o.isEscort) continue;
     const d = dist(u.x, u.y, o.x, o.y);
     if (d < bestD) {
       bestD = d;
@@ -344,12 +406,26 @@ export function nearestEnemy(
 }
 
 
+/** Distance to the nearest shoreline; negative when the point is inland. */
+export function shoreClearance(world: WorldState, x: number, y: number): number {
+  let best = Infinity;
+  for (const t of world.territories) {
+    if (t.kind === 'sea') continue;
+    const shore = nearestShore(t.poly, x, y);
+    if (shore.inside) return -shore.depth;
+    if (shore.depth < best) best = shore.depth;
+  }
+  return best === Infinity ? 9999 : best;
+}
+
 /** True when a unit of this branch may stand at the point. */
 export function validSpot(world: WorldState, branch: UnitState['branch'], x: number, y: number): boolean {
   if (x < 60 || y < 60 || x > world.config.mapWidth - 60 || y > world.config.mapHeight - 60) return false;
   if (branch === 'air') return true;
   const onLand = landAt(world.territories, x, y) !== null;
-  return branch === 'land' ? onLand : !onLand;
+  if (branch === 'land') return onLand;
+  // Sea: open water with beach clearance so hulls (and teleports) never spawn ashore.
+  return !onLand && shoreClearance(world, x, y) >= 14;
 }
 
 /**
@@ -391,12 +467,12 @@ export function separateUnits(world: WorldState): void {
   const us = world.units;
   for (let i = 0; i < us.length; i++) {
     const a = us[i]!;
-    if (!a.alive) continue;
-    const ra = UNIT_STATS[a.kind].radius;
+    if (!a.alive || a.ghost) continue;
+    const ra = UNIT_STATS[a.kind].radius * (a.cmdSize || 1);
     for (let j = i + 1; j < us.length; j++) {
       const b = us[j]!;
-      if (!b.alive || b.branch !== a.branch) continue;
-      const minD = (ra + UNIT_STATS[b.kind].radius) * (a.branch === 'air' ? 0.9 : 0.82);
+      if (!b.alive || b.ghost || b.branch !== a.branch) continue;
+      const minD = (ra + UNIT_STATS[b.kind].radius * (b.cmdSize || 1)) * (a.branch === 'air' ? 0.9 : 0.82);
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       if (Math.abs(dx) > minD || Math.abs(dy) > minD) continue;

@@ -15,10 +15,28 @@ import {
   pruneControlGroups,
   type ControlGroups,
 } from './sim/controlGroups';
-import { DT, createWorld, getControlled, stepWorld } from './sim/sim';
+import {
+  challengeById,
+  emptyTrack,
+  makeChallengeProgress,
+  payChallenge,
+  rollNextChallengeIds,
+  tickChallenges,
+  type ChallengeProgress,
+  type ChallengeTrack,
+} from './sim/powers/challenges';
+import { consumeIcbmUse, grantCoins, loadCoins, parseCoinAmount } from './sim/powers/coins';
+import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
+import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
+import { CommandBar } from './ui/commandBar';
+import { mountHelpPanel } from './ui/helpPanel';
 import { mountHud } from './ui/hud';
+import { mountIcbmChart } from './ui/icbmChart';
 import { mountMenu } from './ui/menu';
+import { resolveSlash } from './ui/runCommand';
+import { mountShop } from './ui/shop';
+import { mountTpChart } from './ui/tpChart';
 
 async function loadFonts(): Promise<void> {
   if (!('fonts' in document)) return;
@@ -64,7 +82,15 @@ function main(): void {
   let pendingGroupJump = 0;
   let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
+  let challengeList: ChallengeProgress[] = [];
+  let challengeTrack: ChallengeTrack = emptyTrack();
   const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
+  const shop = mountShop(uiRoot);
+  const help = mountHelpPanel(uiRoot);
+  const tpChart = mountTpChart(uiRoot);
+  const icbmChart = mountIcbmChart(uiRoot);
+  const cmdBar = new CommandBar(uiRoot);
 
   const menu = mountMenu(uiRoot, quality.level, {
     onStart: (diff) => startGame(diff),
@@ -73,6 +99,7 @@ function main(): void {
       clearSpriteCache();
       resizeRenderer(rc);
     },
+    onShop: () => shop.open(),
   });
   menu.setProgress(0);
 
@@ -96,6 +123,139 @@ function main(): void {
     paused = !paused;
     hud.setPaused(paused);
   };
+  hud.onCommand = () => openCommand('/');
+
+  shop.onChange = (s) => {
+    if (world) {
+      world.shopHoming = s.homing;
+      world.shopPathing = s.pathing;
+    }
+  };
+
+  help.onPick = (fill) => {
+    cmdBar.fill(fill);
+  };
+
+  tpChart.onPick = (x, y) => {
+    const u = world && getControlled(world);
+    if (!u) return;
+    queueWorldCmd(u.id, { k: 'tp', x, y });
+    if (world) {
+      world.message = 'Warping';
+      world.messageT = 1.4;
+    }
+  };
+  tpChart.onLeader = () => {
+    const u = world && getControlled(world);
+    if (!u) return;
+    queueWorldCmd(u.id, { k: 'tpLeader' });
+  };
+
+  icbmChart.onLaunch = (targetId) => {
+    const u = world && getControlled(world);
+    if (!u || !world) return;
+    if (!u.godMode) {
+      if (!consumeIcbmUse()) {
+        world.message = 'No ICBM uses';
+        world.messageT = 1.8;
+        return;
+      }
+    }
+    queueWorldCmd(u.id, { k: 'icbm', targetId });
+  };
+
+  cmdBar.onOpenChange = (open) => {
+    document.body.classList.toggle('cmd-open', open);
+  };
+  cmdBar.onNotice = (msg) => {
+    if (world) {
+      world.message = msg;
+      world.messageT = 2;
+    }
+  };
+  cmdBar.onHelp = () => help.open();
+  cmdBar.onDeposit = (text) => {
+    const amount = parseCoinAmount(text);
+    if (amount === null) return { ok: false, message: 'Bad amount' };
+    grantCoins(amount);
+    return { ok: true, message: 'Coins +' + amount };
+  };
+  cmdBar.onMultiplier = (kind, text) => {
+    const p = parseMultiplierText(text, kind);
+    if (p.kind !== 'value') return { ok: false, message: 'Bad value' };
+    const u = world && getControlled(world);
+    if (!u) return { ok: false, message: 'No unit' };
+    queueWorldCmd(u.id, kind === 'speed' ? { k: 'speed', v: p.value } : { k: 'size', v: p.value });
+    return { ok: true, message: kind === 'speed' ? 'Speed set' : 'Size set' };
+  };
+  cmdBar.onPromptSubmit = (mode, text) => {
+    const u = world && getControlled(world);
+    if (!u) return { ok: false, message: 'No unit' };
+    if (mode === 'guns') {
+      const n = parseGunsCount(text);
+      if (n === null) return { ok: false, message: '1-20 or reset' };
+      queueWorldCmd(u.id, { k: 'guns', n });
+      return { ok: true, message: n ? n + ' guns' : 'Guns reset' };
+    }
+    const w = parseWeather(text);
+    if (!w) return { ok: false, message: 'calm, storm, or whirlpool' };
+    queueWorldCmd(u.id, { k: 'weather', kind: w });
+    return { ok: true, message: 'Weather set' };
+  };
+  cmdBar.onCommand = (cmd, args) => {
+    const u = world && getControlled(world);
+    const flags = {
+      god: !!u?.godMode,
+      angel: !!u?.angel,
+      ghost: !!u?.ghost,
+      friendly: !!u?.friendly,
+      autoDrive: !!u?.autoDrive,
+      magnet: !!u?.cmdMagnet,
+      fleet: !!u?.fleetOn,
+    };
+    const action = resolveSlash(cmd, args, flags);
+    if (action.kind === 'help') return { ok: true, message: '', prompt: 'help' };
+    if (action.kind === 'prompt') return action.res;
+    if (action.kind === 'openTp') {
+      if (!world) return { ok: false, message: 'No match' };
+      tpChart.open(world);
+      return { ok: true, message: 'Chart open' };
+    }
+    if (action.kind === 'openIcbm') {
+      if (!world || !u) return { ok: false, message: 'No match' };
+      const save = loadCoins();
+      if (!u.godMode && save.icbmUses < 1) return { ok: false, message: 'Buy ICBMs in shop' };
+      icbmChart.open(world, save.icbmUses, !!u.godMode);
+      return { ok: true, message: 'Strike chart' };
+    }
+    if (action.kind === 'world') {
+      if (!u) return { ok: false, message: 'No unit' };
+      queueWorldCmd(u.id, action.cmd);
+      return action.res;
+    }
+    return action.res;
+  };
+
+  function openCommand(prefill = '/'): void {
+    if (help.isOpen()) help.close();
+    if (shop.isOpen()) shop.close();
+    cmdBar.open(prefill);
+  }
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (cmdBar.isOpen() || help.isOpen() || shop.isOpen() || tpChart.isOpen() || icbmChart.isOpen()) return;
+      if (e.key === '/' || (e.key === 'Enter' && running && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        e.preventDefault();
+        openCommand(e.key === '/' ? '/' : '/');
+      }
+    },
+    true,
+  );
+
+  const menuCmd = document.getElementById('btn-menu-cmd');
+  menuCmd?.addEventListener('click', () => openCommand('/'));
 
   input.attach();
 
@@ -122,8 +282,12 @@ function main(): void {
     clearTrails();
     const seed = (Math.random() * 0xffffffff) >>> 0;
     world = createWorld(seed, difficulty);
+    const coins = loadCoins();
+    world.shopHoming = coins.homing;
+    world.shopPathing = coins.pathing;
+    challengeList = makeChallengeProgress(world.challengeIds);
+    challengeTrack = emptyTrack();
     groups = fillDefaultGroups(world);
-    // Drop any digit presses that queued while the menu was up.
     input.consumeGroupAssign();
     input.consumeGroupSelect();
     pendingGroupJump = 0;
@@ -137,6 +301,7 @@ function main(): void {
     menu.setVisible(false);
     hud.root.classList.remove('hidden');
     hud.setPaused(false);
+    updateChallengeHud();
     const u = getControlled(world);
     const z = tacticalZoom(rc.w, rc.h);
     cam.zoom = cam.targetZoom = z;
@@ -152,11 +317,50 @@ function main(): void {
     world = null;
     groups = emptyControlGroups();
     pendingGroupJump = 0;
+    rollNextChallengeIds();
     document.body.classList.remove('map-open');
     hud.root.classList.add('hidden');
     hud.setPaused(false);
+    cmdBar.close();
+    help.close();
+    tpChart.close();
+    icbmChart.close();
     menu.setVisible(true);
     newDemo();
+  }
+
+  function updateChallengeHud(): void {
+    hud.setChallenges(
+      challengeList.map((c) => {
+        const def = challengeById(c.id)!;
+        return {
+          text: def.text,
+          done: c.done,
+          progress: c.done ? 'Done' : `${Math.floor(c.progress)}/${def.target}`,
+        };
+      }),
+    );
+  }
+
+  function updateChips(): void {
+    const u = world && getControlled(world);
+    if (!u) {
+      hud.setChips([]);
+      return;
+    }
+    const chips: string[] = [];
+    if (u.godMode) chips.push('God');
+    if (u.angel) chips.push('Angel');
+    if (u.ghost) chips.push('Ghost');
+    if (u.friendly) chips.push('Friendly');
+    if (u.autoDrive) chips.push('Auto');
+    if (u.cmdMagnet) chips.push('Magnet');
+    if (u.fleetOn) chips.push('Fleet');
+    if (u.cmdSpeed !== 1) chips.push(u.cmdSpeed + 'x');
+    if (u.cmdSize !== 1) chips.push('Sz ' + u.cmdSize);
+    if (u.gunsOverride) chips.push(u.gunsOverride + ' guns');
+    if (world?.weather !== 'calm') chips.push(world!.weather);
+    hud.setChips(chips);
   }
 
   function bindOrSelectGroup(slot: number, assign: boolean): void {
@@ -197,6 +401,14 @@ function main(): void {
       demoPickT = 1e9;
       freeCam = true;
     },
+    cmd: (raw: string) => {
+      const text = raw.trim().replace(/^\/+/, '');
+      const [c = '', ...a] = text.toLowerCase().split(/\s+/);
+      return cmdBar.onCommand?.(c, a);
+    },
+    openCmd: () => openCommand('/'),
+    openShop: () => shop.open(),
+    openHelp: () => help.open(),
   };
 
   function handleEvents(w: WorldState): void {
@@ -212,7 +424,9 @@ function main(): void {
         if (ev.otherId === w.controlId) addShake(cam, 3);
         else if (near < 260) addShake(cam, 0.7);
       } else if (ev.type === 'kill') {
-        if (running && ev.faction === w.playerFaction) hud.kills += 1;
+        if (running && ev.faction === w.playerFaction) {
+          hud.kills += 1;
+        }
         if (near < 700) addShake(cam, near < 220 ? 5 : 2.4);
       } else if (ev.type === 'capture') {
         if (running) sfx.capture();
@@ -221,6 +435,20 @@ function main(): void {
       } else if (ev.type === 'splash') {
         if (running) sfx.splash();
       }
+    }
+
+    if (running && world === w) {
+      const done = tickChallenges(w, challengeTrack, challengeList, w.events);
+      for (const id of done) {
+        const c = challengeList.find((x) => x.id === id);
+        if (c && !c.paid) {
+          c.paid = true;
+          const coins = payChallenge(id);
+          w.message = 'Goal done +' + coins;
+          w.messageT = 2.5;
+        }
+      }
+      if (frameN % 30 === 0) updateChallengeHud();
     }
   }
 
@@ -283,16 +511,18 @@ function main(): void {
     }
 
     if (running && world) {
-      if (input.consumePause() && world.phase === 'playing') {
+      if (!cmdBar.isOpen() && input.consumePause() && world.phase === 'playing') {
         paused = !paused;
         hud.setPaused(paused);
       }
-      if (input.consumeStrategicToggle()) world.strategicView = !world.strategicView;
+      if (!cmdBar.isOpen() && input.consumeStrategicToggle()) world.strategicView = !world.strategicView;
 
-      const assignSlot = input.consumeGroupAssign();
-      if (assignSlot) bindOrSelectGroup(assignSlot, true);
-      const selectSlot = input.consumeGroupSelect();
-      if (selectSlot) bindOrSelectGroup(selectSlot, false);
+      if (!cmdBar.isOpen()) {
+        const assignSlot = input.consumeGroupAssign();
+        if (assignSlot) bindOrSelectGroup(assignSlot, true);
+        const selectSlot = input.consumeGroupSelect();
+        if (selectSlot) bindOrSelectGroup(selectSlot, false);
+      }
 
       const touch = input.touchActive || coarsePointer;
       hud.setTouch(touch);
@@ -302,7 +532,10 @@ function main(): void {
         let steps = 0;
         while (acc >= DT && steps < 5) {
           let cmd: UnitCommand = input.sample(cam, rc.w, rc.h, world.controlId);
-          if (hud.fireHeld) cmd = { ...cmd, fire: true };
+          if (cmdBar.isOpen()) {
+            cmd = { ...cmd, throttle: 0, steer: 0, fire: false, jumpNext: false, jumpPrev: false, jumpId: 0 };
+          }
+          if (hud.fireHeld && !cmdBar.isOpen()) cmd = { ...cmd, fire: true };
           if (pendingJump) {
             cmd = { ...cmd, jumpNext: true };
             pendingJump = false;
@@ -340,12 +573,13 @@ function main(): void {
       updateCamera(cam, rawDt, quality.reducedMotion);
       if (frameN % 20 === 0) rc.avoid = hud.rects();
       renderWorld(rc, world, {
-        aim: touch ? null : input.pointerWorld,
+        aim: touch || cmdBar.isOpen() ? null : input.pointerWorld,
         chrome: true,
         overlays: true,
       });
       hud.update(world, cam, rc.w, rc.h, groups);
       hud.setStick(input.stick, rc.h);
+      if (frameN % 15 === 0) updateChips();
     } else if (getTerrain() && demo) {
       updateDemo(rawDt);
     } else {

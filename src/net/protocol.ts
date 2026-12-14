@@ -171,7 +171,7 @@ const UNIT_KINDS: UnitKind[] = [
   'tank',
 ];
 
-const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb'] as const;
+const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb', 'homing', 'icbm'] as const;
 
 export function unitKindCode(k: UnitKind): number {
   const i = UNIT_KINDS.indexOf(k);

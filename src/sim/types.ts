@@ -85,6 +85,31 @@ export interface UnitState {
   /** Soft stun after jump or landing. */
   controlLock: number;
   name: string;
+  /** Slash-command powers (local / host-applied). */
+  godMode: boolean;
+  angel: boolean;
+  ghost: boolean;
+  friendly: boolean;
+  cmdMagnet: boolean;
+  fleetOn: boolean;
+  autoDrive: boolean;
+  cmdSpeed: number;
+  cmdSize: number;
+  /** 0 = ship default; 1..20 override rounds per salvo. */
+  gunsOverride: number;
+  freezeTimer: number;
+  /** Spawn shield; spared from damage while > 0. */
+  invuln: number;
+  /** Cooldown timestamps (world.time). */
+  nukeReadyAt: number;
+  mineReadyAt: number;
+  swapReadyAt: number;
+  /** Seconds since last hit (angel regen). */
+  sinceHit: number;
+  /** Boss group member. */
+  isBoss: boolean;
+  /** Escort phantom (not a full unit for AI; tracked in world.escorts). */
+  isEscort: boolean;
 }
 
 export type AiMode =
@@ -107,12 +132,29 @@ export interface Projectile {
   vy: number;
   life: number;
   damage: number;
-  kind: 'shell' | 'missile' | 'cannon' | 'bomb';
+  kind: 'shell' | 'missile' | 'cannon' | 'bomb' | 'homing' | 'icbm';
+  /** Homing / pathing. */
+  homing: boolean;
+  pathing: boolean;
+  turnRate: number;
+  targetId: number;
+  blast: number;
 }
 
 export interface Effect {
   id: number;
-  kind: 'splash' | 'muzzle' | 'smoke' | 'scorch' | 'hit' | 'explosion' | 'dust';
+  kind:
+    | 'splash'
+    | 'muzzle'
+    | 'smoke'
+    | 'scorch'
+    | 'hit'
+    | 'explosion'
+    | 'dust'
+    | 'ring'
+    | 'teleport'
+    | 'nuke'
+    | 'aura';
   x: number;
   y: number;
   angle: number;
@@ -121,6 +163,99 @@ export interface Effect {
   scale: number;
   faction: FactionId;
 }
+
+export type WeatherKind = 'calm' | 'storm' | 'whirlpool';
+
+export interface WindState {
+  angle: number;
+  targetAngle: number;
+  strength: number;
+  strengthOverride?: number;
+  shiftTimer: number;
+  fast: number;
+}
+
+export interface Whirlpool {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  spin: number;
+}
+
+export interface Mine {
+  id: number;
+  ownerId: number;
+  faction: FactionId;
+  x: number;
+  y: number;
+  life: number;
+  armed: boolean;
+}
+
+export interface Escort {
+  id: number;
+  ownerId: number;
+  slot: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  bob: number;
+}
+
+export interface SupplyDrop {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'ammo' | 'repair' | 'coins';
+  alive: boolean;
+  value: number;
+}
+
+export interface BossGroup {
+  /** Flagship + escorts. */
+  unitIds: number[];
+  /** When dismissed / sunk. */
+  alive: boolean;
+  /** Auto-spawn fired. */
+  autoSpawned: boolean;
+}
+
+export interface PendingTeleport {
+  unitId: number;
+  x: number;
+  y: number;
+  keepMomentum: boolean;
+}
+
+/** Deterministic world commands (host-authoritative later). */
+export type WorldCmd =
+  | { k: 'tp'; x: number; y: number }
+  | { k: 'tpLeader' }
+  | { k: 'tpHere' }
+  | { k: 'tpHereNamed'; name: string }
+  | { k: 'magnet'; on: boolean }
+  | { k: 'freeze' }
+  | { k: 'fleet'; on: boolean }
+  | { k: 'weather'; kind: WeatherKind }
+  | { k: 'guns'; n: number }
+  | { k: 'nuke' }
+  | { k: 'mines'; n: number }
+  | { k: 'minesClear' }
+  | { k: 'swap' }
+  | { k: 'swapNamed'; name: string }
+  | { k: 'wind'; w: string }
+  | { k: 'boss'; on: boolean }
+  | { k: 'god'; on: boolean }
+  | { k: 'angel'; on: boolean }
+  | { k: 'ghost'; on: boolean }
+  | { k: 'friendly'; on: boolean }
+  | { k: 'autodrive'; on: boolean }
+  | { k: 'speed'; v: number }
+  | { k: 'size'; v: number }
+  | { k: 'icbm'; targetId: number };
 
 export interface CaptureProgress {
   territoryId: number;
@@ -140,7 +275,12 @@ export interface SimEvent {
     | 'splash'
     | 'land'
     | 'win'
-    | 'lose';
+    | 'lose'
+    | 'teleport'
+    | 'supply'
+    | 'boss'
+    | 'challenge'
+    | 'upgrade';
   x: number;
   y: number;
   unitId?: number;
@@ -148,6 +288,8 @@ export interface SimEvent {
   faction?: FactionId;
   territoryId?: number;
   value?: number;
+  /** Weapon tag for challenges: 1 gun, 2 missile, 3 mine, 4 aura, 5 nuke. */
+  weapon?: number;
 }
 
 /** Unified command channel for humans and bots. */
@@ -188,6 +330,9 @@ export interface WorldState {
   projectiles: Projectile[];
   effects: Effect[];
   events: SimEvent[];
+  /** Teleport rings wait here until the next tick clears events. */
+  queuedEvents: SimEvent[];
+  pendingTeleports: PendingTeleport[];
   /** Player faction id. */
   playerFaction: FactionId;
   /** Controlled unit id (0 if none). */
@@ -197,4 +342,20 @@ export interface WorldState {
   incomeTimer: number;
   message: string;
   messageT: number;
+  weather: WeatherKind;
+  wind: WindState;
+  whirlpools: Whirlpool[];
+  mines: Mine[];
+  escorts: Escort[];
+  supplies: SupplyDrop[];
+  boss: BossGroup | null;
+  /** Shop homing level mirrored into the match for deterministic fire. */
+  shopHoming: number;
+  shopPathing: boolean;
+  /** Challenge ids active this match. */
+  challengeIds: string[];
+  /** Next supply spawn timer. */
+  supplyTimer: number;
+  /** Random upgrade timer. */
+  upgradeTimer: number;
 }

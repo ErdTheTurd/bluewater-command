@@ -5,6 +5,7 @@ import type { QualityLevel } from '../render/quality';
 export interface MenuCallbacks {
   onStart: (difficulty: DifficultyId) => void;
   onQuality: (q: QualityLevel) => void;
+  onShop?: () => void;
 }
 
 export interface MenuApi {
@@ -46,9 +47,13 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
           .join('')}
       </div>
       <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Plotting chart</span><i class="prog" id="start-prog"></i></button>
+      <div class="m-tools">
+        <button type="button" class="btn" id="btn-shop">Shop</button>
+        <button type="button" class="btn menu-cmd-btn" id="btn-menu-cmd">/</button>
+      </div>
       <div class="m-foot">
         <div class="keys">
-          <span><kbd>WASD</kbd>Helm</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Next</span><span><kbd>1-9</kbd>Group</span><span><kbd>M</kbd>Map</span>
+          <span><kbd>WASD</kbd>Helm</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>/</kbd>Cmd</span><span><kbd>Tab</kbd>Next</span><span><kbd>1-9</kbd>Group</span><span><kbd>M</kbd>Map</span>
         </div>
         <div class="q-seg" id="qual" role="group" aria-label="Graphics quality">
           ${(['auto', 'high', 'low'] as const)
@@ -76,6 +81,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       b.setAttribute('aria-checked', String(b === btn));
     });
   });
+  el.querySelector('#btn-shop')!.addEventListener('click', () => cb.onShop?.());
   el.querySelector('#qual')!.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-q]') as HTMLButtonElement | null;
     if (!btn) return;

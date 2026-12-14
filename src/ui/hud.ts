@@ -33,8 +33,12 @@ export interface HudApi {
   onPause: (() => void) | null;
   /** Tap a control-group slot (1..9). */
   onGroupSelect: ((slot: number) => void) | null;
+  /** Open local slash command bar. */
+  onCommand: (() => void) | null;
   /** True while touch Fire is held. */
   fireHeld: boolean;
+  setChips(labels: string[]): void;
+  setChallenges(rows: Array<{ text: string; done: boolean; progress: string }>): void;
 }
 
 const BRANCH_MARK: Record<UnitState['branch'], string> = {
@@ -97,14 +101,20 @@ export function mountHud(parent: HTMLElement): HudApi {
         )
         .join('')}
     </div>
+    <div id="power-chips" aria-live="polite"></div>
+    <div id="challenge-panel" class="panel" aria-label="Challenges">
+      <div class="p-head">Goals</div>
+      <div id="ch-rows"></div>
+    </div>
     <div class="panel" id="hints">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Helm</span>
       <span><kbd>Mouse</kbd>Aim</span>
-      <span><kbd>Click</kbd>Fire</span>
+      <span><kbd>/</kbd>Cmd</span>
       <span><kbd>1-9</kbd>Group</span>
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
+    <button type="button" class="hud-cmd-btn" id="btn-cmd" aria-label="Command">/</button>
     <div id="touch" class="hidden">
       <div class="stick idle" id="stick"><div class="knob" id="knob"></div></div>
       <button type="button" class="t-btn" id="btn-pause">Pause</button>
@@ -173,6 +183,9 @@ export function mountHud(parent: HTMLElement): HudApi {
     miniPanel: $(root, '#mini'),
     hints: $(root, '#hints'),
     groups: $(root, '#groups'),
+    chips: $(root, '#power-chips'),
+    chRows: $(root, '#ch-rows'),
+    challenges: $(root, '#challenge-panel'),
   };
 
   const groupSlots = Array.from(root.querySelectorAll('.g-slot')) as HTMLButtonElement[];
@@ -206,7 +219,20 @@ export function mountHud(parent: HTMLElement): HudApi {
     onMenu: null,
     onPause: null,
     onGroupSelect: null,
+    onCommand: null,
     fireHeld: false,
+    setChips(labels) {
+      el.chips.innerHTML = labels.map((l) => `<span>${l}</span>`).join('');
+    },
+    setChallenges(rows) {
+      el.challenges.classList.toggle('hidden', rows.length === 0);
+      el.chRows.innerHTML = rows
+        .map(
+          (r) =>
+            `<div class="ch-row${r.done ? ' done' : ''}"><span>${r.text}</span><b>${r.progress}</b></div>`,
+        )
+        .join('');
+    },
     update(world, cam, viewW, viewH, groups) {
       frameN++;
       const unit = getControlled(world);
@@ -373,7 +399,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     },
     rects() {
       const out: Rect[] = [];
-      for (const n of [el.unit, el.theater, el.miniPanel, el.hints, el.groups]) {
+      for (const n of [el.unit, el.theater, el.miniPanel, el.hints, el.groups, el.challenges]) {
         const r = n.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
         out.push({ x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 });
@@ -402,6 +428,7 @@ export function mountHud(parent: HTMLElement): HudApi {
   press('#btn-resume', () => api.onResume?.());
   press('#btn-menu', () => api.onMenu?.());
   press('#btn-end-menu', () => api.onMenu?.());
+  press('#btn-cmd', () => api.onCommand?.());
   el.groups.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-slot]') as HTMLButtonElement | null;
     if (!btn || btn.disabled) return;

@@ -1,5 +1,6 @@
 import { MAP_H, MAP_W, UNIT_STATS } from '../sim/constants';
 import { clamp } from '../sim/math';
+import { GOD_AURA_RADIUS } from '../sim/powers/stats';
 import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from './camera';
 import { worldToScreen } from './camera';
@@ -108,6 +109,8 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
 
   for (const e of world.effects) if (e.kind === 'scorch') drawGroundEffect(ctx, e);
 
+  drawPowerOverlays(ctx, world, view, time);
+
   const controlled = world.units.find((u) => u.id === world.controlId && u.alive) ?? null;
   const icons = iconMode(zoom);
 
@@ -158,6 +161,66 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   }
 
   drawVignette(ctx, w, h, mix);
+}
+
+function drawPowerOverlays(
+  ctx: CanvasRenderingContext2D,
+  world: WorldState,
+  view: View,
+  time: number,
+): void {
+  for (const s of world.supplies) {
+    if (!s.alive) continue;
+    if (s.x < view.x0 || s.x > view.x1 || s.y < view.y0 || s.y > view.y1) continue;
+    ctx.fillStyle = s.kind === 'coins' ? '#f5a524' : s.kind === 'repair' ? '#3aa57f' : '#8ec1d8';
+    ctx.beginPath();
+    ctx.rect(s.x - 5, s.y - 5, 10, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230,235,239,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  for (const m of world.mines) {
+    if (m.x < view.x0 || m.x > view.x1 || m.y < view.y0 || m.y > view.y1) continue;
+    ctx.fillStyle = m.armed ? '#e0533f' : '#8795a1';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const e of world.escorts) {
+    if (e.x < view.x0 - 40 || e.x > view.x1 + 40 || e.y < view.y0 - 40 || e.y > view.y1 + 40) continue;
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    ctx.rotate(e.angle);
+    ctx.fillStyle = 'rgba(62,134,212,0.85)';
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-10, 6);
+    ctx.lineTo(-8, 0);
+    ctx.lineTo(-10, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  for (const w of world.whirlpools) {
+    ctx.strokeStyle = 'rgba(142,193,216,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(w.x, w.y, w.radius * (0.7 + 0.08 * Math.sin(time * 2 + w.id)), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  for (const u of world.units) {
+    if (!u.godMode || !u.alive) continue;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245,165,36,0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 8]);
+    ctx.beginPath();
+    ctx.arc(u.x, u.y, GOD_AURA_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
 }
 
 function drawGroundUnits(
