@@ -123,6 +123,11 @@ function main(): void {
     const seed = (Math.random() * 0xffffffff) >>> 0;
     world = createWorld(seed, difficulty);
     groups = fillDefaultGroups(world);
+    // Drop any digit presses that queued while the menu was up.
+    input.consumeGroupAssign();
+    input.consumeGroupSelect();
+    pendingGroupJump = 0;
+    pendingJump = false;
     freeCam = false;
     hud.kills = 0;
     hud.resetAlerts();
