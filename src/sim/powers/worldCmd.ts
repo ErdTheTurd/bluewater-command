@@ -4,9 +4,9 @@
  */
 import { DT, MAP_H, MAP_W, UNIT_STATS } from '../constants';
 import { dist } from '../math';
-import { landAt } from '../map';
+import { clampToMap, landAt, nearestShore } from '../map';
 import type { Rng } from '../rng';
-import { createUnit, findSpawn, validSpot } from '../units';
+import { createUnit, findSpawn, shoreClearance, validSpot } from '../units';
 import type {
   FactionId,
   UnitState,
@@ -186,15 +186,22 @@ function queueRing(world: WorldState, x: number, y: number, unitId: number, heav
   });
 }
 
-/** Spiral-search for valid terrain for a branch. */
+/** Spiral-search for valid terrain for a branch (ships stay in open water). */
 export function safeSpot(
   world: WorldState,
   branch: UnitState['branch'],
   x: number,
   y: number,
   pad = 40,
+  margin = 0,
 ): { x: number; y: number } {
-  if (validSpot(world, branch, x, y)) return { x, y };
+  const seaPad = branch === 'sea' ? Math.max(14, margin) : 0;
+  const ok = (cx: number, cy: number): boolean => {
+    if (!validSpot(world, branch, cx, cy)) return false;
+    if (seaPad > 0 && shoreClearance(world, cx, cy) < seaPad) return false;
+    return true;
+  };
+  if (ok(x, y)) return { x, y };
   const step = 28;
   for (let ring = 1; ring <= 40; ring++) {
     const R = ring * step;
@@ -203,10 +210,40 @@ export function safeSpot(
       const a = (k / slots) * Math.PI * 2 + ring * 0.618;
       const cx = x + Math.cos(a) * R;
       const cy = y + Math.sin(a) * R;
-      if (validSpot(world, branch, cx, cy)) return { x: cx, y: cy };
+      if (ok(cx, cy)) return { x: cx, y: cy };
     }
   }
   return { x: Math.max(pad, Math.min(MAP_W - pad, x)), y: Math.max(pad, Math.min(MAP_H - pad, y)) };
+}
+
+/** Nudge an escort phantom into open water if it drifts onto an island. */
+export function keepEscortAfloat(world: WorldState, x: number, y: number): { x: number; y: number } {
+  let px = x;
+  let py = y;
+  const margin = 14;
+  for (let iter = 0; iter < 4; iter++) {
+    let pushX = 0;
+    let pushY = 0;
+    let hits = 0;
+    for (const t of world.territories) {
+      if (t.kind === 'sea') continue;
+      const shore = nearestShore(t.poly, px, py);
+      const need = shore.inside ? shore.depth + margin : margin - shore.depth;
+      if (need <= 0.05) continue;
+      if (!shore.inside && shore.depth > margin + 4) continue;
+      hits++;
+      pushX += shore.nx * need;
+      pushY += shore.ny * need;
+    }
+    if (!hits) break;
+    px += pushX / hits;
+    py += pushY / hits;
+  }
+  const c = clampToMap(px, py);
+  if (landAt(world.territories, c.x, c.y)) {
+    return safeSpot(world, 'sea', c.x, c.y, 40, margin);
+  }
+  return c;
 }
 
 function teleportUnit(
@@ -217,7 +254,10 @@ function teleportUnit(
   keepMomentum = false,
 ): void {
   queueRing(world, u.x, u.y, u.id, false);
-  const spot = safeSpot(world, u.branch, x, y, UNIT_STATS[u.kind].radius + 12);
+  const scale = Math.max(0.35, u.cmdSize || 1);
+  const margin =
+    u.branch === 'sea' ? Math.max(14, UNIT_STATS[u.kind].radius * scale * 0.55) : 0;
+  const spot = safeSpot(world, u.branch, x, y, UNIT_STATS[u.kind].radius + 12, margin);
   world.pendingTeleports.push({ unitId: u.id, x: spot.x, y: spot.y, keepMomentum });
   u.x = spot.x;
   u.y = spot.y;
@@ -229,8 +269,9 @@ function teleportUnit(
   for (const e of world.escorts) {
     if (e.ownerId === u.id) {
       const p = escortTarget(u, e.slot);
-      e.x = p.x;
-      e.y = p.y;
+      const afloat = keepEscortAfloat(world, p.x, p.y);
+      e.x = afloat.x;
+      e.y = afloat.y;
     }
   }
 }
@@ -481,6 +522,14 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
       return { ok: true, message: cmd.on ? 'Angel on' : 'Angel off' };
     case 'ghost':
       ship.ghost = cmd.on;
+      // Leaving ghost while inland must re-seat the hull in open water.
+      if (!cmd.on && ship.branch === 'sea') {
+        const scale = Math.max(0.35, ship.cmdSize || 1);
+        const margin = Math.max(14, UNIT_STATS[ship.kind].radius * scale * 0.55);
+        const spot = safeSpot(world, 'sea', ship.x, ship.y, UNIT_STATS[ship.kind].radius + 12, margin);
+        ship.x = spot.x;
+        ship.y = spot.y;
+      }
       return { ok: true, message: cmd.on ? 'Ghost on' : 'Ghost off' };
     case 'friendly':
       ship.friendly = cmd.on;
@@ -491,9 +540,18 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
     case 'speed':
       ship.cmdSpeed = cmd.v;
       return { ok: true, message: 'Speed ' + cmd.v + 'x' };
-    case 'size':
+    case 'size': {
       ship.cmdSize = cmd.v;
+      // Growing the hull can put the bow on the beach — re-seat in open water.
+      if (ship.branch === 'sea' && !ship.ghost) {
+        const scale = Math.max(0.35, cmd.v);
+        const margin = Math.max(14, UNIT_STATS[ship.kind].radius * scale * 0.55);
+        const spot = safeSpot(world, 'sea', ship.x, ship.y, UNIT_STATS[ship.kind].radius + 12, margin);
+        ship.x = spot.x;
+        ship.y = spot.y;
+      }
       return { ok: true, message: 'Size ' + cmd.v + 'x' };
+    }
     case 'tp': {
       if (!afloat) return { ok: false, message: 'No unit' };
       teleportUnit(world, ship, cmd.x, cmd.y);

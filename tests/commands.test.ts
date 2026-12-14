@@ -31,8 +31,10 @@ import {
 } from '../src/sim/powers/challenges';
 import { GOD_AURA_RADIUS, godAuraDps } from '../src/sim/powers/stats';
 import { HELP_COMMANDS } from '../src/sim/powers/help';
-import { applyWorldCmd, decodeCommand, encodeCommand } from '../src/sim/powers/worldCmd';
+import { applyWorldCmd, decodeCommand, encodeCommand, spawnBoss } from '../src/sim/powers/worldCmd';
+import { landAt } from '../src/sim/map';
 import { Rng } from '../src/sim/rng';
+import { UNIT_STATS } from '../src/sim/constants';
 
 function run(label: string, fn: () => void): void {
   try {
@@ -215,6 +217,71 @@ run('angel turns god off', () => {
   assert.equal(me.godMode, false);
   assert.equal(me.angel, true);
   assert.ok(me.maxHp > 100);
+});
+
+run('tp swap boss size fleet keep ships in water', () => {
+  const w = createWorld(19, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId && u.branch === 'sea')!;
+  const rng = new Rng(9);
+  // Find an inland point on some island (bbox center, then nudge if needed).
+  let landX = 0;
+  let landY = 0;
+  let found = false;
+  for (const t of w.territories) {
+    if (t.kind === 'sea') continue;
+    landX = (t.bbox.x0 + t.bbox.x1) / 2;
+    landY = (t.bbox.y0 + t.bbox.y1) / 2;
+    if (landAt(w.territories, landX, landY)) {
+      found = true;
+      break;
+    }
+  }
+  assert.ok(found, 'need an inland test point');
+
+  applyWorldCmd(w, me.id, { k: 'tp', x: landX, y: landY }, rng);
+  assert.equal(landAt(w.territories, me.x, me.y), null, 'tp lands in water');
+
+  const foe = w.units.find((u) => u.alive && u.faction !== me.faction && u.branch === 'sea')!;
+  // Sit next to the foe so /swap's near-range pick succeeds, then swap onto a land aim.
+  me.x = foe.x + 40;
+  me.y = foe.y;
+  foe.x = landX;
+  foe.y = landY;
+  const sw = applyWorldCmd(w, me.id, { k: 'swapNamed', name: foe.name }, rng);
+  assert.equal(sw.ok, true, sw.message);
+  assert.equal(landAt(w.territories, me.x, me.y), null, 'swap self in water');
+  assert.equal(landAt(w.territories, foe.x, foe.y), null, 'swap foe in water');
+
+  applyWorldCmd(w, me.id, { k: 'ghost', on: true }, rng);
+  me.x = landX;
+  me.y = landY;
+  stepWorld(w, emptyCommand(me.id));
+  assert.ok(landAt(w.territories, me.x, me.y), 'ghost may sit on land');
+  applyWorldCmd(w, me.id, { k: 'ghost', on: false }, rng);
+  assert.equal(landAt(w.territories, me.x, me.y), null, 'ghost off reseats in water');
+
+  applyWorldCmd(w, me.id, { k: 'size', v: 3 }, rng);
+  assert.equal(me.cmdSize, 3);
+  assert.equal(landAt(w.territories, me.x, me.y), null, 'size keeps ship afloat');
+  // Inflated hull samples should still clear after a few ticks near shore.
+  for (let i = 0; i < 30; i++) stepWorld(w, emptyCommand(me.id));
+  assert.equal(landAt(w.territories, me.x, me.y), null);
+
+  applyWorldCmd(w, me.id, { k: 'fleet', on: true }, rng);
+  stepWorld(w, emptyCommand(me.id));
+  assert.ok(w.escorts.length >= 3);
+  for (const e of w.escorts) {
+    assert.equal(landAt(w.territories, e.x, e.y), null, 'escort afloat');
+  }
+
+  spawnBoss(w, rng, me);
+  assert.ok(w.boss?.alive);
+  for (const id of w.boss!.unitIds) {
+    const u = w.units.find((x) => x.id === id)!;
+    assert.equal(u.branch, 'sea');
+    assert.equal(landAt(w.territories, u.x, u.y), null, `boss unit ${u.kind} in water`);
+    assert.ok(UNIT_STATS[u.kind].branch === 'sea');
+  }
 });
 
 void DT;

@@ -1,4 +1,5 @@
 import { UNIT_STATS } from '../constants';
+import { clampToMap, landAt, nearestShore } from '../map';
 import type { Escort, UnitState, WorldState } from '../types';
 import { ESCORT_COUNT, ESCORT_SCALE } from './stats';
 
@@ -11,6 +12,43 @@ export function escortTarget(owner: UnitState, slot: number): { x: number; y: nu
   const along = slot === 2 ? -3.3 * R : -1.55 * R;
   const side = slot === 0 ? -2.0 * R : slot === 1 ? 2.0 * R : 0;
   return { x: owner.x + fx * along + sx * side, y: owner.y + fy * along + sy * side };
+}
+
+/** Keep fleet phantoms in water so they never sit on islands. */
+function escortAfloat(world: WorldState, x: number, y: number): { x: number; y: number } {
+  let px = x;
+  let py = y;
+  const margin = 14;
+  for (let iter = 0; iter < 4; iter++) {
+    let pushX = 0;
+    let pushY = 0;
+    let hits = 0;
+    for (const t of world.territories) {
+      if (t.kind === 'sea') continue;
+      const shore = nearestShore(t.poly, px, py);
+      const need = shore.inside ? shore.depth + margin : margin - shore.depth;
+      if (need <= 0.05) continue;
+      if (!shore.inside && shore.depth > margin + 4) continue;
+      hits++;
+      pushX += shore.nx * need;
+      pushY += shore.ny * need;
+    }
+    if (!hits) break;
+    px += pushX / hits;
+    py += pushY / hits;
+  }
+  const c = clampToMap(px, py);
+  if (landAt(world.territories, c.x, c.y)) {
+    // Last resort: step outward from the island center-ish via shore normal.
+    for (const t of world.territories) {
+      if (t.kind === 'sea') continue;
+      const shore = nearestShore(t.poly, c.x, c.y);
+      if (shore.inside || shore.depth < margin) {
+        return clampToMap(shore.x + shore.nx * (margin + 8), shore.y + shore.ny * (margin + 8));
+      }
+    }
+  }
+  return c;
 }
 
 export function syncEscorts(world: WorldState, dt: number): void {
@@ -28,7 +66,8 @@ export function syncEscorts(world: WorldState, dt: number): void {
   for (const o of owners.values()) {
     for (let slot = 0; slot < ESCORT_COUNT; slot++) {
       if (have.has(o.id + ':' + slot)) continue;
-      const p = escortTarget(o, slot);
+      const raw = escortTarget(o, slot);
+      const p = escortAfloat(world, raw.x, raw.y);
       out.push({
         id: world.nextId++,
         ownerId: o.id,
@@ -45,7 +84,8 @@ export function syncEscorts(world: WorldState, dt: number): void {
   const k = 1 - Math.exp(-dt * 6);
   for (const e of out) {
     const o = owners.get(e.ownerId)!;
-    const p = escortTarget(o, e.slot);
+    const raw = escortTarget(o, e.slot);
+    const p = escortAfloat(world, raw.x, raw.y);
     const dx = p.x - e.x;
     const dy = p.y - e.y;
     if (Math.hypot(dx, dy) > 500) {
@@ -54,6 +94,9 @@ export function syncEscorts(world: WorldState, dt: number): void {
     } else {
       e.x += dx * k;
       e.y += dy * k;
+      const wet = escortAfloat(world, e.x, e.y);
+      e.x = wet.x;
+      e.y = wet.y;
     }
     e.vx = o.vx;
     e.vy = o.vy;
