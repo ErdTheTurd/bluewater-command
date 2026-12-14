@@ -1,6 +1,6 @@
 import { UNIT_NAMES, UNIT_STATS } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
-import { clampToMap, isLandKind, territoryAt } from './map';
+import { clampToMap, isLandKind, landAt, territoryAt } from './map';
 import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import { DT } from './constants';
 import type { Rng } from './rng';
@@ -32,11 +32,13 @@ export function createUnit(
     hp: stats.maxHp,
     maxHp: stats.maxHp,
     reload: 0,
-    cargo: 0,
+    cargo: kind === 'amphib' ? 2 : 0,
     aiTimer: rng.range(0.2, 1.2),
     aiTarget: 0,
     aiMode: 'patrol',
     fuel: kind === 'fighter' ? 45 : 0,
+    ammo: stats.maxAmmo,
+    maxAmmo: stats.maxAmmo,
     alive: true,
     controlLock: 0,
     name,
@@ -131,7 +133,7 @@ export function tryFire(
   aimX: number,
   aimY: number,
 ): boolean {
-  if (!u.alive || u.reload > 0) return false;
+  if (!u.alive || u.reload > 0 || u.ammo < 1) return false;
   const stats = UNIT_STATS[u.kind];
   const ang =
     u.branch === 'land'
@@ -192,6 +194,7 @@ export function tryFire(
   });
 
   u.reload = stats.fireCooldown;
+  u.ammo -= 1;
   return true;
 }
 
@@ -228,4 +231,138 @@ export function nearestEnemy(
     }
   }
   return best;
+}
+
+
+/** True when a unit of this branch may stand at the point. */
+export function validSpot(world: WorldState, branch: UnitState['branch'], x: number, y: number): boolean {
+  if (x < 60 || y < 60 || x > world.config.mapWidth - 60 || y > world.config.mapHeight - 60) return false;
+  if (branch === 'air') return true;
+  const onLand = landAt(world.territories, x, y) !== null;
+  return branch === 'land' ? onLand : !onLand;
+}
+
+/**
+ * Find a free, terrain-valid spawn near (cx, cy). Spirals outward so a crowded
+ * dock never stacks hulls on top of each other or on the shore.
+ */
+export function findSpawn(
+  world: WorldState,
+  rng: Rng,
+  kind: UnitKind,
+  cx: number,
+  cy: number,
+  spread: number,
+): { x: number; y: number } {
+  const stats = UNIT_STATS[kind];
+  let fallback = { x: cx, y: cy };
+  for (let i = 0; i < 90; i++) {
+    const a = rng.range(0, Math.PI * 2);
+    const r = i === 0 ? 0 : Math.sqrt(i / 90) * spread * 1.6 + rng.range(0, 8);
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (!validSpot(world, stats.branch, x, y)) continue;
+    fallback = { x, y };
+    let clear = true;
+    for (const o of world.units) {
+      if (!o.alive || o.branch !== stats.branch) continue;
+      if (dist(x, y, o.x, o.y) < (stats.radius + UNIT_STATS[o.kind].radius) * 1.05) {
+        clear = false;
+        break;
+      }
+    }
+    if (clear) return { x, y };
+  }
+  return fallback;
+}
+
+/** Soft positional relaxation so hulls, tracks and airframes never overlap. */
+export function separateUnits(world: WorldState): void {
+  const us = world.units;
+  for (let i = 0; i < us.length; i++) {
+    const a = us[i]!;
+    if (!a.alive) continue;
+    const ra = UNIT_STATS[a.kind].radius;
+    for (let j = i + 1; j < us.length; j++) {
+      const b = us[j]!;
+      if (!b.alive || b.branch !== a.branch) continue;
+      const minD = (ra + UNIT_STATS[b.kind].radius) * (a.branch === 'air' ? 0.9 : 0.82);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      if (Math.abs(dx) > minD || Math.abs(dy) > minD) continue;
+      let d = Math.hypot(dx, dy);
+      if (d >= minD) continue;
+      let nx: number;
+      let ny: number;
+      if (d < 0.001) {
+        const ang = (a.id * 2.399 + b.id) % (Math.PI * 2);
+        nx = Math.cos(ang);
+        ny = Math.sin(ang);
+        d = 0;
+      } else {
+        nx = dx / d;
+        ny = dy / d;
+      }
+      const push = (minD - d) * 0.3;
+      // The unit the player is steering is nudged less so the helm feels solid.
+      const wa = a.id === world.controlId ? 0.25 : 0.5;
+      const wb = b.id === world.controlId ? 0.25 : 0.5;
+      nudge(world, a, -nx * push * wa * 2, -ny * push * wa * 2);
+      nudge(world, b, nx * push * wb * 2, ny * push * wb * 2);
+    }
+  }
+}
+
+function nudge(world: WorldState, u: UnitState, dx: number, dy: number): void {
+  const nx = u.x + dx;
+  const ny = u.y + dy;
+  if (u.branch !== 'air' && u.kind !== 'amphib' && !validSpot(world, u.branch, nx, ny)) return;
+  u.x = nx;
+  u.y = ny;
+}
+
+/** Magazine and fuel regeneration; friendly bases resupply four times faster. */
+export function tickSupply(world: WorldState): void {
+  for (const u of world.units) {
+    if (!u.alive) continue;
+    const stats = UNIT_STATS[u.kind];
+    const home = landAt(world.territories, u.x, u.y);
+    const friendly = home !== null && world.ownership[home.id] === u.faction;
+    if (u.ammo < u.maxAmmo) {
+      u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * (friendly ? 4 : 1) * DT);
+    }
+    if (u.kind === 'fighter' && friendly && home && home.kind === 'airbase') {
+      u.fuel = Math.min(45, u.fuel + 9 * DT);
+    }
+  }
+}
+
+/** Landing ships beach, unload their tanks onto hostile shore, and rearm at friendly ports. */
+export function tickLandings(world: WorldState, rng: Rng): void {
+  for (const u of world.units) {
+    if (!u.alive || u.kind !== 'amphib') continue;
+    const shore = landAt(world.territories, u.x, u.y);
+    if (shore && world.ownership[shore.id] !== u.faction) {
+      if (u.cargo > 0 && Math.hypot(u.vx, u.vy) < 45 && (world.tick + u.id) % 80 === 0) {
+        const spot = findSpawn(world, rng, 'tank', u.x, u.y, 70);
+        if (validSpot(world, 'land', spot.x, spot.y)) {
+          const t = createUnit(world, rng, u.faction, 'tank', spot.x, spot.y, u.angle);
+          world.units.push(t);
+          u.cargo -= 1;
+          world.events.push({ type: 'land', x: spot.x, y: spot.y, unitId: t.id, faction: u.faction });
+          if (u.faction === world.playerFaction) {
+            world.message = 'Armor ashore';
+            world.messageT = 2;
+          }
+        }
+      }
+    } else if (u.cargo < 2 && (world.tick + u.id) % 300 === 0) {
+      for (const t of world.territories) {
+        if (t.kind === 'port' && world.ownership[t.id] === u.faction && dist(u.x, u.y, t.dock.x, t.dock.y) < 200) {
+          u.cargo += 1;
+          break;
+        }
+      }
+    }
+  }
 }

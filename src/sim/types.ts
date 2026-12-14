@@ -30,8 +30,17 @@ export interface TerritoryDef {
   poly: Vec2[];
   neighbors: number[];
   income: number;
-  /** Spawn point for reinforcements. */
+  /** Land spawn point for tanks and the anchor for facilities. */
   depot: Vec2;
+  /** Open-water spawn point for ships (ports and coasts); equals depot for sea zones. */
+  dock: Vec2;
+  /** Point on the shoreline the dock faces (pier root). */
+  quay: Vec2;
+  /** Outward heading from island to dock, radians. */
+  dockAngle: number;
+  /** Runway / main axis heading for airbases, radians. */
+  axis: number;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
 }
 
 export interface FactionState {
@@ -69,6 +78,9 @@ export interface UnitState {
   aiMode: AiMode;
   /** Aircraft fuel / sortie timer. */
   fuel: number;
+  /** Rounds in the magazine; refills over time and faster inside friendly territory. */
+  ammo: number;
+  maxAmmo: number;
   alive: boolean;
   /** Soft stun after jump or landing. */
   controlLock: number;
@@ -100,7 +112,7 @@ export interface Projectile {
 
 export interface Effect {
   id: number;
-  kind: 'wake' | 'splash' | 'muzzle' | 'smoke' | 'scorch' | 'contrail' | 'radar' | 'hit';
+  kind: 'splash' | 'muzzle' | 'smoke' | 'scorch' | 'hit' | 'explosion' | 'dust';
   x: number;
   y: number;
   angle: number;

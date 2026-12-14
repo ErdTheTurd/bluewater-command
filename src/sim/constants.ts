@@ -19,23 +19,23 @@ export const FACTION_NAMES = [
   'Ash Harbor',
 ] as const;
 
-/** Chart-ink faction accents — muted, print-like. */
+/** Faction accent colors: clean, distinct on turquoise water and green land. */
 export const FACTION_COLORS = [
-  '#2f5d72', // player steel-blue
-  '#6b4e3d', // iron umber
-  '#5a6b3f', // olive
-  '#4a4f63', // slate
-  '#7a5a4a', // coral clay
-  '#3d5550', // ash teal
+  '#3e86d4', // player cobalt
+  '#c9443f', // crimson
+  '#8b5fbf', // violet
+  '#3aa57f', // jade
+  '#b6bec6', // silver
+  '#a8683a', // sienna
 ] as const;
 
 export const FACTION_INK = [
-  '#1a3340',
-  '#3a2a20',
-  '#2e3820',
-  '#282c38',
-  '#403028',
-  '#22332f',
+  '#1d4a80',
+  '#7a2420',
+  '#4f2f78',
+  '#1c6a4d',
+  '#6f7a84',
+  '#6a3f1c',
 ] as const;
 
 export interface UnitStats {
@@ -52,6 +52,11 @@ export interface UnitStats {
   projectileSpeed: number;
   projectileLife: number;
   radius: number;
+  /** Bow-to-stern length in world units (render scale). */
+  length: number;
+  maxAmmo: number;
+  /** Rounds regained per second (x4 inside friendly territory). */
+  ammoRegen: number;
   cost: number;
   label: string;
 }
@@ -70,7 +75,10 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     fireCooldown: 0.55,
     projectileSpeed: 420,
     projectileLife: 1.1,
-    radius: 22,
+    radius: 30,
+    length: 72,
+    maxAmmo: 40,
+    ammoRegen: 2.2,
     cost: 120,
     label: 'Destroyer',
   },
@@ -87,7 +95,10 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     fireCooldown: 0.4,
     projectileSpeed: 400,
     projectileLife: 0.9,
-    radius: 16,
+    radius: 23,
+    length: 54,
+    maxAmmo: 36,
+    ammoRegen: 2.4,
     cost: 80,
     label: 'Frigate',
   },
@@ -104,7 +115,10 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     fireCooldown: 0.75,
     projectileSpeed: 380,
     projectileLife: 1.3,
-    radius: 28,
+    radius: 36,
+    length: 86,
+    maxAmmo: 48,
+    ammoRegen: 2.2,
     cost: 180,
     label: 'Cruiser',
   },
@@ -121,7 +135,10 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     fireCooldown: 0.9,
     projectileSpeed: 360,
     projectileLife: 0.8,
-    radius: 40,
+    radius: 55,
+    length: 130,
+    maxAmmo: 30,
+    ammoRegen: 1.6,
     cost: 320,
     label: 'Carrier',
   },
@@ -138,7 +155,10 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     fireCooldown: 0.7,
     projectileSpeed: 320,
     projectileLife: 0.7,
-    radius: 30,
+    radius: 40,
+    length: 94,
+    maxAmmo: 28,
+    ammoRegen: 1.6,
     cost: 160,
     label: 'Landing Ship',
   },
@@ -155,7 +175,10 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     fireCooldown: 0.22,
     projectileSpeed: 520,
     projectileLife: 0.7,
-    radius: 12,
+    radius: 13,
+    length: 30,
+    maxAmmo: 80,
+    ammoRegen: 5,
     cost: 90,
     label: 'Fighter',
   },
@@ -173,6 +196,9 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     projectileSpeed: 360,
     projectileLife: 0.75,
     radius: 14,
+    length: 30,
+    maxAmmo: 30,
+    ammoRegen: 1.8,
     cost: 100,
     label: 'Tank',
   },

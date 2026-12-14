@@ -1,46 +1,44 @@
 import { MAP_H, MAP_W } from './constants';
-import { polyCentroid } from './math';
-import type { TerritoryDef, Vec2 } from './types';
+import { pointInPoly, TAU } from './math';
+import type { TerritoryDef, TerritoryKind, Vec2 } from './types';
 
-/** Deterministic value noise for coast displacement. */
-function n2(x: number, y: number, seed: number): number {
-  let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed, 1442695041);
+function hash3(a: number, b: number, c: number): number {
+  let n = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 1442695041);
   n = (n ^ (n >>> 13)) * 1274126177;
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
-function fbm(angle: number, seed: number): number {
-  const t = angle * 6;
-  // Smooth multi-octave displacement — avoid star-spike headlands
-  return (
-    (n2(Math.floor(t), seed, 1) - 0.5) * 0.38 +
-    (n2(Math.floor(t * 2), seed + 3, 2) - 0.5) * 0.22 +
-    (n2(Math.floor(t * 4), seed + 7, 3) - 0.5) * 0.1 +
-    Math.sin(angle * 2 + seed * 0.6) * 0.1 +
-    Math.sin(angle * 5 + seed * 1.4) * 0.06
-  );
-}
+const HARMONICS: ReadonlyArray<readonly [number, number]> = [
+  [2, 0.12],
+  [3, 0.1],
+  [4, 0.07],
+  [5, 0.05],
+  [6, 0.034],
+  [9, 0.02],
+  [13, 0.011],
+];
 
 /**
- * Organic island / coastal outline: dense points with soft bays and headlands.
+ * Natural island outline: a star-shaped sum of low harmonics. Smooth by
+ * construction (no spikes, no noise stars), dense enough to render directly.
  */
-function island(cx: number, cy: number, w: number, h: number, seed: number): Vec2[] {
-  const hw = w / 2;
-  const hh = h / 2;
-  const steps = 40;
+function island(cx: number, cy: number, w: number, h: number, seed: number, rot = 0): Vec2[] {
+  const steps = 168;
+  const amp = HARMONICS.map(([k, a]) => a * (0.6 + 0.8 * hash3(seed, k, 1)));
+  const phase = HARMONICS.map(([k]) => hash3(seed, k, 2) * TAU);
+  const cr = Math.cos(rot);
+  const sr = Math.sin(rot);
   const pts: Vec2[] = [];
   for (let i = 0; i < steps; i++) {
-    const ang = (i / steps) * Math.PI * 2 - Math.PI / 2;
-    let lobe = 1 + fbm(ang, seed + Math.floor(cx * 0.01 + cy * 0.01));
-    // Occasional soft bay (not a knife cut)
-    if (n2(i, seed, 11) < 0.1) lobe *= 0.82;
-    lobe = Math.max(0.72, Math.min(1.18, lobe));
-    const rx = hw * lobe * (0.9 + 0.08 * Math.cos(ang * 2 + seed));
-    const ry = hh * lobe * (0.92 + 0.07 * Math.sin(ang * 3 + seed * 0.5));
-    pts.push({
-      x: cx + Math.cos(ang) * rx,
-      y: cy + Math.sin(ang) * ry,
-    });
+    const th = (i / steps) * TAU;
+    let r = 1;
+    for (let k = 0; k < HARMONICS.length; k++) {
+      r += amp[k]! * Math.cos(HARMONICS[k]![0] * th + phase[k]!);
+    }
+    r = Math.max(0.62, Math.min(1.38, r));
+    const ex = Math.cos(th) * r * (w / 2);
+    const ey = Math.sin(th) * r * (h / 2);
+    pts.push({ x: cx + ex * cr - ey * sr, y: cy + ex * sr + ey * cr });
   }
   return pts;
 }
@@ -56,190 +54,170 @@ function seaZone(cx: number, cy: number, w: number, h: number): Vec2[] {
   ];
 }
 
-/** Finite archipelago theater — land islands, ports, airbases, and sea lanes. */
+interface Spec {
+  name: string;
+  kind: TerritoryKind;
+  income: number;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  seed?: number;
+  rot?: number;
+}
+
+/** Order matters: hub indices in `sim.ts` refer to ports by position. */
+const SPECS: Spec[] = [
+  { name: 'Bluewater Roads', kind: 'sea', income: 8, cx: 520, cy: 1600, w: 700, h: 900 },
+  { name: 'Cape Meridian', kind: 'port', income: 18, cx: 640, cy: 1060, w: 300, h: 210, seed: 11, rot: -0.2 },
+  { name: 'Meridian Hills', kind: 'land', income: 12, cx: 1120, cy: 820, w: 380, h: 290, seed: 22, rot: 0.3 },
+  { name: 'West Reach Airfield', kind: 'airbase', income: 16, cx: 640, cy: 2060, w: 340, h: 190, seed: 33, rot: 0.1 },
+  { name: 'Brine Channel', kind: 'sea', income: 6, cx: 1400, cy: 1600, w: 800, h: 1100 },
+  { name: 'Iron Atoll', kind: 'land', income: 14, cx: 2060, cy: 780, w: 440, h: 310, seed: 44, rot: -0.15 },
+  { name: 'Iron Pier', kind: 'port', income: 20, cx: 2380, cy: 1240, w: 280, h: 200, seed: 55, rot: 0.25 },
+  { name: 'Midsea Bank', kind: 'sea', income: 7, cx: 2400, cy: 1600, w: 900, h: 1200 },
+  { name: 'Sandline Strand', kind: 'land', income: 13, cx: 2420, cy: 2330, w: 480, h: 320, seed: 66, rot: 0.12 },
+  { name: 'Strand Harbor', kind: 'port', income: 18, cx: 1960, cy: 2560, w: 270, h: 190, seed: 77, rot: -0.3 },
+  { name: 'Crow Nest Field', kind: 'airbase', income: 15, cx: 3060, cy: 2020, w: 320, h: 180, seed: 88, rot: -0.2 },
+  { name: 'Northwatch Sound', kind: 'sea', income: 6, cx: 2400, cy: 420, w: 1600, h: 520 },
+  { name: 'Watchtower Isle', kind: 'land', income: 11, cx: 3060, cy: 520, w: 350, h: 250, seed: 99, rot: 0.2 },
+  { name: 'Watchtower Docks', kind: 'port', income: 17, cx: 3480, cy: 860, w: 260, h: 180, seed: 101, rot: -0.1 },
+  { name: 'Coral Approaches', kind: 'sea', income: 7, cx: 3800, cy: 1400, w: 800, h: 1000 },
+  { name: 'Coral Shelf', kind: 'land', income: 14, cx: 4040, cy: 1180, w: 420, h: 300, seed: 112, rot: 0.1 },
+  { name: 'Shelf Port', kind: 'port', income: 19, cx: 3560, cy: 1440, w: 280, h: 190, seed: 123, rot: 0.3 },
+  { name: 'East Flank Strip', kind: 'airbase', income: 15, cx: 4260, cy: 1800, w: 340, h: 180, seed: 134, rot: -0.35 },
+  { name: 'Ash Lagoon', kind: 'land', income: 12, cx: 3720, cy: 2440, w: 440, h: 310, seed: 145, rot: 0.2 },
+  { name: 'Lagoon Quay', kind: 'port', income: 16, cx: 3240, cy: 2760, w: 260, h: 170, seed: 156, rot: -0.15 },
+  { name: 'Southern Drift', kind: 'sea', income: 5, cx: 2400, cy: 2900, w: 1800, h: 500 },
+  { name: 'Low Reef', kind: 'land', income: 10, cx: 1300, cy: 2640, w: 340, h: 240, seed: 167, rot: 0.1 },
+];
+
+export function bboxOf(poly: ReadonlyArray<Vec2>): TerritoryDef['bbox'] {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of poly) {
+    if (p.x < x0) x0 = p.x;
+    if (p.y < y0) y0 = p.y;
+    if (p.x > x1) x1 = p.x;
+    if (p.y > y1) y1 = p.y;
+  }
+  return { x0, y0, x1, y1 };
+}
+
+function centroid(poly: ReadonlyArray<Vec2>): Vec2 {
+  let x = 0;
+  let y = 0;
+  for (const p of poly) {
+    x += p.x;
+    y += p.y;
+  }
+  return { x: x / poly.length, y: y / poly.length };
+}
+
+export function distToPoly(px: number, py: number, poly: ReadonlyArray<Vec2>): number {
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j]!;
+    const b = poly[i]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+    const d = Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+let cached: TerritoryDef[] | null = null;
+
+/** Finite archipelago theater: land islands, ports, airbases and sea lanes. */
 export function buildTheater(): TerritoryDef[] {
-  const defs: Omit<TerritoryDef, 'id'>[] = [
-    {
-      name: 'Bluewater Roads',
-      kind: 'sea',
-      poly: seaZone(520, 1600, 700, 900),
-      neighbors: [],
-      income: 8,
-      depot: { x: 520, y: 1600 },
-    },
-    {
-      name: 'Cape Meridian',
-      kind: 'port',
-      poly: island(780, 1180, 300, 220, 11),
-      neighbors: [],
-      income: 18,
-      depot: { x: 780, y: 1180 },
-    },
-    {
-      name: 'Meridian Hills',
-      kind: 'land',
-      poly: island(980, 980, 340, 280, 22),
-      neighbors: [],
-      income: 12,
-      depot: { x: 980, y: 980 },
-    },
-    {
-      name: 'West Reach Airfield',
-      kind: 'airbase',
-      poly: island(720, 1980, 280, 200, 33),
-      neighbors: [],
-      income: 16,
-      depot: { x: 720, y: 1980 },
-    },
-    {
-      name: 'Brine Channel',
-      kind: 'sea',
-      poly: seaZone(1400, 1600, 800, 1100),
-      neighbors: [],
-      income: 6,
-      depot: { x: 1400, y: 1600 },
-    },
-    {
-      name: 'Iron Atoll',
-      kind: 'land',
-      poly: island(2100, 900, 400, 300, 44),
-      neighbors: [],
-      income: 14,
-      depot: { x: 2100, y: 900 },
-    },
-    {
-      name: 'Iron Pier',
-      kind: 'port',
-      poly: island(2280, 1180, 260, 190, 55),
-      neighbors: [],
-      income: 20,
-      depot: { x: 2280, y: 1180 },
-    },
-    {
-      name: 'Midsea Bank',
-      kind: 'sea',
-      poly: seaZone(2400, 1600, 900, 1200),
-      neighbors: [],
-      income: 7,
-      depot: { x: 2400, y: 1600 },
-    },
-    {
-      name: 'Sandline Strand',
-      kind: 'land',
-      poly: island(2500, 2300, 440, 320, 66),
-      neighbors: [],
-      income: 13,
-      depot: { x: 2500, y: 2300 },
-    },
-    {
-      name: 'Strand Harbor',
-      kind: 'port',
-      poly: island(2320, 2480, 260, 180, 77),
-      neighbors: [],
-      income: 18,
-      depot: { x: 2320, y: 2480 },
-    },
-    {
-      name: 'Crow Nest Field',
-      kind: 'airbase',
-      poly: island(2680, 2100, 260, 180, 88),
-      neighbors: [],
-      income: 15,
-      depot: { x: 2680, y: 2100 },
-    },
-    {
-      name: 'Northwatch Sound',
-      kind: 'sea',
-      poly: seaZone(2400, 420, 1600, 520),
-      neighbors: [],
-      income: 6,
-      depot: { x: 2400, y: 420 },
-    },
-    {
-      name: 'Watchtower Isle',
-      kind: 'land',
-      poly: island(3000, 520, 320, 240, 99),
-      neighbors: [],
-      income: 11,
-      depot: { x: 3000, y: 520 },
-    },
-    {
-      name: 'Watchtower Docks',
-      kind: 'port',
-      poly: island(3180, 700, 240, 170, 101),
-      neighbors: [],
-      income: 17,
-      depot: { x: 3180, y: 700 },
-    },
-    {
-      name: 'Coral Approaches',
-      kind: 'sea',
-      poly: seaZone(3800, 1400, 800, 1000),
-      neighbors: [],
-      income: 7,
-      depot: { x: 3800, y: 1400 },
-    },
-    {
-      name: 'Coral Shelf',
-      kind: 'land',
-      poly: island(3900, 1100, 380, 300, 112),
-      neighbors: [],
-      income: 14,
-      depot: { x: 3900, y: 1100 },
-    },
-    {
-      name: 'Shelf Port',
-      kind: 'port',
-      poly: island(3720, 1320, 260, 180, 123),
-      neighbors: [],
-      income: 19,
-      depot: { x: 3720, y: 1320 },
-    },
-    {
-      name: 'East Flank Strip',
-      kind: 'airbase',
-      poly: island(4040, 1680, 260, 180, 134),
-      neighbors: [],
-      income: 15,
-      depot: { x: 4040, y: 1680 },
-    },
-    {
-      name: 'Ash Lagoon',
-      kind: 'land',
-      poly: island(3600, 2400, 400, 300, 145),
-      neighbors: [],
-      income: 12,
-      depot: { x: 3600, y: 2400 },
-    },
-    {
-      name: 'Lagoon Quay',
-      kind: 'port',
-      poly: island(3420, 2560, 250, 170, 156),
-      neighbors: [],
-      income: 16,
-      depot: { x: 3420, y: 2560 },
-    },
-    {
-      name: 'Southern Drift',
-      kind: 'sea',
-      poly: seaZone(2400, 2900, 1800, 500),
-      neighbors: [],
-      income: 5,
-      depot: { x: 2400, y: 2900 },
-    },
-    {
-      name: 'Low Reef',
-      kind: 'land',
-      poly: island(1400, 2500, 320, 240, 167),
-      neighbors: [],
-      income: 10,
-      depot: { x: 1400, y: 2500 },
-    },
-  ];
+  if (cached) return cached;
+  const polys = SPECS.map((s) =>
+    s.kind === 'sea' ? seaZone(s.cx, s.cy, s.w, s.h) : island(s.cx, s.cy, s.w, s.h, s.seed ?? 1, s.rot ?? 0),
+  );
+  const cents = polys.map(centroid);
+  const landIdx = SPECS.map((s, i) => (s.kind === 'sea' ? -1 : i)).filter((i) => i >= 0);
 
-  const territories: TerritoryDef[] = defs.map((d, i) => ({ ...d, id: i, neighbors: [] }));
+  const territories: TerritoryDef[] = SPECS.map((s, i) => {
+    const poly = polys[i]!;
+    const c = cents[i]!;
+    const bbox = bboxOf(poly);
+    if (s.kind === 'sea') {
+      return {
+        id: i,
+        name: s.name,
+        kind: s.kind,
+        poly,
+        neighbors: [],
+        income: s.income,
+        depot: { x: s.cx, y: s.cy },
+        dock: { x: s.cx, y: s.cy },
+        quay: { x: s.cx, y: s.cy },
+        dockAngle: 0,
+        axis: 0,
+        bbox,
+      };
+    }
 
-  const cents = territories.map((t) => polyCentroid(t.poly));
+    // Choose the open-water approach: best clearance from every other island.
+    let bestScore = -Infinity;
+    let bestAng = 0;
+    let bestQuay = c;
+    let bestDock = c;
+    for (let k = 0; k < 28; k++) {
+      const ang = (k / 28) * TAU;
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      let r = 10;
+      while (r < 600 && pointInPoly(c.x + dx * r, c.y + dy * r, poly)) r += 3;
+      const quay = { x: c.x + dx * (r - 2), y: c.y + dy * (r - 2) };
+      const dock = { x: c.x + dx * (r + 78), y: c.y + dy * (r + 78) };
+      if (dock.x < 140 || dock.y < 140 || dock.x > MAP_W - 140 || dock.y > MAP_H - 140) continue;
+      let clear = Infinity;
+      for (const j of landIdx) {
+        if (j === i) continue;
+        clear = Math.min(clear, distToPoly(dock.x, dock.y, polys[j]!));
+      }
+      const towardCentre = (dx * (MAP_W / 2 - c.x) + dy * (MAP_H / 2 - c.y)) / 2000;
+      const score = Math.min(clear, 260) + towardCentre * 20;
+      if (score > bestScore) {
+        bestScore = score;
+        bestAng = ang;
+        bestQuay = quay;
+        bestDock = dock;
+      }
+    }
+
+    const axis = (s.rot ?? 0) + (s.w >= s.h ? 0 : Math.PI / 2);
+    let depot = c;
+    if (s.kind === 'port') {
+      depot = {
+        x: bestQuay.x - Math.cos(bestAng) * 70,
+        y: bestQuay.y - Math.sin(bestAng) * 70,
+      };
+      if (!pointInPoly(depot.x, depot.y, poly)) depot = c;
+    }
+
+    return {
+      id: i,
+      name: s.name,
+      kind: s.kind,
+      poly,
+      neighbors: [],
+      income: s.income,
+      depot,
+      dock: bestDock,
+      quay: bestQuay,
+      dockAngle: bestAng,
+      axis,
+      bbox,
+    };
+  });
+
   for (let i = 0; i < territories.length; i++) {
     const links: { j: number; d: number }[] = [];
     for (let j = 0; j < territories.length; j++) {
@@ -256,17 +234,20 @@ export function buildTheater(): TerritoryDef[] {
     }
   }
 
+  cached = territories;
   return territories;
 }
 
-export function territoryAt(
-  territories: TerritoryDef[],
-  x: number,
-  y: number,
-): TerritoryDef | null {
+export function pointInTerritory(t: TerritoryDef, x: number, y: number): boolean {
+  const b = t.bbox;
+  if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) return false;
+  return pointInPoly(x, y, t.poly);
+}
+
+export function territoryAt(territories: TerritoryDef[], x: number, y: number): TerritoryDef | null {
   let sea: TerritoryDef | null = null;
   for (const t of territories) {
-    if (pointInPolyFast(x, y, t.poly)) {
+    if (pointInTerritory(t, x, y)) {
       if (t.kind === 'sea') sea = t;
       else return t;
     }
@@ -274,16 +255,12 @@ export function territoryAt(
   return sea;
 }
 
-function pointInPolyFast(x: number, y: number, poly: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const pi = poly[i]!;
-    const pj = poly[j]!;
-    if (pi.y > y !== pj.y > y && x < ((pj.x - pi.x) * (y - pi.y)) / (pj.y - pi.y + 1e-12) + pi.x) {
-      inside = !inside;
-    }
+/** The land territory under a point, or null over open water. */
+export function landAt(territories: TerritoryDef[], x: number, y: number): TerritoryDef | null {
+  for (const t of territories) {
+    if (t.kind !== 'sea' && pointInTerritory(t, x, y)) return t;
   }
-  return inside;
+  return null;
 }
 
 export function isLandKind(kind: TerritoryDef['kind']): boolean {

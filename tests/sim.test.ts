@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { emptyCommand } from '../src/sim/commands';
-import { DIFFICULTIES } from '../src/sim/constants';
-import { isLandKind } from '../src/sim/map';
+import { DIFFICULTIES, UNIT_STATS } from '../src/sim/constants';
+import { buildTheater, distToPoly, isLandKind, landAt, pointInTerritory } from '../src/sim/map';
 import { createWorld, stepWorld, territoryShare } from '../src/sim/sim';
-import { cycleControl, friendlyUnits } from '../src/sim/units';
+import { createUnit, cycleControl, friendlyUnits, tryFire } from '../src/sim/units';
+import { Rng } from '../src/sim/rng';
 import { LocalTransport, PROTOCOL_VERSION, worldToSnapshot, decodeMessage, encodeMessage } from '../src/net';
 
 function run(label: string, fn: () => void): void {
@@ -127,6 +128,91 @@ run('win share / elimination path reachable', () => {
   assert.equal(w.phase, 'victory');
   assert.equal(w.winner, 0);
   assert.ok(territoryShare(w, 0) >= w.config.winShare - 1e-6);
+});
+
+run('islands are separate, smooth and in bounds; docks sit in open water', () => {
+  const T = buildTheater();
+  const land = T.filter((t) => t.kind !== 'sea');
+  for (const a of land) {
+    assert.ok(a.bbox.x0 > 40 && a.bbox.y0 > 40 && a.bbox.x1 < 4760 && a.bbox.y1 < 3160, `${a.name} in bounds`);
+    assert.ok(pointInTerritory(a, a.depot.x, a.depot.y), `${a.name} depot on land`);
+    assert.equal(landAt(T, a.dock.x, a.dock.y), null, `${a.name} dock in water`);
+    for (const b of land) {
+      if (a === b) continue;
+      assert.ok(!a.poly.some((p) => pointInTerritory(b, p.x, p.y)), `${a.name} overlaps ${b.name}`);
+      assert.ok(a.poly.every((p) => distToPoly(p.x, p.y, b.poly) > 60), `${a.name} too close to ${b.name}`);
+    }
+    // No spikes: turning angle between neighbouring edges stays gentle.
+    const n = a.poly.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = a.poly[(i + n - 1) % n]!;
+      const p1 = a.poly[i]!;
+      const p2 = a.poly[(i + 1) % n]!;
+      const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      const a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      let d = Math.abs(a2 - a1);
+      if (d > Math.PI) d = 2 * Math.PI - d;
+      assert.ok(d < 0.5, `${a.name} has a sharp corner`);
+    }
+  }
+});
+
+run('starting forces never overlap or sit on the wrong terrain', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const w = createWorld(seed, 'war');
+    for (const u of w.units) {
+      const land = landAt(w.territories, u.x, u.y) !== null;
+      if (u.branch === 'sea') assert.ok(!land, `ship ${u.name} spawned on land (seed ${seed})`);
+      if (u.branch === 'land') assert.ok(land, `tank ${u.name} spawned at sea (seed ${seed})`);
+      for (const o of w.units) {
+        if (o.id <= u.id || o.branch !== u.branch) continue;
+        const d = Math.hypot(u.x - o.x, u.y - o.y);
+        assert.ok(d >= (UNIT_STATS[u.kind].radius + UNIT_STATS[o.kind].radius) * 0.8, `${u.name} overlaps ${o.name}`);
+      }
+    }
+  }
+});
+
+run('separation pushes stacked units apart without beaching them', () => {
+  const w = createWorld(7, 'fleet');
+  const rng = new Rng(1);
+  const p = w.territories.find((t) => t.kind === 'port')!;
+  const a = createUnit(w, rng, 1, 'destroyer', p.dock.x + 300, p.dock.y, 0);
+  const b = createUnit(w, rng, 1, 'destroyer', p.dock.x + 300, p.dock.y, 0);
+  w.units.push(a, b);
+  for (let i = 0; i < 90; i++) stepWorld(w, emptyCommand(w.controlId));
+  const d = Math.hypot(a.x - b.x, a.y - b.y);
+  assert.ok(d > UNIT_STATS.destroyer.radius * 1.4, `separated (${d.toFixed(1)})`);
+  assert.equal(landAt(w.territories, a.x, a.y), null);
+});
+
+run('ammo is consumed per shot and an empty magazine cannot fire', () => {
+  const w = createWorld(3, 'patrol');
+  const u = friendlyUnits(w, 0).find((x) => x.kind === 'destroyer')!;
+  const before = u.ammo;
+  u.reload = 0;
+  const ax = u.x + Math.cos(u.angle) * 100;
+  const ay = u.y + Math.sin(u.angle) * 100;
+  assert.ok(tryFire(w, u, ax, ay));
+  assert.equal(u.ammo, before - 1);
+  u.ammo = 0;
+  u.reload = 0;
+  assert.equal(tryFire(w, u, ax, ay), false);
+});
+
+run('landing ships unload armor onto hostile shore', () => {
+  const w = createWorld(11, 'fleet');
+  const enemyLand = w.territories.find((t) => t.kind === 'land' && w.ownership[t.id] !== 0)!;
+  w.units = w.units.filter((u) => u.faction !== enemyLand.id && w.ownership[enemyLand.id] !== u.faction);
+  const rng = new Rng(5);
+  const ship = createUnit(w, rng, 0, 'amphib', enemyLand.depot.x, enemyLand.depot.y, 0);
+  w.units.push(ship);
+  w.controlId = ship.id;
+  const tanksBefore = w.units.filter((u) => u.faction === 0 && u.kind === 'tank').length;
+  for (let i = 0; i < 60 * 6; i++) stepWorld(w, emptyCommand(w.controlId));
+  const tanksAfter = w.units.filter((u) => u.faction === 0 && u.kind === 'tank').length;
+  assert.ok(tanksAfter > tanksBefore, 'armor landed');
+  assert.equal(ship.cargo, 0);
 });
 
 run('net protocol snapshot round-trip', () => {
