@@ -7,11 +7,30 @@ import {
   groupUnit,
   pruneControlGroups,
 } from '../src/sim/controlGroups';
-import { buildTheater, distToPoly, isLandKind, landAt, pointInTerritory } from '../src/sim/map';
+import { buildTheater, distToPoly, isLandKind, landAt, nearestShore, pointInTerritory } from '../src/sim/map';
 import { createWorld, stepWorld, territoryShare } from '../src/sim/sim';
-import { createUnit, cycleControl, friendlyUnits, tryFire } from '../src/sim/units';
+import { applyUnitCommand, createUnit, cycleControl, friendlyUnits, tryFire } from '../src/sim/units';
 import { Rng } from '../src/sim/rng';
 import { LocalTransport, PROTOCOL_VERSION, worldToSnapshot, decodeMessage, encodeMessage } from '../src/net';
+import type { UnitKind } from '../src/sim/types';
+
+function hullTouchesLand(
+  territories: ReturnType<typeof buildTheater>,
+  kind: UnitKind,
+  x: number,
+  y: number,
+  angle: number,
+): boolean {
+  const span = UNIT_STATS[kind].length * 0.38;
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  const pts = [
+    [x, y],
+    [x + ca * span, y + sa * span],
+    [x - ca * span * 0.7, y - sa * span * 0.7],
+  ] as const;
+  return pts.some(([px, py]) => landAt(territories, px, py) !== null);
+}
 
 function run(label: string, fn: () => void): void {
   try {
@@ -273,14 +292,164 @@ run('landing ships unload armor onto hostile shore', () => {
   const enemyLand = w.territories.find((t) => t.kind === 'land' && w.ownership[t.id] !== 0)!;
   w.units = w.units.filter((u) => u.faction !== enemyLand.id && w.ownership[enemyLand.id] !== u.faction);
   const rng = new Rng(5);
-  const ship = createUnit(w, rng, 0, 'amphib', enemyLand.depot.x, enemyLand.depot.y, 0);
+  // Unload from the waterline — landing ships no longer drive inland.
+  const ship = createUnit(w, rng, 0, 'amphib', enemyLand.dock.x, enemyLand.dock.y, enemyLand.dockAngle + Math.PI);
   w.units.push(ship);
   w.controlId = ship.id;
+  ship.vx = 0;
+  ship.vy = 0;
   const tanksBefore = w.units.filter((u) => u.faction === 0 && u.kind === 'tank').length;
   for (let i = 0; i < 60 * 6; i++) stepWorld(w, emptyCommand(w.controlId));
   const tanksAfter = w.units.filter((u) => u.faction === 0 && u.kind === 'tank').length;
   assert.ok(tanksAfter > tanksBefore, 'armor landed');
   assert.equal(ship.cargo, 0);
+  assert.equal(landAt(w.territories, ship.x, ship.y), null, 'landing ship stayed in water');
+});
+
+run('ships never enter land at speed, after jumps, or when spawned inland', () => {
+  const islands = ['Halloran Hills', 'Grey Atoll', 'Long Strand', 'Low Reef', 'Port Halloran'];
+  const kinds: UnitKind[] = ['frigate', 'destroyer', 'cruiser', 'carrier', 'amphib'];
+  for (const name of islands) {
+    for (const kind of kinds) {
+      for (const lock of [0, 0.4]) {
+        const w = createWorld(42, 'patrol');
+        const isl = w.territories.find((t) => t.name === name)!;
+        const cx = (isl.bbox.x0 + isl.bbox.x1) / 2;
+        const cy = (isl.bbox.y0 + isl.bbox.y1) / 2;
+        // Approach from south of the island.
+        let x = cx;
+        let y = isl.bbox.y1 + 40;
+        while (landAt(w.territories, x, y)) y += 5;
+        y += 30;
+        const ship = createUnit(w, new Rng(9), 0, kind, x, y, -Math.PI / 2);
+        w.units.push(ship);
+        w.controlId = ship.id;
+        ship.vx = 0;
+        ship.vy = -UNIT_STATS[kind].maxSpeed;
+        ship.controlLock = lock;
+        for (let i = 0; i < 200; i++) {
+          if (i === 40) {
+            const jump = emptyCommand(ship.id);
+            jump.jumpNext = true;
+            stepWorld(w, jump);
+          }
+          const cmd = emptyCommand(w.controlId);
+          cmd.throttle = 1;
+          stepWorld(w, cmd);
+          assert.equal(
+            landAt(w.territories, ship.x, ship.y),
+            null,
+            `${kind} center on ${name} (lock=${lock}) at t=${i}`,
+          );
+          assert.equal(
+            hullTouchesLand(w.territories, kind, ship.x, ship.y, ship.angle),
+            false,
+            `${kind} hull on ${name} (lock=${lock}) at t=${i}`,
+          );
+        }
+      }
+    }
+  }
+
+  // Deep inland spawn must eject into water, not stick with a dead bounce.
+  const w = createWorld(7, 'fleet');
+  const grey = w.territories.find((t) => t.name === 'Grey Atoll')!;
+  const stuck = createUnit(
+    w,
+    new Rng(1),
+    0,
+    'destroyer',
+    (grey.bbox.x0 + grey.bbox.x1) / 2,
+    (grey.bbox.y0 + grey.bbox.y1) / 2,
+    0,
+  );
+  w.units.push(stuck);
+  w.controlId = stuck.id;
+  stuck.vx = 40;
+  stuck.vy = 10;
+  for (let i = 0; i < 45; i++) applyUnitCommand(w, stuck, emptyCommand(stuck.id));
+  assert.equal(landAt(w.territories, stuck.x, stuck.y), null, 'ejected inland destroyer');
+  assert.equal(hullTouchesLand(w.territories, 'destroyer', stuck.x, stuck.y, stuck.angle), false);
+});
+
+run('ships can still reach the pier edge at ports', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.name === 'Port Halloran')!;
+  const ship = createUnit(w, new Rng(2), 0, 'destroyer', port.dock.x, port.dock.y, port.dockAngle + Math.PI);
+  w.units.push(ship);
+  w.controlId = ship.id;
+  ship.angle = Math.atan2(port.quay.y - ship.y, port.quay.x - ship.x);
+  ship.vx = Math.cos(ship.angle) * 70;
+  ship.vy = Math.sin(ship.angle) * 70;
+  for (let i = 0; i < 180; i++) {
+    const cmd = emptyCommand(ship.id);
+    cmd.throttle = 1;
+    applyUnitCommand(w, ship, cmd);
+  }
+  const dQuay = Math.hypot(ship.x - port.quay.x, ship.y - port.quay.y);
+  assert.ok(dQuay < 90, `too far from pier (${dQuay.toFixed(1)})`);
+  assert.equal(landAt(w.territories, ship.x, ship.y), null);
+  assert.equal(hullTouchesLand(w.territories, 'destroyer', ship.x, ship.y, ship.angle), false);
+});
+
+run('tanks stay on land; jets ignore terrain', () => {
+  const w = createWorld(42, 'patrol');
+  const hills = w.territories.find((t) => t.name === 'Halloran Hills')!;
+  const tank = createUnit(w, new Rng(3), 0, 'tank', hills.depot.x, hills.depot.y, Math.PI / 2);
+  w.units.push(tank);
+  w.controlId = tank.id;
+  tank.vx = 0;
+  tank.vy = UNIT_STATS.tank.maxSpeed;
+  for (let i = 0; i < 240; i++) {
+    const cmd = emptyCommand(tank.id);
+    cmd.throttle = 1;
+    applyUnitCommand(w, tank, cmd);
+    assert.ok(landAt(w.territories, tank.x, tank.y), `tank left land at t=${i}`);
+  }
+
+  // Drop a tank at sea — must be pulled back ashore.
+  const wet = createUnit(w, new Rng(4), 0, 'tank', hills.dock.x, hills.dock.y, 0);
+  w.units.push(wet);
+  for (let i = 0; i < 30; i++) applyUnitCommand(w, wet, emptyCommand(wet.id));
+  assert.ok(landAt(w.territories, wet.x, wet.y), 'tank rescued from sea');
+
+  const jet = createUnit(w, new Rng(5), 0, 'fighter', hills.dock.x - 100, hills.depot.y, 0);
+  w.units.push(jet);
+  jet.vx = UNIT_STATS.fighter.maxSpeed;
+  jet.vy = 0;
+  const x0 = jet.x;
+  for (let i = 0; i < 90; i++) {
+    const cmd = emptyCommand(jet.id);
+    cmd.throttle = 1;
+    applyUnitCommand(w, jet, cmd);
+  }
+  assert.ok(jet.x - x0 > 200, 'jet crossed island freely');
+});
+
+run('AI ships stay off land over a long tick', () => {
+  const w = createWorld(99, 'war');
+  for (let i = 0; i < 900; i++) {
+    stepWorld(w, emptyCommand(w.controlId));
+    for (const u of w.units) {
+      if (!u.alive || u.branch !== 'sea') continue;
+      assert.equal(
+        landAt(w.territories, u.x, u.y),
+        null,
+        `AI ${u.kind} ${u.name} on land at tick ${w.tick}`,
+      );
+    }
+  }
+});
+
+run('nearestShore outward normal points into water', () => {
+  const T = buildTheater();
+  const land = T.find((t) => t.name === 'Halloran Hills')!;
+  const shore = nearestShore(land.poly, land.depot.x, land.depot.y);
+  assert.equal(shore.inside, true);
+  const outX = shore.x + shore.nx * 8;
+  const outY = shore.y + shore.ny * 8;
+  assert.equal(landAt(T, outX, outY), null);
+  assert.ok(distToPoly(land.depot.x, land.depot.y, land.poly) > 1);
 });
 
 run('net protocol snapshot round-trip', () => {

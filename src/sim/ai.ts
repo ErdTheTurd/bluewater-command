@@ -94,14 +94,14 @@ export function aiCommand(
 }
 
 function blockedAt(world: WorldState, u: UnitState, x: number, y: number): boolean {
-  if (u.branch === 'air' || u.kind === 'amphib') return false;
+  if (u.branch === 'air') return false;
   const land = landAt(world.territories, x, y) !== null;
   return u.branch === 'land' ? !land : land;
 }
 
 /** Look-ahead steering: ships keep off the beach, tanks keep off the water. */
 function avoidTerrain(world: WorldState, u: UnitState, cmd: UnitCommand): void {
-  if (u.branch === 'air' || u.kind === 'amphib') return;
+  if (u.branch === 'air') return;
   const sp = Math.hypot(u.vx, u.vy);
   const r = UNIT_STATS[u.kind].radius;
   const look = u.branch === 'land' ? 36 + r : Math.max(90, sp * 1.9 + r * 1.4);
