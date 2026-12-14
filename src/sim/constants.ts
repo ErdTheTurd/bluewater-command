@@ -10,13 +10,19 @@ export const WIN_SHARE = 0.6;
 
 export const INCOME_INTERVAL = 12; // seconds between payouts
 
+/**
+ * Six navies. Each sticks to one naming habit for hulls:
+ * Bluewater = English coastal towns, Halifax = seabirds,
+ * Murmansk = Arctic animals, Busan = Korean ports,
+ * Toulon = Mediterranean towns, Aden = Gulf / Red Sea ports.
+ */
 export const FACTION_NAMES = [
   'Bluewater',
-  'Iron Reef',
-  'Sandline',
-  'Northwatch',
-  'Coral Pact',
-  'Ash Harbor',
+  'Halifax',
+  'Murmansk',
+  'Busan',
+  'Toulon',
+  'Aden',
 ] as const;
 
 /** Faction accent colors: clean, distinct on turquoise water and green land. */
@@ -160,7 +166,7 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     maxAmmo: 28,
     ammoRegen: 1.6,
     cost: 160,
-    label: 'Landing Ship',
+    label: 'Landing ship',
   },
   fighter: {
     kind: 'fighter',
@@ -219,8 +225,8 @@ export interface DifficultyTuning {
 export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   patrol: {
     id: 'patrol',
-    label: 'Patrol',
-    blurb: 'Cautious rivals. Room to learn the theater.',
+    label: 'Easy',
+    blurb: '3 soft AI.',
     aiAggro: 0.55,
     aiIncomeMult: 0.85,
     playerIncomeMult: 1.15,
@@ -230,8 +236,8 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   },
   fleet: {
     id: 'fleet',
-    label: 'Fleet Action',
-    blurb: 'Balanced pressure across sea, air, and shore.',
+    label: 'Normal',
+    blurb: '4 AI. Even fight.',
     aiAggro: 0.85,
     aiIncomeMult: 1,
     playerIncomeMult: 1,
@@ -241,8 +247,8 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   },
   war: {
     id: 'war',
-    label: 'Open War',
-    blurb: 'Aggressive invasions. Mistakes are punished.',
+    label: 'Hard',
+    blurb: '5 AI. They shoot first.',
     aiAggro: 1.15,
     aiIncomeMult: 1.15,
     playerIncomeMult: 0.9,
@@ -252,19 +258,47 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   },
 };
 
-export const UNIT_NAMES = {
-  sea: [
-    'Harrow',
-    'Keelward',
-    'Brine',
-    'Cutter',
-    'Wake',
-    'Gale',
-    'Ridge',
-    'Harbor',
-    'Sentry',
-    'Vigil',
-  ],
-  air: ['Dart', 'Shear', 'Kite', 'Vesper', 'Ash', 'Crow', 'Nimbus', 'Quill'],
-  land: ['Anvil', 'Ridgeback', 'Mortar', 'Spur', 'Bolt', 'Hearth', 'Rampart', 'Forge'],
-} as const;
+type NamePool = { sea: readonly string[]; air: readonly string[]; land: readonly string[] };
+
+/**
+ * Hull names only. Index matches FACTION_NAMES.
+ * Type (destroyer, fighter, tank) is shown next to the name in the HUD.
+ */
+export const UNIT_NAMES: readonly NamePool[] = [
+  // Bluewater — English coastal towns
+  {
+    sea: ['Hastings', 'Belfast', 'Dover', 'Plymouth', 'Harwich', 'Whitby', 'Falmouth', 'Scarborough', 'Yarmouth', 'Portsmouth'],
+    air: ['Brighton', 'Ramsgate', 'Newhaven', 'Shoreham', 'Folkestone', 'Deal', 'Margate', 'Lowestoft'],
+    land: ['Cornwall', 'Devon', 'Kent', 'Sussex', 'Norfolk', 'Dorset', 'Essex', 'Suffolk'],
+  },
+  // Halifax — seabirds
+  {
+    sea: ['Kestrel', 'Osprey', 'Tern', 'Petrel', 'Gannet', 'Puffin', 'Auk', 'Skua', 'Fulmar', 'Shearwater'],
+    air: ['Kestrel', 'Tern', 'Petrel', 'Gannet', 'Puffin', 'Skua', 'Fulmar', 'Auk'],
+    land: ['Osprey', 'Gannet', 'Tern', 'Petrel', 'Puffin', 'Auk', 'Skua', 'Fulmar'],
+  },
+  // Murmansk — Arctic animals
+  {
+    sea: ['Beluga', 'Narwhal', 'Walrus', 'Seal', 'Orca', 'Minke', 'Bowhead', 'Ringed', 'Bearded', 'Harp'],
+    air: ['Beluga', 'Narwhal', 'Walrus', 'Seal', 'Orca', 'Minke', 'Bowhead', 'Harp'],
+    land: ['Walrus', 'Seal', 'Beluga', 'Narwhal', 'Orca', 'Minke', 'Ringed', 'Bearded'],
+  },
+  // Busan — Korean ports and coasts
+  {
+    sea: ['Busan', 'Incheon', 'Mokpo', 'Gunsan', 'Ulsan', 'Pohang', 'Jeju', 'Yeosu', 'Tongyeong', 'Sokcho'],
+    air: ['Busan', 'Incheon', 'Mokpo', 'Ulsan', 'Jeju', 'Yeosu', 'Pohang', 'Sokcho'],
+    land: ['Busan', 'Incheon', 'Mokpo', 'Gunsan', 'Ulsan', 'Jeju', 'Yeosu', 'Pohang'],
+  },
+  // Toulon — Mediterranean towns
+  {
+    sea: ['Toulon', 'Nice', 'Ajaccio', 'Bastia', 'Livorno', 'Genoa', 'Palermo', 'Bari', 'Split', 'Dubrovnik'],
+    air: ['Toulon', 'Nice', 'Ajaccio', 'Livorno', 'Genoa', 'Palermo', 'Split', 'Bari'],
+    land: ['Provence', 'Corsica', 'Liguria', 'Calabria', 'Dalmatia', 'Sicily', 'Apulia', 'Var'],
+  },
+  // Aden — Gulf / Red Sea ports
+  {
+    sea: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Berbera', 'Mukalla', 'Hodeidah'],
+    air: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Berbera'],
+    land: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Mukalla'],
+  },
+];

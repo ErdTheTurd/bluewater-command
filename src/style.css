@@ -258,11 +258,17 @@ button {
 .t-win .row {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
   font-size: 12px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.04em;
   font-weight: 600;
   color: var(--mut);
-  text-transform: uppercase;
+  text-transform: none;
+}
+.t-win .row span {
+  flex: 1;
+  min-width: 0;
 }
 .t-win .row b {
   font-family: var(--mono);
@@ -359,13 +365,19 @@ button {
   background: rgba(11, 16, 21, 0.94);
   border: 1px solid var(--line);
   border-left: 3px solid var(--acc);
+  font-family: var(--body);
   font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-transform: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+#toast.urgent {
+  border-left-color: var(--danger);
+  color: #ffe8e4;
+  letter-spacing: 0.08em;
 }
 
 /* Minimap */
@@ -596,7 +608,7 @@ body.map-open #btn-jump {
   line-height: 1;
   font-weight: 700;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
+  text-transform: none;
 }
 .dialog .sub {
   margin: 8px 0 18px;
@@ -604,6 +616,8 @@ body.map-open #btn-jump {
   font-size: 15px;
   line-height: 1.4;
   color: var(--mut);
+  text-transform: none;
+  letter-spacing: 0;
 }
 .dialog .stats {
   display: grid;

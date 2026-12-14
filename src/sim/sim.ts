@@ -134,7 +134,7 @@ export function createWorld(
     strategicView: false,
     winner: null,
     incomeTimer: INCOME_INTERVAL * 0.5,
-    message: 'Theater open — seize ports and islands',
+    message: 'Map is live. Take the ports.',
     messageT: 4,
   };
 
@@ -284,7 +284,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
     const u = world.units.find((x) => x.id === world.controlId);
     if (u) {
       u.controlLock = 0.15;
-      world.message = `Now commanding ${u.name}`;
+      world.message = `Helm to ${u.name}.`;
       world.messageT = 2;
     }
   } else if (cmd.jumpPrev) {
@@ -299,7 +299,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
     const u = world.units.find((x) => x.id === world.controlId);
     if (u) {
       u.controlLock = 0.15;
-      world.message = `Now commanding ${u.name}`;
+      world.message = `Helm to ${u.name}.`;
       world.messageT = 2;
     }
   } else if (cmd.jumpId > 0) {
@@ -316,7 +316,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
         unitId: target.id,
         faction: world.playerFaction,
       });
-      world.message = `Now commanding ${target.name}`;
+      world.message = `Helm to ${target.name}.`;
       world.messageT = 2;
     }
   }
@@ -449,7 +449,12 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
           const killer = world.units.find((x) => x.id === p.ownerId);
           const victimName = u.name;
           if (killer && killer.faction === world.playerFaction) {
-            world.message = `${victimName} destroyed`;
+            world.message =
+              u.branch === 'sea'
+                ? `${victimName} sunk.`
+                : u.branch === 'air'
+                  ? `${victimName} down.`
+                  : `${victimName} knocked out.`;
             world.messageT = 2.5;
           }
         }

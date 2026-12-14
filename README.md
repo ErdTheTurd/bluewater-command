@@ -1,8 +1,8 @@
 # Bluewater Command
 
-Hand-inked combined-arms theater: ships, jets, and tanks contest a finite archipelago. Hold land, ports, and airbases; income funds reinforcements. Win by securing enough of the map or eliminating rivals.
+Solo fight for 22 islands with ships, jets, and tanks. Take ports for supply. Hold 14 to win.
 
-**Solo vs AI in v1.** Online multiplayer (WebRTC + Supabase Realtime signaling/relay) is architected under `src/net/` but not wired yet.
+Online multiplayer (WebRTC + Supabase Realtime) is sketched under `src/net/` but not wired yet.
 
 ## Play
 
@@ -11,15 +11,15 @@ npm install
 npm run dev
 ```
 
-- **WASD** helm · **Mouse** aim · **Click / Space** fire  
-- **Tab** / **Shift+Tab** jump between friendly units  
-- **Shift** afterburner (fighters) · **M** strategic map · **Esc** pause  
+- **WASD** helm · **Mouse** aim · **Click / Space** fire
+- **Tab** / **Shift+Tab** next friendly unit
+- **Shift** boost (jets) · **M** map · **Esc** pause
 
 ## Scripts
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Headless sim tests (capture, income, AI, jump, protocol) |
+| `npm test` | Headless sim tests |
 | `npm run build` | Production build (`base: /bluewater-command/`) |
 | `npm run build:preview` | Relative-base build into `preview/` |
 | `npm run test:smoke` | Playwright desktop + phone screenshots |

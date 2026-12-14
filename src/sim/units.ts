@@ -15,8 +15,8 @@ export function createUnit(
   angle = 0,
 ): UnitState {
   const stats = UNIT_STATS[kind];
-  const pool = UNIT_NAMES[stats.branch];
-  const name = `${stats.label} ${rng.pick(pool)}`;
+  const pool = UNIT_NAMES[faction]?.[stats.branch] ?? UNIT_NAMES[0]![stats.branch];
+  const name = rng.pick(pool);
   const id = world.nextId++;
   return {
     id,
@@ -351,7 +351,7 @@ export function tickLandings(world: WorldState, rng: Rng): void {
           u.cargo -= 1;
           world.events.push({ type: 'land', x: spot.x, y: spot.y, unitId: t.id, faction: u.faction });
           if (u.faction === world.playerFaction) {
-            world.message = 'Armor ashore';
+            world.message = 'Tanks on the beach.';
             world.messageT = 2;
           }
         }

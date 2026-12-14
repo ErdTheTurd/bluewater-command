@@ -83,16 +83,21 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
       const taker = topFaction;
       world.ownership[tid] = taker;
       cap.progress = 0;
-      const name = world.territories[tid]!.name;
-      const fname = world.factions[taker]?.name ?? 'Force';
+      const t = world.territories[tid]!;
+      const name = t.name;
+      const fname = world.factions[taker]?.name ?? 'Enemy';
       world.events.push({
         type: 'capture',
-        x: polyCentroid(world.territories[tid]!.poly).x,
-        y: polyCentroid(world.territories[tid]!.poly).y,
+        x: polyCentroid(t.poly).x,
+        y: polyCentroid(t.poly).y,
         faction: taker,
         territoryId: tid,
       });
-      pushMessage(world, `${fname} takes ${name}`);
+      if (taker === world.playerFaction) {
+        pushMessage(world, `${name} taken. +${t.income} supply.`);
+      } else {
+        pushMessage(world, `${fname} took ${name}.`);
+      }
     }
   }
 
@@ -255,7 +260,7 @@ export function checkVictory(world: WorldState): void {
     const lands = countOwned(world, f.id);
     if (!units && lands === 0 && !f.isPlayer) {
       f.alive = false;
-      pushMessage(world, `${f.name} eliminated`);
+      pushMessage(world, `${f.name} is out.`);
     }
     if (lands >= need) {
       world.winner = f.id;
@@ -267,7 +272,7 @@ export function checkVictory(world: WorldState): void {
         faction: f.id,
         value: lands,
       });
-      pushMessage(world, f.isPlayer ? 'Theater secured' : `${f.name} controls the theater`);
+      pushMessage(world, f.isPlayer ? "Last port's ours. Map's yours." : `${f.name} holds the map.`);
       return;
     }
   }
@@ -281,7 +286,7 @@ export function checkVictory(world: WorldState): void {
     world.phase = 'defeat';
     world.winner = null;
     world.events.push({ type: 'lose', x: 0, y: 0, faction: pf });
-    pushMessage(world, 'Command lost — all forces destroyed');
+    pushMessage(world, "Last ship's gone.");
   }
 
   // Only one faction left
