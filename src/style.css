@@ -374,6 +374,11 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#toast.urgent {
+  border-left-color: var(--danger);
+  color: #ffe8e4;
+  letter-spacing: 0.08em;
+}
 
 /* Minimap */
 #mini {

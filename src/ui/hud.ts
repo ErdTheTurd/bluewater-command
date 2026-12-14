@@ -23,6 +23,8 @@ export interface HudApi {
   rects(): Rect[];
   /** Player kills this match (ships + jets + tanks). Set from main. */
   kills: number;
+  /** Clear one-shot radio alerts between matches. */
+  resetAlerts(): void;
   onJump: (() => void) | null;
   onMap: (() => void) | null;
   onResume: (() => void) | null;
@@ -57,17 +59,17 @@ export function mountHud(parent: HTMLElement): HudApi {
         <div class="stat"><label>Ammo</label><div class="bar ammo" id="b-ammo"><i></i></div><span class="v" id="v-ammo"></span></div>
         <div class="stat" id="row-fuel"><label>Fuel</label><div class="bar fuel" id="b-fuel"><i></i></div><span class="v" id="v-fuel"></span></div>
         <div class="u-read"><span>Speed <b id="r-spd">0</b></span><span>Hdg <b id="r-hdg">000</b></span><span id="r-extra"></span></div>
-        <div class="u-hold"><span>Ports <b id="h-own">0/0</b></span><span>Cash <b id="h-cash">0</b></span></div>
+        <div class="u-hold"><span>Held <b id="h-own">0/0</b></span><span>Supply <b id="h-cash">0</b></span></div>
       </div>
     </section>
     <div id="toast" class="hidden"></div>
     <section class="panel" id="theater" aria-label="Score">
       <div class="p-head">Score<span class="r" id="t-clock">00:00</span></div>
       <div class="t-win">
-        <div class="row"><span id="t-win-label">Hold 14 of 22 to win</span><b id="t-need">0 / 0</b></div>
+        <div class="row"><span id="t-win-label">Need 14 of 22</span><b id="t-need">0 / 0</b></div>
         <div class="t-track"><i id="t-fill"></i></div>
       </div>
-      <div class="t-cols"><span></span><span>Navy</span><span>Hold</span><span>Units</span><span>Cash</span></div>
+      <div class="t-cols"><span></span><span>Navy</span><span>Held</span><span>Units</span><span>Supply</span></div>
       <div id="t-rows"></div>
     </section>
     <section class="panel" id="mini" aria-label="Map">
@@ -79,10 +81,10 @@ export function mountHud(parent: HTMLElement): HudApi {
       </div>
     </section>
     <div class="panel" id="hints">
-      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Move</span>
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Helm</span>
       <span><kbd>Mouse</kbd>Aim</span>
       <span><kbd>Click</kbd>Fire</span>
-      <span><kbd>Shift</kbd>Afterburner</span>
+      <span><kbd>Shift</kbd>Boost</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
     <div id="touch" class="hidden">
@@ -97,9 +99,9 @@ export function mountHud(parent: HTMLElement): HudApi {
         <div class="p-head">Paused</div>
         <div class="d-body">
           <h2>Paused</h2>
-          <p class="sub">Nothing moves until you resume.</p>
+          <p class="sub">Clock's stopped.</p>
           <button type="button" class="btn primary" id="btn-resume">Resume</button>
-          <button type="button" class="btn" id="btn-menu">Quit to menu</button>
+          <button type="button" class="btn" id="btn-menu">Quit</button>
         </div>
       </div>
     </div>
@@ -107,14 +109,14 @@ export function mountHud(parent: HTMLElement): HudApi {
       <div class="dialog">
         <div class="p-head" id="end-head">Result</div>
         <div class="d-body">
-          <h2 id="end-title">Game over</h2>
+          <h2 id="end-title">Over</h2>
           <p class="sub" id="end-body"></p>
           <div class="stats">
             <div><small>Held</small><b id="e-sec">0</b></div>
             <div><small>Units</small><b id="e-units">0</b></div>
             <div><small>Time</small><b id="e-time">0:00</b></div>
           </div>
-          <button type="button" class="btn primary" id="btn-end-menu">Back to menu</button>
+          <button type="button" class="btn primary" id="btn-end-menu">Menu</button>
         </div>
       </div>
     </div>
@@ -158,6 +160,10 @@ export function mountHud(parent: HTMLElement): HudApi {
   let touchOn = false;
   let frameN = 0;
   let sized = '';
+  let hullAlertId = -1;
+  let fuelAlertId = -1;
+  let localAlert = '';
+  let localAlertT = 0;
 
   const clock = (t: number): string => {
     const s = Math.floor(t);
@@ -167,6 +173,12 @@ export function mountHud(parent: HTMLElement): HudApi {
   const api: HudApi = {
     root,
     kills: 0,
+    resetAlerts() {
+      hullAlertId = -1;
+      fuelAlertId = -1;
+      localAlert = '';
+      localAlertT = 0;
+    },
     onJump: null,
     onMap: null,
     onResume: null,
@@ -179,9 +191,10 @@ export function mountHud(parent: HTMLElement): HudApi {
       if (unit) {
         const st = UNIT_STATS[unit.kind];
         el.name.textContent = unit.name;
-        el.cls.textContent = st.label;
+        el.cls.textContent = `${unit.name}-class ${st.label.toLowerCase()}`;
         el.branch.textContent = BRANCH_TAG[unit.branch];
-        setBar(el.bHull, unit.hp / unit.maxHp, 0.3);
+        const hullFrac = unit.hp / unit.maxHp;
+        setBar(el.bHull, hullFrac, 0.3);
         el.vHull.textContent = `${Math.ceil(unit.hp)}/${unit.maxHp}`;
         setBar(el.bAmmo, unit.ammo / unit.maxAmmo, 0.2);
         el.vAmmo.textContent = `${Math.floor(unit.ammo)}/${unit.maxAmmo}`;
@@ -190,6 +203,16 @@ export function mountHud(parent: HTMLElement): HudApi {
         if (air) {
           setBar(el.bFuel, unit.fuel / MAX_FUEL, 0.2);
           el.vFuel.textContent = `${Math.ceil(unit.fuel)}s`;
+          if (unit.fuel < 8 && fuelAlertId !== unit.id) {
+            fuelAlertId = unit.id;
+            localAlert = 'BINGO FUEL!';
+            localAlertT = 2.2;
+          }
+        }
+        if (hullFrac > 0 && hullFrac <= 0.3 && hullAlertId !== unit.id) {
+          hullAlertId = unit.id;
+          localAlert = 'TAKING WATER!';
+          localAlertT = 2.2;
         }
         const spd = Math.hypot(unit.vx, unit.vy);
         el.spd.textContent = String(Math.round(spd / 2));
@@ -208,10 +231,17 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.rowFuel.style.display = 'none';
       }
 
-      if (world.messageT > 0 && world.message) {
+      if (localAlertT > 0) {
+        localAlertT -= 1 / 60;
+        if (el.toast.textContent !== localAlert) el.toast.textContent = localAlert;
+        el.toast.classList.remove('hidden');
+        el.toast.classList.add('urgent');
+      } else if (world.messageT > 0 && world.message) {
+        el.toast.classList.remove('urgent');
         if (el.toast.textContent !== world.message) el.toast.textContent = world.message;
         el.toast.classList.remove('hidden');
       } else {
+        el.toast.classList.remove('urgent');
         el.toast.classList.add('hidden');
       }
 
@@ -222,7 +252,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         const total = world.territories.length;
         const need = Math.ceil(total * world.config.winShare);
         const me = rows.find((r) => r.isPlayer)!;
-        el.winLabel.textContent = `Hold ${need} of ${total} to win`;
+        el.winLabel.textContent = `Need ${need} of ${total}`;
         el.need.textContent = `${me.territories} / ${need}`;
         el.fill.style.width = `${Math.min(100, (me.territories / need) * 100)}%`;
         el.clock.textContent = clock(world.time);
@@ -255,15 +285,16 @@ export function mountHud(parent: HTMLElement): HudApi {
             end.classList.remove('hidden');
             const won = world.phase === 'victory';
             const kills = api.kills;
+            const foe = rows.find((r) => r.id === world.winner)?.name ?? 'Them';
             $(root, '#end-head').textContent = won ? 'Win' : 'Loss';
-            $(root, '#end-title').textContent = won ? 'You won' : 'You lost';
+            $(root, '#end-title').textContent = won ? "Map's yours" : "We're done";
             $(root, '#end-body').textContent = won
               ? kills > 0
-                ? `You hold ${me.territories} of ${total}. You sank ${kills}.`
-                : `You hold ${me.territories} of ${total}.`
+                ? `Last port's ours. ${kills} sunk.`
+                : "Last port's ours. Map's yours."
               : me.units === 0
-                ? 'No units left.'
-                : `${rows.find((r) => r.id === world.winner)?.name ?? 'Enemy'} holds ${need}.`;
+                ? "Last ship's gone."
+                : `${foe} holds the map.`;
             $(root, '#e-sec').textContent = String(me.territories);
             $(root, '#e-units').textContent = String(me.units);
             $(root, '#e-time').textContent = clock(world.time);

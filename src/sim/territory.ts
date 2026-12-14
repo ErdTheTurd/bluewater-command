@@ -83,22 +83,20 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
       const taker = topFaction;
       world.ownership[tid] = taker;
       cap.progress = 0;
-      const name = world.territories[tid]!.name;
+      const t = world.territories[tid]!;
+      const name = t.name;
       const fname = world.factions[taker]?.name ?? 'Enemy';
-      const kind = world.territories[tid]!.kind;
       world.events.push({
         type: 'capture',
-        x: polyCentroid(world.territories[tid]!.poly).x,
-        y: polyCentroid(world.territories[tid]!.poly).y,
+        x: polyCentroid(t.poly).x,
+        y: polyCentroid(t.poly).y,
         faction: taker,
         territoryId: tid,
       });
       if (taker === world.playerFaction) {
-        const what =
-          kind === 'port' ? 'Port' : kind === 'airbase' ? 'Airbase' : kind === 'sea' ? 'Sea lane' : 'Island';
-        pushMessage(world, `${what} captured`);
+        pushMessage(world, `${name} taken. +${t.income} supply.`);
       } else {
-        pushMessage(world, `${fname} took ${name}`);
+        pushMessage(world, `${fname} took ${name}.`);
       }
     }
   }
@@ -262,7 +260,7 @@ export function checkVictory(world: WorldState): void {
     const lands = countOwned(world, f.id);
     if (!units && lands === 0 && !f.isPlayer) {
       f.alive = false;
-      pushMessage(world, `${f.name} is out`);
+      pushMessage(world, `${f.name} is out.`);
     }
     if (lands >= need) {
       world.winner = f.id;
@@ -274,7 +272,7 @@ export function checkVictory(world: WorldState): void {
         faction: f.id,
         value: lands,
       });
-      pushMessage(world, f.isPlayer ? 'You won' : `${f.name} won`);
+      pushMessage(world, f.isPlayer ? "Last port's ours. Map's yours." : `${f.name} holds the map.`);
       return;
     }
   }
@@ -288,7 +286,7 @@ export function checkVictory(world: WorldState): void {
     world.phase = 'defeat';
     world.winner = null;
     world.events.push({ type: 'lose', x: 0, y: 0, faction: pf });
-    pushMessage(world, 'You lost. No units left.');
+    pushMessage(world, "Last ship's gone.");
   }
 
   // Only one faction left

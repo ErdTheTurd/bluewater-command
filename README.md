@@ -1,6 +1,6 @@
 # Bluewater Command
 
-Solo fight for 22 islands with ships, jets, and tanks. Take ports for cash. Hold 14 to win.
+Solo fight for 22 islands with ships, jets, and tanks. Take ports for supply. Hold 14 to win.
 
 Online multiplayer (WebRTC + Supabase Realtime) is sketched under `src/net/` but not wired yet.
 
@@ -11,9 +11,9 @@ npm install
 npm run dev
 ```
 
-- **WASD** move · **Mouse** aim · **Click / Space** fire
+- **WASD** helm · **Mouse** aim · **Click / Space** fire
 - **Tab** / **Shift+Tab** next friendly unit
-- **Shift** afterburner (jets) · **M** map · **Esc** pause
+- **Shift** boost (jets) · **M** map · **Esc** pause
 
 ## Scripts
 

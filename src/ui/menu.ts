@@ -26,7 +26,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       <div class="m-title">
         <h1>Bluewater<span>Command</span></h1>
         <div class="m-rule"></div>
-        <p class="m-lede">Fight for 22 islands with ships, jets, and tanks. Take ports for cash. Hold 14 to win.</p>
+        <p class="m-lede">22 islands. Ships, jets, tanks. Hold 14.</p>
       </div>
       <div class="m-specs">
         <div><b>22</b><small>Islands</small></div>
@@ -45,10 +45,10 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
           )
           .join('')}
       </div>
-      <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Loading map</span><i class="prog" id="start-prog"></i></button>
+      <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Plotting chart</span><i class="prog" id="start-prog"></i></button>
       <div class="m-foot">
         <div class="keys">
-          <span><kbd>WASD</kbd>Move</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Next unit</span><span><kbd>M</kbd>Map</span>
+          <span><kbd>WASD</kbd>Helm</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Next</span><span><kbd>M</kbd>Map</span>
         </div>
         <div class="q-seg" id="qual" role="group" aria-label="Graphics quality">
           ${(['auto', 'high', 'low'] as const)
@@ -57,7 +57,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
         </div>
       </div>
     </div>
-    <div class="m-live"><i></i>Demo running</div>
+    <div class="m-live"><i></i>Live traffic</div>
   `;
   root.appendChild(el);
 
@@ -95,12 +95,12 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       if (f >= 1) {
         ready = true;
         start.disabled = false;
-        label.textContent = 'Start';
+        label.textContent = 'Cast off';
         prog.style.width = '0';
       } else {
         ready = false;
         start.disabled = true;
-        label.textContent = `Loading map ${Math.round(f * 100)}%`;
+        label.textContent = `Plotting chart ${Math.round(f * 100)}%`;
         prog.style.width = `${f * 100}%`;
       }
     },

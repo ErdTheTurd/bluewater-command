@@ -111,6 +111,7 @@ function main(): void {
     world = createWorld(seed, difficulty);
     freeCam = false;
     hud.kills = 0;
+    hud.resetAlerts();
     running = true;
     paused = false;
     acc = 0;
