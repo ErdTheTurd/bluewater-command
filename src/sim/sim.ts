@@ -12,7 +12,7 @@ import {
   WIN_SHARE,
 } from './constants';
 import { clampCommand, emptyCommand } from './commands';
-import { buildTheater, isLandKind } from './map';
+import { buildTheater, isLandKind, landAt } from './map';
 import { dist } from './math';
 import { Rng } from './rng';
 import { tickAi } from './ai';
@@ -21,10 +21,15 @@ import {
   applyUnitCommand,
   createUnit,
   cycleControl,
+  findSpawn,
   friendlyUnits,
+  separateUnits,
+  tickLandings,
+  tickSupply,
   tryFire,
 } from './units';
 import type {
+  TerritoryDef,
   DifficultyId,
   FactionId,
   UnitCommand,
@@ -104,6 +109,7 @@ export function createWorld(
     }
     ownership[i] = bestF;
   }
+  balanceStart(territories, ownership, hubs, factionCount);
   for (let f = 0; f < factionCount; f++) {
     ensureStarterAssets(territories, ownership, f as FactionId, rng);
   }
@@ -155,6 +161,44 @@ function pickStartingHubs(n: number, factions: number, rng: Rng): number[] {
   return hubs;
 }
 
+/** Move border territories from the largest faction to the smallest until starts are within one of each other. */
+function balanceStart(
+  territories: TerritoryDef[],
+  ownership: FactionId[],
+  hubs: number[],
+  factionCount: number,
+): void {
+  const centre = (t: TerritoryDef) => ({
+    x: (t.bbox.x0 + t.bbox.x1) / 2,
+    y: (t.bbox.y0 + t.bbox.y1) / 2,
+  });
+  for (let guard = 0; guard < 60; guard++) {
+    const counts = new Array<number>(factionCount).fill(0);
+    for (const o of ownership) counts[o]!++;
+    let big = 0;
+    let small = 0;
+    for (let f = 1; f < factionCount; f++) {
+      if (counts[f]! > counts[big]!) big = f;
+      if (counts[f]! < counts[small]!) small = f;
+    }
+    if (counts[big]! - counts[small]! <= 1) return;
+    const target = centre(territories[hubs[small]!]!);
+    let pick = -1;
+    let pickD = Infinity;
+    for (const t of territories) {
+      if (ownership[t.id] !== big || hubs.includes(t.id)) continue;
+      const c = centre(t);
+      const d = Math.hypot(c.x - target.x, c.y - target.y);
+      if (d < pickD) {
+        pickD = d;
+        pick = t.id;
+      }
+    }
+    if (pick < 0) return;
+    ownership[pick] = small as FactionId;
+  }
+}
+
 function ensureStarterAssets(
   territories: WorldState['territories'],
   ownership: FactionId[],
@@ -189,55 +233,29 @@ function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): vo
 
   const seaKinds: UnitKind[] =
     faction === 0
-      ? ['destroyer', 'frigate', 'frigate', 'cruiser', 'amphib']
+      ? ['cruiser', 'destroyer', 'frigate', 'frigate', 'amphib']
       : ['destroyer', 'frigate', 'frigate', 'amphib'];
-  if (rng.chance(0.4)) seaKinds.push('carrier');
+  if (rng.chance(0.4)) seaKinds.unshift('carrier');
 
+  const heading = port.dockAngle;
   for (const kind of seaKinds) {
-    const u = createUnit(
-      world,
-      rng,
-      faction,
-      kind,
-      port.depot.x + rng.range(-80, 80),
-      port.depot.y + rng.range(40, 140),
-      rng.range(0, Math.PI * 2),
-    );
-    world.units.push(u);
+    const at = findSpawn(world, rng, kind, port.dock.x, port.dock.y, 140);
+    world.units.push(createUnit(world, rng, faction, kind, at.x, at.y, heading + rng.range(-0.5, 0.5)));
   }
 
-  const air = airs[0];
+  const air = airs[0] ?? port;
   const fighterCount = faction === 0 ? 2 : 1;
-  if (air) {
-    for (let i = 0; i < fighterCount; i++) {
-      world.units.push(
-        createUnit(
-          world,
-          rng,
-          faction,
-          'fighter',
-          air.depot.x + rng.range(-40, 40),
-          air.depot.y + rng.range(-60, -20),
-          -Math.PI / 2,
-        ),
-      );
-    }
+  const base = airs[0] ? air.depot : port.dock;
+  for (let i = 0; i < fighterCount; i++) {
+    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 90);
+    world.units.push(createUnit(world, rng, faction, 'fighter', at.x, at.y, air.axis + (i % 2 ? Math.PI : 0)));
   }
 
   const tankCount = faction === 0 ? 3 : 2;
   const landDepot = lands.find((t) => t.kind === 'land') ?? lands[0] ?? port;
   for (let i = 0; i < tankCount; i++) {
-    world.units.push(
-      createUnit(
-        world,
-        rng,
-        faction,
-        'tank',
-        landDepot.depot.x + rng.range(-50, 50),
-        landDepot.depot.y + rng.range(-50, 50),
-        rng.range(0, Math.PI * 2),
-      ),
-    );
+    const at = findSpawn(world, rng, 'tank', landDepot.depot.x, landDepot.depot.y, 70);
+    world.units.push(createUnit(world, rng, faction, 'tank', at.x, at.y, rng.range(0, Math.PI * 2)));
   }
 }
 
@@ -314,15 +332,15 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
     cmd = { ...cmd, unitId: playerUnit.id };
     applyUnitCommand(world, playerUnit, cmd);
     if (cmd.fire) tryFire(world, playerUnit, cmd.aimX, cmd.aimY);
-    // Wake / contrail FX
-    spawnMotionFx(world, playerUnit);
   }
 
   tickAi(world, rng, (u, c) => {
     applyUnitCommand(world, u, c);
-    spawnMotionFx(world, u);
   });
 
+  separateUnits(world);
+  tickSupply(world);
+  tickLandings(world, rng);
   tickProjectiles(world, rng);
   tickEffects(world);
   tickTerritory(world, rng);
@@ -335,36 +353,6 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
   world.rngSeed = rng.seed();
 }
 
-function spawnMotionFx(world: WorldState, u: import('./types').UnitState): void {
-  const sp = Math.hypot(u.vx, u.vy);
-  if (u.branch === 'sea' && sp > 20 && world.tick % 3 === (u.id % 3)) {
-    world.effects.push({
-      id: world.nextId++,
-      kind: 'wake',
-      x: u.x - Math.cos(u.angle) * 22,
-      y: u.y - Math.sin(u.angle) * 22,
-      angle: u.angle,
-      life: 1.6,
-      maxLife: 1.6,
-      scale: 1 + sp / 100,
-      faction: u.faction,
-    });
-  }
-  if (u.branch === 'air' && world.tick % 2 === (u.id % 2)) {
-    world.effects.push({
-      id: world.nextId++,
-      kind: 'contrail',
-      x: u.x - Math.cos(u.angle) * 14,
-      y: u.y - Math.sin(u.angle) * 14,
-      angle: u.angle,
-      life: 1.1,
-      maxLife: 1.1,
-      scale: 1.15,
-      faction: u.faction,
-    });
-  }
-}
-
 function tickProjectiles(world: WorldState, rng: Rng): void {
   for (const p of world.projectiles) {
     p.x += p.vx * DT;
@@ -373,13 +361,13 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
     if (p.life <= 0) {
       world.effects.push({
         id: world.nextId++,
-        kind: 'splash',
+        kind: landAt(world.territories, p.x, p.y) ? 'dust' : 'splash',
         x: p.x,
         y: p.y,
-        angle: 0,
-        life: 0.55,
-        maxLife: 0.55,
-        scale: 1.35,
+        angle: rng.range(0, Math.PI * 2),
+        life: 0.7,
+        maxLife: 0.7,
+        scale: p.kind === 'missile' ? 0.8 : 1.2,
         faction: p.faction,
       });
       continue;
@@ -394,11 +382,11 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
         world.effects.push({
           id: world.nextId++,
           kind: 'hit',
-          x: u.x,
-          y: u.y,
-          angle: 0,
-          life: 0.25,
-          maxLife: 0.25,
+          x: p.x,
+          y: p.y,
+          angle: Math.atan2(p.vy, p.vx),
+          life: 0.28,
+          maxLife: 0.28,
           scale: 1.2,
           faction: p.faction,
         });
@@ -414,26 +402,40 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
         if (u.hp <= 0) {
           u.alive = false;
           u.hp = 0;
+          const big = UNIT_STATS[u.kind].radius / 24;
           world.effects.push({
             id: world.nextId++,
-            kind: 'smoke',
+            kind: 'explosion',
             x: u.x,
             y: u.y,
-            angle: 0,
-            life: 2.5,
-            maxLife: 2.5,
-            scale: 2,
+            angle: rng.range(0, Math.PI * 2),
+            life: 0.9,
+            maxLife: 0.9,
+            scale: Math.max(0.9, big),
             faction: u.faction,
           });
+          for (let k = 0; k < 2; k++) {
+            world.effects.push({
+              id: world.nextId++,
+              kind: 'smoke',
+              x: u.x + rng.range(-8, 8) * big,
+              y: u.y + rng.range(-8, 8) * big,
+              angle: rng.range(0, Math.PI * 2),
+              life: 3 + k * 0.8,
+              maxLife: 3 + k * 0.8,
+              scale: Math.max(1, big) * (1 + k * 0.4),
+              faction: u.faction,
+            });
+          }
           world.effects.push({
             id: world.nextId++,
             kind: 'scorch',
             x: u.x,
             y: u.y,
             angle: rng.range(0, Math.PI * 2),
-            life: 12,
-            maxLife: 12,
-            scale: 1.5,
+            life: 14,
+            maxLife: 14,
+            scale: Math.max(1, big),
             faction: u.faction,
           });
           world.events.push({

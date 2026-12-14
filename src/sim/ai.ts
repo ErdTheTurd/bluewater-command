@@ -1,6 +1,6 @@
 import { DIFFICULTIES, DT, UNIT_STATS } from './constants';
 import { angleDiff, clamp, dist, normAngle, polyCentroid } from './math';
-import { isLandKind } from './map';
+import { isLandKind, landAt } from './map';
 import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
 import { nearestEnemy, tryFire } from './units';
@@ -89,7 +89,31 @@ export function aiCommand(
     u.aiMode = 'return';
   }
 
+  avoidTerrain(world, u, cmd);
   return cmd;
+}
+
+function blockedAt(world: WorldState, u: UnitState, x: number, y: number): boolean {
+  if (u.branch === 'air' || u.kind === 'amphib') return false;
+  const land = landAt(world.territories, x, y) !== null;
+  return u.branch === 'land' ? !land : land;
+}
+
+/** Look-ahead steering: ships keep off the beach, tanks keep off the water. */
+function avoidTerrain(world: WorldState, u: UnitState, cmd: UnitCommand): void {
+  if (u.branch === 'air' || u.kind === 'amphib') return;
+  const sp = Math.hypot(u.vx, u.vy);
+  const r = UNIT_STATS[u.kind].radius;
+  const look = u.branch === 'land' ? 36 + r : Math.max(90, sp * 1.9 + r * 1.4);
+  const probe = (a: number) =>
+    blockedAt(world, u, u.x + Math.cos(u.angle + a) * look, u.y + Math.sin(u.angle + a) * look);
+  if (!probe(0) && !probe(0.5) && !probe(-0.5)) return;
+  const left = probe(-0.85);
+  const right = probe(0.85);
+  if (right && !left) cmd.steer = -1;
+  else if (left && !right) cmd.steer = 1;
+  else cmd.steer = probe(0.5) && !probe(-0.5) ? -1 : 1;
+  cmd.throttle = Math.min(cmd.throttle, u.branch === 'land' ? 0.3 : 0.45);
 }
 
 function pickMode(
@@ -121,25 +145,36 @@ function pickMode(
     return;
   }
 
-  if (u.kind === 'tank' || u.kind === 'amphib') {
-    if (enemyLand.length && rng.chance(0.4 + aggro * 0.35)) {
-      u.aiMode = 'invade';
-      // Prefer adjacent enemy land
-      const frontier = enemyLand.filter((t) =>
-        t.neighbors.some((n) => world.ownership[n] === u.faction),
-      );
-      const pick = rng.pick(frontier.length ? frontier : enemyLand);
-      u.aiTarget = pick.id;
-      return;
-    }
-    if (enemy && rng.chance(0.45)) {
+  if (u.kind === 'tank') {
+    const here = landAt(world.territories, u.x, u.y);
+    if (enemy && dist(u.x, u.y, enemy.x, enemy.y) < 520 && rng.chance(0.7)) {
       u.aiMode = 'attack';
       u.aiTarget = enemy.id;
       return;
     }
-    u.aiMode = 'capture';
-    const frontier = enemyLand[0];
-    u.aiTarget = frontier ? frontier.id : owned[0]?.id ?? 0;
+    if (here) {
+      u.aiTarget = here.id;
+      u.aiMode = world.ownership[here.id] === u.faction ? 'patrol' : 'capture';
+    }
+    return;
+  }
+
+  if (u.kind === 'amphib') {
+    if (u.cargo > 0 && enemyLand.length) {
+      const near = [...enemyLand]
+        .sort(
+          (a, b) =>
+            dist(u.x, u.y, a.depot.x, a.depot.y) - dist(u.x, u.y, b.depot.x, b.depot.y),
+        )
+        .slice(0, 3);
+      const unguarded = near.filter(
+        (t) => !world.units.some((o) => o.alive && o.faction !== u.faction && o.branch === 'land' && landAt(world.territories, o.x, o.y)?.id === t.id),
+      );
+      u.aiMode = 'invade';
+      u.aiTarget = rng.pick(unguarded.length && rng.chance(0.6 + aggro * 0.2) ? unguarded : near).id;
+      return;
+    }
+    u.aiMode = 'return';
     return;
   }
 
@@ -178,14 +213,30 @@ function resolveTarget(
     if (enemy) return { x: enemy.x, y: enemy.y };
   }
   if (u.aiMode === 'return') {
-    const home = world.territories.find(
-      (t) => world.ownership[t.id] === u.faction && (t.kind === 'airbase' || t.kind === 'port'),
-    );
-    if (home) return { ...home.depot };
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (const t of world.territories) {
+      if (world.ownership[t.id] !== u.faction) continue;
+      const wantAir = u.kind === 'fighter' && t.kind === 'airbase';
+      const wantPort = u.kind !== 'fighter' && t.kind === 'port';
+      if (!wantAir && !wantPort) continue;
+      const p = wantAir ? t.depot : t.dock;
+      const d = dist(u.x, u.y, p.x, p.y);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    if (best) return { ...best };
   }
   const terr = world.territories[u.aiTarget];
   if (terr) {
+    if (u.branch === 'sea' && u.kind !== 'amphib' && terr.kind !== 'sea') return { ...terr.dock };
     const c = polyCentroid(terr.poly);
+    if (terr.kind === 'sea' && u.branch !== 'land') {
+      const k = world.time * 0.12 + u.id * 1.7;
+      return { x: c.x + Math.cos(k) * 220, y: c.y + Math.sin(k * 1.3) * 180 };
+    }
     return c;
   }
   return null;

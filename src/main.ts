@@ -1,11 +1,12 @@
 import { createSfx } from './audio/sfx';
 import { createInputManager } from './input/inputManager';
 import { LocalTransport } from './net';
-import { createCamera, updateCamera } from './render/camera';
+import { addShake, createCamera, strategicRot, strategicZoom, tacticalZoom, updateCamera } from './render/camera';
 import { createQuality, noteFps, setQualityLevel } from './render/quality';
-import { invalidateMapCache } from './render/mapArt';
 import { renderWorld, resizeRenderer, type RenderContext } from './render/renderer';
-import { clearSpriteCache } from './render/sprites';
+import { buildTerrain, getTerrain } from './render/terrain';
+import { clearTrails } from './render/trails';
+import { clearSpriteCache } from './render/unitArt';
 import { DT, createWorld, getControlled, stepWorld } from './sim/sim';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
 import { mountHud } from './ui/hud';
@@ -15,9 +16,11 @@ async function loadFonts(): Promise<void> {
   if (!('fonts' in document)) return;
   try {
     await Promise.all([
-      document.fonts.load('500 16px "Barlow Condensed"'),
+      document.fonts.load('700 40px "Barlow Condensed"'),
       document.fonts.load('600 16px "Barlow Condensed"'),
-      document.fonts.load('600 32px "Source Serif 4"'),
+      document.fonts.load('500 16px "Barlow Condensed"'),
+      document.fonts.load('500 16px "Barlow"'),
+      document.fonts.load('500 12px "IBM Plex Mono"'),
     ]);
   } catch {
     /* continue with fallbacks */
@@ -35,20 +38,23 @@ function main(): void {
   const transport = new LocalTransport();
   void transport.connect('solo');
 
-  const rc: RenderContext = { canvas, ctx, cam, quality, w: 0, h: 0 };
+  const rc: RenderContext = { canvas, ctx, cam, quality, w: 0, h: 0, dpr: 1, avoid: [] };
   resizeRenderer(rc);
 
   let world: WorldState | null = null;
+  let demo: WorldState | null = null;
+  let demoFocus = 0;
+  let demoPickT = 0;
   let running = false;
   let paused = false;
   let acc = 0;
   let last = performance.now();
   let fpsFrames = 0;
   let fpsT = 0;
+  let frameN = 0;
   let pendingJump = false;
-  let ownershipKey = '';
-  const coarsePointer =
-    typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  let freeCam = false;
+  const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
   const menu = mountMenu(uiRoot, quality.level, {
     onStart: (diff) => startGame(diff),
@@ -58,72 +64,173 @@ function main(): void {
       resizeRenderer(rc);
     },
   });
+  menu.setProgress(0);
 
   const hud = mountHud(uiRoot);
   hud.onJump = () => {
     pendingJump = true;
   };
   hud.onMap = () => {
-    if (!world) return;
-    world.strategicView = !world.strategicView;
-  };
-  hud.onFire = () => {
-    /* sample loop reads hud.fireHeld */
+    if (world) world.strategicView = !world.strategicView;
   };
   hud.onResume = () => {
     paused = false;
-    if (world && world.phase === 'playing') world.phase = 'playing';
     hud.setPaused(false);
   };
-  hud.onMenu = () => {
-    endToMenu();
+  hud.onMenu = () => endToMenu();
+  hud.onPause = () => {
+    if (!world || world.phase !== 'playing') return;
+    paused = !paused;
+    hud.setPaused(paused);
   };
 
   input.attach();
 
+  function newDemo(): void {
+    demo = createWorld((Math.random() * 0xffffffff) >>> 0, 'war');
+    clearTrails();
+    demoFocus = 0;
+    demoPickT = 0;
+    const u = demo.units.find((x) => x.alive && x.id !== demo!.controlId);
+    if (u) {
+      cam.x = cam.targetX = u.x;
+      cam.y = cam.targetY = u.y;
+    }
+  }
+
+  void buildTerrain(createWorld(1, 'fleet').territories, (f) => menu.setProgress(f)).then(() => {
+    menu.setProgress(1);
+    newDemo();
+  });
+
   function startGame(difficulty: DifficultyId): void {
+    if (!getTerrain()) return;
     sfx.resume();
-    invalidateMapCache();
-    clearSpriteCache();
+    clearTrails();
     const seed = (Math.random() * 0xffffffff) >>> 0;
     world = createWorld(seed, difficulty);
-    ownershipKey = world.ownership.join(',');
+    freeCam = false;
     running = true;
     paused = false;
+    acc = 0;
     menu.setVisible(false);
     hud.root.classList.remove('hidden');
     hud.setPaused(false);
     const u = getControlled(world);
+    const z = tacticalZoom(rc.w, rc.h);
+    cam.zoom = cam.targetZoom = z;
+    cam.rot = cam.targetRot = 0;
     if (u) {
       cam.x = cam.targetX = u.x;
       cam.y = cam.targetY = u.y;
-      cam.zoom = cam.targetZoom = 1;
     }
   }
 
   function endToMenu(): void {
     running = false;
     world = null;
+    document.body.classList.remove('map-open');
     hud.root.classList.add('hidden');
     hud.setPaused(false);
     menu.setVisible(true);
+    newDemo();
   }
 
   window.addEventListener('resize', () => resizeRenderer(rc));
 
   window.__BWC = {
-    world: () => world,
+    world: () => (running ? world : demo),
     start: (d = 'fleet') => startGame(d),
     setQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();
       resizeRenderer(rc);
     },
+    ready: () => !!getTerrain(),
+    camera: () => cam,
+    focus: (x, y, zoom) => {
+      cam.x = cam.targetX = x;
+      cam.y = cam.targetY = y;
+      if (zoom) cam.zoom = cam.targetZoom = zoom;
+      demoPickT = 1e9;
+      freeCam = true;
+    },
   };
+
+  function handleEvents(w: WorldState): void {
+    const me = getControlled(w);
+    for (const ev of w.events) {
+      const near = me ? Math.hypot(ev.x - me.x, ev.y - me.y) : 1e9;
+      if (ev.type === 'fire') {
+        const u = w.units.find((x) => x.id === ev.unitId);
+        if (running) sfx.fire(u?.branch ?? 'sea');
+        if (u && u.id === w.controlId) addShake(cam, u.kind === 'destroyer' || u.kind === 'cruiser' ? 1.1 : 0.5);
+      } else if (ev.type === 'hit') {
+        if (running) sfx.hit();
+        if (ev.otherId === w.controlId) addShake(cam, 3);
+        else if (near < 260) addShake(cam, 0.7);
+      } else if (ev.type === 'kill') {
+        if (near < 700) addShake(cam, near < 220 ? 5 : 2.4);
+      } else if (ev.type === 'capture') {
+        if (running) sfx.capture();
+      } else if (ev.type === 'jump') {
+        if (running) sfx.jump();
+      } else if (ev.type === 'splash') {
+        if (running) sfx.splash();
+      }
+    }
+  }
+
+  function updateDemo(dt: number): void {
+    if (!demo) return;
+    if (demo.phase !== 'playing') {
+      newDemo();
+      return;
+    }
+    acc += dt;
+    let steps = 0;
+    while (acc >= DT && steps < 4) {
+      stepWorld(demo, null);
+      acc -= DT;
+      steps++;
+    }
+    demoPickT -= dt;
+    const cur = demo.units.find((u) => u.id === demoFocus && u.alive);
+    if (!cur || demoPickT <= 0) {
+      let best = -1;
+      let bestU = cur ?? null;
+      for (const u of demo.units) {
+        if (!u.alive || u.faction === demo.playerFaction || u.branch === 'air') continue;
+        let n = 0;
+        for (const o of demo.units) {
+          if (o.alive && o.faction !== u.faction && Math.hypot(o.x - u.x, o.y - u.y) < 420) n++;
+        }
+        const score = n * 3 + (u.kind === 'carrier' ? 2 : 0) + Math.random();
+        if (score > best && u.id !== demoFocus) {
+          best = score;
+          bestU = u;
+        }
+      }
+      if (bestU) demoFocus = bestU.id;
+      demoPickT = 14;
+    }
+    const f = demo.units.find((u) => u.id === demoFocus && u.alive);
+    const z = 1.05;
+    cam.targetZoom = z;
+    if (f) {
+      const narrow = rc.w <= 760;
+      cam.targetX = f.x - (narrow ? 0 : 240 / z);
+      cam.targetY = f.y + (narrow ? (rc.h * 0.38) / z : 0);
+    }
+    handleEvents(demo);
+    updateCamera(cam, dt, quality.reducedMotion);
+    renderWorld(rc, demo, { chrome: false, overlays: false });
+  }
 
   function frame(now: number): void {
     const rawDt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    frameN++;
     fpsFrames++;
     fpsT += rawDt;
     if (fpsT >= 1) {
@@ -137,104 +244,59 @@ function main(): void {
         paused = !paused;
         hud.setPaused(paused);
       }
+      if (input.consumeStrategicToggle()) world.strategicView = !world.strategicView;
 
-      if (input.consumeStrategicToggle()) {
-        world.strategicView = !world.strategicView;
-      }
-
-      hud.setTouch(input.touchActive || coarsePointer);
+      const touch = input.touchActive || coarsePointer;
+      hud.setTouch(touch);
 
       if (!paused && world.phase === 'playing') {
         acc += rawDt;
-        const maxSteps = 5;
         let steps = 0;
-        while (acc >= DT && steps < maxSteps) {
+        while (acc >= DT && steps < 5) {
           let cmd: UnitCommand = input.sample(cam, rc.w, rc.h, world.controlId);
           if (hud.fireHeld) cmd = { ...cmd, fire: true };
           if (pendingJump) {
             cmd = { ...cmd, jumpNext: true };
             pendingJump = false;
-            sfx.jump();
           }
-          const prevEvents = world.events.length;
           stepWorld(world, cmd);
-          for (const ev of world.events) {
-            if (ev.type === 'fire') {
-              const u = world.units.find((x) => x.id === ev.unitId);
-              sfx.fire(u?.branch ?? 'sea');
-            } else if (ev.type === 'hit') sfx.hit();
-            else if (ev.type === 'capture') sfx.capture();
-            else if (ev.type === 'jump') sfx.jump();
-            else if (ev.type === 'splash') sfx.splash();
-          }
-          void prevEvents;
+          handleEvents(world);
           acc -= DT;
           steps++;
         }
-
-        const key = world.ownership.join(',');
-        if (key !== ownershipKey) {
-          ownershipKey = key;
-          invalidateMapCache();
-        }
       } else {
-        // Still sample to clear edge triggers
         input.sample(cam, rc.w, rc.h, world.controlId);
       }
 
       const u = getControlled(world);
-      if (u && !world.strategicView) {
-        cam.targetX = u.x;
-        cam.targetY = u.y;
-        cam.targetZoom = 1;
+      if (freeCam) {
+        /* screenshot tooling holds the camera */
       } else if (world.strategicView) {
         cam.targetX = world.config.mapWidth / 2;
         cam.targetY = world.config.mapHeight / 2;
-        cam.targetZoom = 0.22;
+        cam.targetZoom = strategicZoom(rc.w, rc.h);
+        cam.targetRot = strategicRot(rc.w, rc.h);
+      } else if (u) {
+        cam.targetX = u.x;
+        cam.targetY = u.y;
+        cam.targetZoom = tacticalZoom(rc.w, rc.h);
+        cam.targetRot = 0;
       }
-      updateCamera(cam, rawDt, world.strategicView);
-      renderWorld(rc, world);
-      hud.update(world);
+      updateCamera(cam, rawDt, quality.reducedMotion);
+      if (frameN % 20 === 0) rc.avoid = hud.rects();
+      renderWorld(rc, world, {
+        aim: touch ? null : input.pointerWorld,
+        chrome: true,
+        overlays: true,
+      });
+      hud.update(world, cam, rc.w, rc.h);
+      hud.setStick(input.stick, rc.h);
+    } else if (getTerrain() && demo) {
+      updateDemo(rawDt);
     } else {
-      // Idle operations-chart backdrop
-      ctx.fillStyle = '#0b2a3a';
+      ctx.setTransform(rc.dpr, 0, 0, rc.dpr, 0, 0);
+      ctx.fillStyle = '#0a2a44';
       ctx.fillRect(0, 0, rc.w, rc.h);
-      ctx.strokeStyle = 'rgba(90, 122, 136, 0.22)';
-      ctx.lineWidth = 1;
-      for (let x = 40; x < rc.w; x += 64) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, rc.h);
-        ctx.stroke();
-      }
-      for (let y = 40; y < rc.h; y += 64) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(rc.w, y);
-        ctx.stroke();
-      }
-      for (let i = 0; i < 8; i++) {
-        ctx.strokeStyle = `rgba(120, 150, 160, ${0.12 + (i % 3) * 0.06})`;
-        ctx.beginPath();
-        ctx.ellipse(
-          rc.w * 0.62,
-          rc.h * 0.42,
-          70 + i * 48,
-          44 + i * 32,
-          0.18,
-          0,
-          Math.PI * 2,
-        );
-        ctx.stroke();
-      }
-      // Ink coastline suggestion
-      ctx.strokeStyle = 'rgba(196, 179, 146, 0.35)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(rc.w * 0.05, rc.h * 0.7);
-      ctx.quadraticCurveTo(rc.w * 0.25, rc.h * 0.55, rc.w * 0.4, rc.h * 0.72);
-      ctx.quadraticCurveTo(rc.w * 0.55, rc.h * 0.88, rc.w * 0.75, rc.h * 0.65);
-      ctx.stroke();
     }
 
     requestAnimationFrame(frame);

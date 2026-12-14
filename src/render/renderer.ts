@@ -1,14 +1,23 @@
-import type { WorldState } from '../sim/types';
-import { UNIT_STATS } from '../sim/constants';
-import { getControlled } from '../sim/sim';
+import { MAP_H, MAP_W, UNIT_STATS } from '../sim/constants';
+import { clamp } from '../sim/math';
+import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from './camera';
 import { worldToScreen } from './camera';
-import { drawEffect } from './effects';
-import { drawTerritoryLabels, getMapCanvas } from './mapArt';
-import { inkStroke } from './ink';
-import { P } from './palette';
+import { drawDamage, drawEffect, drawGroundEffect, drawProjectile } from './effects';
+import { drawFacility } from './facilities';
+import { drawLand, drawOcean, drawSurf, inView, type View } from './ocean';
+import { C } from './palette';
 import type { QualityState } from './quality';
-import { drawTankTurret, getUnitSprite } from './sprites';
+import {
+  drawCaptureDials,
+  drawLabels,
+  drawTheaterOverlay,
+  drawUnitIcon,
+  type Rect,
+} from './strategic';
+import { getTerrain } from './terrain';
+import { drawContrails, drawWakes, updateTrails } from './trails';
+import { getSprite, setSpriteResolution, shadeUnit, type Sprite } from './unitArt';
 
 export interface RenderContext {
   canvas: HTMLCanvasElement;
@@ -17,6 +26,18 @@ export interface RenderContext {
   quality: QualityState;
   w: number;
   h: number;
+  dpr: number;
+  /** Screen rectangles occupied by HUD panels; labels avoid them. */
+  avoid: Rect[];
+}
+
+export interface RenderOpts {
+  /** World-space aim point to draw a reticle at. */
+  aim?: { x: number; y: number } | null;
+  /** Whether to draw the player's selection chrome. */
+  chrome?: boolean;
+  /** Draw capture dials and territory labels. */
+  overlays?: boolean;
 }
 
 export function resizeRenderer(rc: RenderContext): void {
@@ -25,6 +46,7 @@ export function resizeRenderer(rc: RenderContext): void {
   const h = window.innerHeight;
   rc.w = w;
   rc.h = h;
+  rc.dpr = dpr;
   rc.canvas.width = Math.floor(w * dpr);
   rc.canvas.height = Math.floor(h * dpr);
   rc.canvas.style.width = `${w}px`;
@@ -32,147 +54,360 @@ export function resizeRenderer(rc: RenderContext): void {
   rc.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-export function renderWorld(rc: RenderContext, world: WorldState): void {
-  const { ctx, cam, w, h, quality } = rc;
-  ctx.clearRect(0, 0, w, h);
+const SHADOW_OFF = { sea: [3.2, 4.8], land: [2, 3], air: [22, 32] } as const;
 
-  ctx.fillStyle = P.paperDeep;
+function iconMode(zoom: number): boolean {
+  return zoom < 0.5;
+}
+
+export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOpts = {}): void {
+  const { ctx, cam, w, h, quality } = rc;
+  const terrain = getTerrain();
+  ctx.setTransform(rc.dpr, 0, 0, rc.dpr, 0, 0);
+  ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, w, h);
+  if (!terrain) return;
+
+  const fancy = quality.effective === 'high' && !quality.reducedMotion;
+  setSpriteResolution(quality.effective === 'low' ? 2 : 3);
+  updateTrails(world);
+
+  const zoom = cam.zoom;
+  const camX = cam.x + cam.shakeX / zoom;
+  const camY = cam.y + cam.shakeY / zoom;
+  const rc_ = Math.abs(Math.cos(cam.rot));
+  const rs_ = Math.abs(Math.sin(cam.rot));
+  const halfX = (rc_ * w + rs_ * h) / 2 / zoom + 60;
+  const halfY = (rs_ * w + rc_ * h) / 2 / zoom + 60;
+  const view: View = { x0: camX - halfX, y0: camY - halfY, x1: camX + halfX, y1: camY + halfY };
+  const time = world.time;
+  const mix = clamp((0.56 - zoom) / 0.22, 0, 1);
 
   ctx.save();
   ctx.translate(w / 2, h / 2);
-  ctx.scale(cam.zoom, cam.zoom);
-  ctx.translate(-cam.x, -cam.y);
+  if (cam.rot !== 0) ctx.rotate(cam.rot);
+  ctx.scale(zoom, zoom);
+  ctx.translate(-camX, -camY);
 
-  const map = getMapCanvas(world);
-  ctx.drawImage(map, 0, 0, world.config.mapWidth, world.config.mapHeight);
-
-  for (const c of world.captures) {
-    if (c.progress <= 0.05) continue;
-    const t = world.territories[c.territoryId];
-    if (!t) continue;
-    const owner = world.factions[c.byFaction];
-    if (!owner) continue;
-    let cx = 0;
-    let cy = 0;
-    for (const p of t.poly) {
-      cx += p.x;
-      cy += p.y;
-    }
-    cx /= t.poly.length;
-    cy /= t.poly.length;
-    inkStroke(ctx, owner.color, 2.5, 0.7);
-    ctx.beginPath();
-    ctx.arc(cx, cy, 32, -Math.PI / 2, -Math.PI / 2 + c.progress * Math.PI * 2);
-    ctx.stroke();
+  drawOcean(ctx, terrain, view, time, zoom, fancy);
+  if (mix > 0.02) {
+    ctx.fillStyle = `rgba(4,16,30,${0.42 * mix})`;
+    ctx.fillRect(0, 0, MAP_W, MAP_H);
   }
 
-  for (const e of world.effects) {
-    if (e.kind === 'scorch' || e.kind === 'wake' || e.kind === 'contrail') {
-      drawEffect(ctx, e, quality.effects);
+  const visibleIslands = terrain.islands.filter((a) => inView(a, view));
+  for (const a of visibleIslands) drawSurf(ctx, a, time, zoom);
+  for (const a of visibleIslands) {
+    const owner = world.factions[world.ownership[a.t.id]!]!;
+    drawLand(ctx, a, owner.color, time, zoom, mix);
+    drawFacility(ctx, a.t, owner.color, time, zoom);
+  }
+
+  drawTheaterOverlay(ctx, world, zoom, mix, time);
+  if (mix < 0.5) drawCaptureDials(ctx, world, zoom);
+
+  for (const e of world.effects) if (e.kind === 'scorch') drawGroundEffect(ctx, e);
+
+  const controlled = world.units.find((u) => u.id === world.controlId && u.alive) ?? null;
+  const icons = iconMode(zoom);
+
+  if (!icons) {
+    drawWakes(ctx, time);
+    drawGroundUnits(rc, world, view, 'sea', fancy);
+    drawGroundUnits(rc, world, view, 'land', fancy);
+    drawAirUnits(rc, world, view, time);
+  } else {
+    for (const u of world.units) {
+      if (!u.alive) continue;
+      const f = world.factions[u.faction]!;
+      drawUnitIcon(ctx, u, f.color, zoom, controlled?.id === u.id);
     }
   }
 
   for (const p of world.projectiles) {
-    const f = world.factions[p.faction];
-    inkStroke(ctx, f?.ink ?? P.ink, 2, 0.92);
-    ctx.beginPath();
-    ctx.moveTo(p.x - p.vx * 0.025, p.y - p.vy * 0.025);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    if (p.x < view.x0 || p.x > view.x1 || p.y < view.y0 || p.y > view.y1) continue;
+    drawProjectile(ctx, p);
   }
-
-  const controlled = getControlled(world);
-  // Draw scale: readable ink stamps at gameplay zoom
-  const unitScale = cam.zoom < 0.4 ? 2.8 : 2.55;
-
-  for (const u of world.units) {
-    if (!u.alive) continue;
-    const f = world.factions[u.faction]!;
-
-    // Detached fighter shadow on water/land
-    if (u.branch === 'air') {
-      ctx.save();
-      ctx.translate(u.x + 10, u.y + 14);
-      ctx.rotate(u.angle);
-      ctx.scale(unitScale * 0.85, unitScale * 0.55);
-      ctx.fillStyle = 'rgba(10, 24, 32, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(-10, 0);
-      ctx.lineTo(14, 0);
-      ctx.lineTo(-8, 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    const sprite = getUnitSprite(u.kind, f.color, f.ink, 1);
-    ctx.save();
-    ctx.translate(u.x, u.y);
-    ctx.rotate(u.angle);
-    ctx.scale(unitScale, unitScale);
-    ctx.drawImage(sprite.canvas, -sprite.cx, -sprite.cy);
-    if (u.kind === 'tank') {
-      drawTankTurret(ctx, f.ink, f.color, u.turret - u.angle);
-    }
-    ctx.restore();
-
-    if (controlled && u.id === controlled.id) {
-      inkStroke(ctx, P.muzzle, 1.7, 0.85);
-      ctx.beginPath();
-      ctx.arc(u.x, u.y, UNIT_STATS[u.kind].radius * unitScale * 0.55 + 14, 0, Math.PI * 2);
-      ctx.stroke();
-      inkStroke(ctx, P.inkFaint, 1, 0.22);
-      ctx.beginPath();
-      ctx.arc(u.x, u.y, UNIT_STATS[u.kind].fireRange, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    if (u.hp < u.maxHp) {
-      const bw = 34;
-      const by = u.y - UNIT_STATS[u.kind].radius * unitScale * 0.5 - 16;
-      ctx.fillStyle = P.paper;
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(u.x - bw / 2, by, bw, 3);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = f.color;
-      ctx.fillRect(u.x - bw / 2, by, bw * (u.hp / u.maxHp), 3);
-    }
-  }
-
   for (const e of world.effects) {
-    if (e.kind !== 'scorch' && e.kind !== 'wake' && e.kind !== 'contrail') {
-      drawEffect(ctx, e, quality.effects);
+    if (e.kind === 'scorch') continue;
+    if (e.x < view.x0 - 60 || e.x > view.x1 + 60 || e.y < view.y0 - 60 || e.y > view.y1 + 60) continue;
+    drawEffect(ctx, e);
+  }
+  if (!icons && quality.effects) {
+    for (const u of world.units) {
+      if (!u.alive || u.x < view.x0 || u.x > view.x1 || u.y < view.y0 || u.y > view.y1) continue;
+      drawDamage(ctx, u, time, UNIT_STATS[u.kind].radius);
     }
   }
+
+  if (!icons) drawHealthBars(ctx, world, view, zoom, controlled);
+  if (opts.chrome && controlled && !icons) drawSelection(ctx, controlled, opts.aim ?? null, zoom, time);
 
   ctx.restore();
 
-  if (world.strategicView || cam.zoom < 0.45) {
-    drawTerritoryLabels(
+  if (opts.overlays !== false && mix > 0.05) {
+    drawLabels(
       ctx,
       world,
-      (x, y) => worldToScreen(cam, x, y, w, h),
-      cam.zoom,
+      (x, y) => worldToScreen({ ...cam, x: camX, y: camY }, x, y, w, h),
+      mix,
       w,
       h,
+      rc.avoid,
     );
   }
 
-  inkStroke(ctx, P.inkSoft, 1.2, 0.4);
-  const m = 18;
-  ctx.beginPath();
-  ctx.moveTo(m, m + 14);
-  ctx.lineTo(m, m);
-  ctx.lineTo(m + 14, m);
-  ctx.moveTo(w - m, m + 14);
-  ctx.lineTo(w - m, m);
-  ctx.lineTo(w - m - 14, m);
-  ctx.moveTo(m, h - m - 14);
-  ctx.lineTo(m, h - m);
-  ctx.lineTo(m + 14, h - m);
-  ctx.moveTo(w - m, h - m - 14);
-  ctx.lineTo(w - m, h - m);
-  ctx.lineTo(w - m - 14, h - m);
-  ctx.stroke();
+  drawVignette(ctx, w, h, mix);
 }
+
+function drawGroundUnits(
+  rc: RenderContext,
+  world: WorldState,
+  view: View,
+  branch: 'sea' | 'land',
+  fancy: boolean,
+): void {
+  const { ctx } = rc;
+  const list: UnitState[] = [];
+  for (const u of world.units) {
+    if (!u.alive || u.branch !== branch) continue;
+    if (u.x < view.x0 - 80 || u.x > view.x1 + 80 || u.y < view.y0 - 80 || u.y > view.y1 + 80) continue;
+    list.push(u);
+  }
+  const off = SHADOW_OFF[branch];
+  for (const u of list) {
+    const f = world.factions[u.faction]!;
+    const sp = getSprite(u.kind, f.color);
+    ctx.save();
+    ctx.translate(u.x + off[0], u.y + off[1]);
+    ctx.rotate(u.angle);
+    const sw = sp.shadow.width / sp.R;
+    const sh = sp.shadow.height / sp.R;
+    ctx.globalAlpha = branch === 'sea' ? 0.9 : 0.8;
+    ctx.drawImage(sp.shadow, -sw / 2, -sh / 2, sw, sh);
+    ctx.restore();
+  }
+  for (const u of list) {
+    const f = world.factions[u.faction]!;
+    const sp = getSprite(u.kind, f.color);
+    const speed = Math.hypot(u.vx, u.vy);
+    ctx.save();
+    ctx.translate(u.x, u.y);
+    ctx.rotate(u.angle);
+    if (branch === 'sea' && speed > 14) drawBowWave(ctx, u, speed);
+    drawBody(ctx, sp, u, fancy);
+    ctx.restore();
+  }
+}
+
+function drawBody(ctx: CanvasRenderingContext2D, sp: Sprite, u: UnitState, fancy: boolean): void {
+  const bw = sp.canvas.width / sp.R;
+  const bh = sp.canvas.height / sp.R;
+  ctx.drawImage(sp.canvas, -bw / 2, -bh / 2, bw, bh);
+  if (fancy) shadeUnit(ctx, sp.hull, u.angle, sp.hl, sp.hw);
+  if (sp.turret) {
+    const t = sp.turret;
+    ctx.save();
+    ctx.rotate(u.turret - u.angle);
+    const tw = t.canvas.width / t.R;
+    const th = t.canvas.height / t.R;
+    ctx.drawImage(t.canvas, -8, -th / 2, tw, th);
+    if (fancy) shadeUnit(ctx, t.path, u.turret, t.hl, t.hw, 0.9);
+    ctx.restore();
+  }
+}
+
+function drawBowWave(ctx: CanvasRenderingContext2D, u: UnitState, speed: number): void {
+  const stats = UNIT_STATS[u.kind];
+  const s = Math.min(1, speed / stats.maxSpeed);
+  const L = stats.length;
+  const hw = u.kind === 'carrier' ? 12 : u.kind === 'amphib' ? 9 : u.kind === 'cruiser' ? 6 : 5;
+  ctx.lineCap = 'round';
+  for (const side of [-1, 1]) {
+    ctx.strokeStyle = `rgba(244,253,251,${0.5 * s})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.5 - 2, 0);
+    ctx.quadraticCurveTo(L * 0.28, side * hw * 0.7, L * 0.08, side * (hw + 3.5));
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(244,253,251,${0.24 * s})`;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.5 - 4, 0);
+    ctx.quadraticCurveTo(L * 0.28, side * (hw + 1), L * 0.04, side * (hw + 6));
+    ctx.stroke();
+  }
+}
+
+function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: number): void {
+  const { ctx } = rc;
+  const list: UnitState[] = [];
+  for (const u of world.units) {
+    if (!u.alive || u.branch !== 'air') continue;
+    if (u.x < view.x0 - 120 || u.x > view.x1 + 120 || u.y < view.y0 - 120 || u.y > view.y1 + 120) continue;
+    list.push(u);
+  }
+  const off = SHADOW_OFF.air;
+  for (const u of list) {
+    const f = world.factions[u.faction]!;
+    const sp = getSprite(u.kind, f.color);
+    ctx.save();
+    ctx.translate(u.x + off[0], u.y + off[1]);
+    ctx.rotate(u.angle);
+    ctx.scale(0.92, 0.92);
+    const sw = sp.shadow.width / sp.R;
+    const sh = sp.shadow.height / sp.R;
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(sp.shadow, -sw / 2, -sh / 2, sw, sh);
+    ctx.restore();
+  }
+  drawContrails(ctx, time);
+  const fancy = rc.quality.effective === 'high' && !rc.quality.reducedMotion;
+  for (const u of list) {
+    const f = world.factions[u.faction]!;
+    const sp = getSprite(u.kind, f.color);
+    const stats = UNIT_STATS[u.kind];
+    const speed = Math.hypot(u.vx, u.vy);
+    ctx.save();
+    ctx.translate(u.x, u.y);
+    ctx.rotate(u.angle);
+    if (speed > stats.maxSpeed * 1.05) {
+      const flick = 0.75 + 0.25 * Math.sin(time * 60 + u.id);
+      const g = ctx.createLinearGradient(-16, 0, -30 * flick, 0);
+      g.addColorStop(0, 'rgba(255,244,214,0.95)');
+      g.addColorStop(0.4, 'rgba(255,170,70,0.8)');
+      g.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(-15.5, -1.5);
+      ctx.lineTo(-30 * flick, 0);
+      ctx.lineTo(-15.5, 1.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    drawBody(ctx, sp, u, fancy);
+    ctx.restore();
+  }
+}
+
+function drawHealthBars(
+  ctx: CanvasRenderingContext2D,
+  world: WorldState,
+  view: View,
+  zoom: number,
+  controlled: UnitState | null,
+): void {
+  const k = Math.max(1, 0.95 / zoom);
+  for (const u of world.units) {
+    if (!u.alive) continue;
+    const mine = u.faction === world.playerFaction;
+    if (u.hp >= u.maxHp && !(controlled && u.id === controlled.id)) continue;
+    if (u.x < view.x0 || u.x > view.x1 || u.y < view.y0 || u.y > view.y1) continue;
+    const f = world.factions[u.faction]!;
+    const stats = UNIT_STATS[u.kind];
+    const bw = Math.max(28, stats.length * 0.55) * k;
+    const bh = 3.4 * k;
+    const x = u.x - bw / 2;
+    const y = u.y - stats.radius - 14 * k - (u.branch === 'air' ? 22 : 0);
+    ctx.fillStyle = 'rgba(8,14,18,0.82)';
+    ctx.fillRect(x - 1, y - 1, bw + 2, bh + 2);
+    const frac = clamp(u.hp / u.maxHp, 0, 1);
+    ctx.fillStyle = frac < 0.3 ? '#e0533f' : mine ? '#e6ebef' : f.color;
+    ctx.fillRect(x, y, bw * frac, bh);
+    ctx.fillStyle = 'rgba(8,14,18,0.8)';
+    for (let i = 1; i < 5; i++) ctx.fillRect(x + (bw * i) / 5 - 0.4, y, 0.8, bh);
+  }
+}
+
+function drawSelection(
+  ctx: CanvasRenderingContext2D,
+  u: UnitState,
+  aim: { x: number; y: number } | null,
+  zoom: number,
+  time: number,
+): void {
+  const stats = UNIT_STATS[u.kind];
+  const px = 1 / zoom;
+  // Weapon envelope
+  ctx.save();
+  ctx.setLineDash([6 * px, 8 * px]);
+  ctx.lineDashOffset = -time * 10 * px;
+  ctx.lineWidth = 1.2 * px;
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.beginPath();
+  ctx.arc(u.x, u.y, stats.fireRange, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Corner brackets
+  const r = stats.radius * 1.05 + 12 * px;
+  const arm = Math.min(r * 0.55, 16 * px + 4);
+  const pulse = 1 + Math.sin(time * 4) * 0.03;
+  const rr = r * pulse;
+  ctx.save();
+  ctx.translate(u.x, u.y);
+  ctx.strokeStyle = C.amber;
+  ctx.lineWidth = 2 * px;
+  ctx.lineCap = 'square';
+  for (const [sx, sy] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ] as const) {
+    ctx.beginPath();
+    ctx.moveTo(sx * rr, sy * (rr - arm));
+    ctx.lineTo(sx * rr, sy * rr);
+    ctx.lineTo(sx * (rr - arm), sy * rr);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (aim && u.branch !== 'air') {
+    const d = Math.hypot(aim.x - u.x, aim.y - u.y);
+    const inRange = d <= stats.fireRange * 1.05;
+    const a = inRange ? 0.95 : 0.5;
+    ctx.save();
+    ctx.strokeStyle = `rgba(245,165,36,${a * 0.5})`;
+    ctx.lineWidth = 1.2 * px;
+    ctx.setLineDash([3 * px, 6 * px]);
+    ctx.beginPath();
+    ctx.moveTo(u.x, u.y);
+    ctx.lineTo(aim.x, aim.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = `rgba(245,165,36,${a})`;
+    ctx.lineWidth = 1.8 * px;
+    const cr = 9 * px;
+    ctx.beginPath();
+    ctx.arc(aim.x, aim.y, cr, 0, Math.PI * 2);
+    ctx.moveTo(aim.x - cr * 1.7, aim.y);
+    ctx.lineTo(aim.x - cr * 0.55, aim.y);
+    ctx.moveTo(aim.x + cr * 0.55, aim.y);
+    ctx.lineTo(aim.x + cr * 1.7, aim.y);
+    ctx.moveTo(aim.x, aim.y - cr * 1.7);
+    ctx.lineTo(aim.x, aim.y - cr * 0.55);
+    ctx.moveTo(aim.x, aim.y + cr * 0.55);
+    ctx.lineTo(aim.x, aim.y + cr * 1.7);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+let vignette: { key: string; g: CanvasGradient } | null = null;
+function drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, mix: number): void {
+  const key = `${w}x${h}`;
+  if (!vignette || vignette.key !== key) {
+    const r = Math.hypot(w, h) / 2;
+    const g = ctx.createRadialGradient(w / 2, h / 2, r * 0.55, w / 2, h / 2, r);
+    g.addColorStop(0, 'rgba(4,12,20,0)');
+    g.addColorStop(1, 'rgba(4,12,20,0.42)');
+    vignette = { key, g };
+  }
+  ctx.globalAlpha = 1 - mix * 0.6;
+  ctx.fillStyle = vignette.g;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalAlpha = 1;
+}
+
+export { MAP_H, MAP_W };

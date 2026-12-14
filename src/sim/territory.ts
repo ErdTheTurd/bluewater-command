@@ -1,8 +1,8 @@
 import { DIFFICULTIES, DT, INCOME_INTERVAL, UNIT_STATS } from './constants';
 import { dist, polyCentroid } from './math';
-import { isLandKind } from './map';
+import { isLandKind, pointInTerritory } from './map';
 import type { FactionId, UnitKind, WorldState } from './types';
-import { createUnit } from './units';
+import { createUnit, findSpawn } from './units';
 import type { Rng } from './rng';
 
 const CAPTURE_RATE = 0.22; // progress per second with one unit
@@ -22,7 +22,7 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
     // Find territory containing unit
     for (const tid of landIds) {
       const t = world.territories[tid]!;
-      if (pointIn(u.x, u.y, t.poly)) {
+      if (pointInTerritory(t, u.x, u.y)) {
         // Sea units only count at ports for capture; tanks anywhere on land
         if (u.branch === 'sea' && t.kind !== 'port' && u.kind !== 'amphib') continue;
         if (u.branch === 'sea' && t.kind === 'land') continue;
@@ -102,7 +102,7 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
     const counts = new Map<FactionId, number>();
     for (const u of world.units) {
       if (!u.alive || u.branch !== 'sea') continue;
-      if (!pointIn(u.x, u.y, t.poly)) continue;
+      if (!pointInTerritory(t, u.x, u.y)) continue;
       counts.set(u.faction, (counts.get(u.faction) ?? 0) + 1);
     }
     let best: FactionId | null = null;
@@ -185,20 +185,20 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
   const aliveCount = world.units.filter((u) => u.alive && u.faction === faction).length;
   if (aliveCount >= 28) return;
 
-  const options: { kind: UnitKind; depot: { x: number; y: number } }[] = [];
+  const options: { kind: UnitKind; depot: { x: number; y: number }; spread: number }[] = [];
   for (const p of ownedPorts) {
-    options.push({ kind: 'frigate', depot: p.depot });
-    options.push({ kind: 'destroyer', depot: p.depot });
-    if (f.treasury > 200) options.push({ kind: 'cruiser', depot: p.depot });
-    if (f.treasury > 280 && rng.chance(0.35)) options.push({ kind: 'amphib', depot: p.depot });
-    if (f.treasury > 400 && rng.chance(0.2)) options.push({ kind: 'carrier', depot: p.depot });
+    options.push({ kind: 'frigate', depot: p.dock, spread: 120 });
+    options.push({ kind: 'destroyer', depot: p.dock, spread: 120 });
+    if (f.treasury > 200) options.push({ kind: 'cruiser', depot: p.dock, spread: 120 });
+    if (f.treasury > 240 && rng.chance(0.5)) options.push({ kind: 'amphib', depot: p.dock, spread: 120 });
+    if (f.treasury > 400 && rng.chance(0.2)) options.push({ kind: 'carrier', depot: p.dock, spread: 140 });
   }
   for (const a of ownedAir) {
-    options.push({ kind: 'fighter', depot: { x: a.depot.x, y: a.depot.y - 40 } });
+    options.push({ kind: 'fighter', depot: a.depot, spread: 90 });
   }
   for (const l of ownedLand) {
     if (l.kind === 'land' || l.kind === 'port') {
-      options.push({ kind: 'tank', depot: l.depot });
+      options.push({ kind: 'tank', depot: l.depot, spread: 70 });
     }
   }
 
@@ -223,15 +223,8 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
     if (f.treasury < cost) continue;
     f.treasury -= cost;
     const ang = rng.range(0, Math.PI * 2);
-    const u = createUnit(
-      world,
-      rng,
-      faction,
-      opt.kind,
-      opt.depot.x + rng.range(-30, 30),
-      opt.depot.y + rng.range(-30, 30),
-      ang,
-    );
+    const at = findSpawn(world, rng, opt.kind, opt.depot.x, opt.depot.y, opt.spread);
+    const u = createUnit(world, rng, faction, opt.kind, at.x, at.y, ang);
     world.units.push(u);
     world.events.push({
       type: 'spawn',
@@ -298,18 +291,6 @@ export function checkVictory(world: WorldState): void {
     world.winner = w.id;
     world.phase = w.isPlayer ? 'victory' : 'defeat';
   }
-}
-
-function pointIn(x: number, y: number, poly: { x: number; y: number }[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const pi = poly[i]!;
-    const pj = poly[j]!;
-    if (pi.y > y !== pj.y > y && x < ((pj.x - pi.x) * (y - pi.y)) / (pj.y - pi.y + 1e-12) + pi.x) {
-      inside = !inside;
-    }
-  }
-  return inside;
 }
 
 function pushMessage(world: WorldState, msg: string): void {
