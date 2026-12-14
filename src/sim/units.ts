@@ -46,7 +46,19 @@ export function createUnit(
 }
 
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
-  if (!u.alive || u.controlLock > 0) return;
+  if (!u.alive) return;
+  // controlLock must tick even while blocking input — otherwise a jump permanently
+  // freezes helm and reload (early return used to skip the decrements below).
+  if (u.controlLock > 0) {
+    u.controlLock = Math.max(0, u.controlLock - DT);
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    u.x += u.vx * DT;
+    u.y += u.vy * DT;
+    const c = clampToMap(u.x, u.y);
+    u.x = c.x;
+    u.y = c.y;
+    return;
+  }
   const stats = UNIT_STATS[u.kind];
 
   // Movement by branch
@@ -124,7 +136,6 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
   }
 
   if (u.reload > 0) u.reload -= DT;
-  if (u.controlLock > 0) u.controlLock -= DT;
 }
 
 export function tryFire(

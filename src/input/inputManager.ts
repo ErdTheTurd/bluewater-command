@@ -13,6 +13,10 @@ export interface InputManager {
   stick: { active: boolean; ox: number; oy: number; x: number; y: number };
   consumeStrategicToggle(): boolean;
   consumePause(): boolean;
+  /** Slot 1..9 to bind current unit, or 0. */
+  consumeGroupAssign(): number;
+  /** Slot 1..9 to jump to bound unit, or 0. */
+  consumeGroupSelect(): number;
 }
 
 export function createInputManager(canvas: HTMLCanvasElement): InputManager {
@@ -26,11 +30,25 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   let strategicToggle = false;
   let pausePressed = false;
   let touchActive = false;
+  let groupAssign = 0;
+  let groupSelect = 0;
 
   let stickId = -1;
   let stickOrigin = { x: 0, y: 0 };
   let stickVec = { x: 0, y: 0 };
   let aimTouchId = -1;
+
+  const digitSlot = (code: string): number => {
+    if (code.startsWith('Digit')) {
+      const n = Number(code.slice(5));
+      return n >= 1 && n <= 9 ? n : 0;
+    }
+    if (code.startsWith('Numpad')) {
+      const n = Number(code.slice(6));
+      return n >= 1 && n <= 9 ? n : 0;
+    }
+    return 0;
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
@@ -42,6 +60,16 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     }
     if (e.code === 'KeyM' || e.code === 'KeyZ') strategicToggle = true;
     if (e.code === 'Escape' || e.code === 'KeyP') pausePressed = true;
+    const slot = digitSlot(e.code);
+    if (slot) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        groupAssign = slot;
+      } else if (!e.altKey) {
+        e.preventDefault();
+        groupSelect = slot;
+      }
+    }
   };
   const onKeyUp = (e: KeyboardEvent) => {
     keys.delete(e.code);
@@ -174,6 +202,16 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     consumePause() {
       const v = pausePressed;
       pausePressed = false;
+      return v;
+    },
+    consumeGroupAssign() {
+      const v = groupAssign;
+      groupAssign = 0;
+      return v;
+    },
+    consumeGroupSelect() {
+      const v = groupSelect;
+      groupSelect = 0;
       return v;
     },
   };

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { emptyCommand } from '../src/sim/commands';
-import { DIFFICULTIES, UNIT_STATS } from '../src/sim/constants';
+import { DIFFICULTIES, DT, UNIT_STATS } from '../src/sim/constants';
+import {
+  assignGroup,
+  fillDefaultGroups,
+  groupUnit,
+  pruneControlGroups,
+} from '../src/sim/controlGroups';
 import { buildTheater, distToPoly, isLandKind, landAt, pointInTerritory } from '../src/sim/map';
 import { createWorld, stepWorld, territoryShare } from '../src/sim/sim';
 import { createUnit, cycleControl, friendlyUnits, tryFire } from '../src/sim/units';
@@ -57,6 +63,68 @@ run('unit jumping cycles friendly units', () => {
   stepWorld(w, cmd);
   assert.equal(w.controlId, next);
   assert.ok(w.events.some((e) => e.type === 'jump'));
+});
+
+run('controlLock clears after jump so helm and fire work again', () => {
+  const w = createWorld(7, 'patrol');
+  const friends = friendlyUnits(w, w.playerFaction);
+  assert.ok(friends.length >= 2);
+  const jump = emptyCommand(w.controlId);
+  jump.jumpNext = true;
+  stepWorld(w, jump);
+  const u = w.units.find((x) => x.id === w.controlId)!;
+  assert.ok(u.controlLock > 0);
+  // Old bug: lock never decayed, so throttle/fire stayed dead after Tab.
+  const steps = Math.ceil(0.2 / DT) + 2;
+  for (let i = 0; i < steps; i++) {
+    const cmd = emptyCommand(w.controlId);
+    cmd.throttle = 1;
+    stepWorld(w, cmd);
+  }
+  assert.equal(u.controlLock, 0);
+  const x0 = u.x;
+  const y0 = u.y;
+  for (let i = 0; i < 45; i++) {
+    const cmd = emptyCommand(w.controlId);
+    cmd.throttle = 1;
+    stepWorld(w, cmd);
+  }
+  assert.ok(Math.hypot(u.x - x0, u.y - y0) > 2, 'unit moves after lock clears');
+
+  u.reload = 0;
+  const aimX = u.x + Math.cos(u.angle) * 80;
+  const aimY = u.y + Math.sin(u.angle) * 80;
+  const ammo0 = u.ammo;
+  for (let i = 0; i < 10; i++) {
+    const cmd = emptyCommand(w.controlId);
+    cmd.fire = true;
+    cmd.aimX = aimX;
+    cmd.aimY = aimY;
+    stepWorld(w, cmd);
+  }
+  assert.ok(u.ammo < ammo0 || w.projectiles.some((p) => p.ownerId === u.id), 'unit can fire after lock');
+});
+
+run('control groups default-fill, jump by id, and prune dead', () => {
+  const w = createWorld(7, 'patrol');
+  const groups = fillDefaultGroups(w);
+  const friends = friendlyUnits(w, w.playerFaction);
+  assert.ok(friends.length >= 2);
+  assert.equal(groups[1], friends[0]!.id);
+  assert.equal(groups[2], friends[1]!.id);
+
+  const target = friends[1]!;
+  const cmd = emptyCommand(w.controlId);
+  cmd.jumpId = target.id;
+  stepWorld(w, cmd);
+  assert.equal(w.controlId, target.id);
+
+  assignGroup(groups, 3, target.id);
+  assert.equal(groupUnit(groups, 3, w)?.id, target.id);
+  target.alive = false;
+  pruneControlGroups(groups, w);
+  assert.equal(groups[3], 0);
+  assert.equal(groupUnit(groups, 3, w), null);
 });
 
 run('territory capture by occupying tanks', () => {
