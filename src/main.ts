@@ -110,6 +110,7 @@ function main(): void {
     const seed = (Math.random() * 0xffffffff) >>> 0;
     world = createWorld(seed, difficulty);
     freeCam = false;
+    hud.kills = 0;
     running = true;
     paused = false;
     acc = 0;
@@ -170,6 +171,7 @@ function main(): void {
         if (ev.otherId === w.controlId) addShake(cam, 3);
         else if (near < 260) addShake(cam, 0.7);
       } else if (ev.type === 'kill') {
+        if (running && ev.faction === w.playerFaction) hud.kills += 1;
         if (near < 700) addShake(cam, near < 220 ? 5 : 2.4);
       } else if (ev.type === 'capture') {
         if (running) sfx.capture();

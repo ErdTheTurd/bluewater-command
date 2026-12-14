@@ -12,10 +12,10 @@ export const INCOME_INTERVAL = 12; // seconds between payouts
 
 export const FACTION_NAMES = [
   'Bluewater',
-  'Iron Reef',
-  'Sandline',
-  'Northwatch',
-  'Coral Pact',
+  'Red Harbor',
+  'Halcyon',
+  'Northern Fleet',
+  'Farport',
   'Ash Harbor',
 ] as const;
 
@@ -160,7 +160,7 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     maxAmmo: 28,
     ammoRegen: 1.6,
     cost: 160,
-    label: 'Landing Ship',
+    label: 'Landing ship',
   },
   fighter: {
     kind: 'fighter',
@@ -180,7 +180,7 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     maxAmmo: 80,
     ammoRegen: 5,
     cost: 90,
-    label: 'Fighter',
+    label: 'F/A fighter',
   },
   tank: {
     kind: 'tank',
@@ -200,7 +200,7 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     maxAmmo: 30,
     ammoRegen: 1.8,
     cost: 100,
-    label: 'Tank',
+    label: 'Main battle tank',
   },
 };
 
@@ -219,8 +219,8 @@ export interface DifficultyTuning {
 export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   patrol: {
     id: 'patrol',
-    label: 'Patrol',
-    blurb: 'Cautious rivals. Room to learn the theater.',
+    label: 'Easy',
+    blurb: '3 rivals. Slow to shoot.',
     aiAggro: 0.55,
     aiIncomeMult: 0.85,
     playerIncomeMult: 1.15,
@@ -230,8 +230,8 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   },
   fleet: {
     id: 'fleet',
-    label: 'Fleet Action',
-    blurb: 'Balanced pressure across sea, air, and shore.',
+    label: 'Normal',
+    blurb: '4 rivals. Even match.',
     aiAggro: 0.85,
     aiIncomeMult: 1,
     playerIncomeMult: 1,
@@ -241,8 +241,8 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   },
   war: {
     id: 'war',
-    label: 'Open War',
-    blurb: 'Aggressive invasions. Mistakes are punished.',
+    label: 'Hard',
+    blurb: '5 rivals. They push hard.',
     aiAggro: 1.15,
     aiIncomeMult: 1.15,
     playerIncomeMult: 0.9,
@@ -252,19 +252,20 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   },
 };
 
+/** Callsigns only. Type is shown separately in the HUD. */
 export const UNIT_NAMES = {
   sea: [
-    'Harrow',
-    'Keelward',
-    'Brine',
-    'Cutter',
-    'Wake',
-    'Gale',
-    'Ridge',
-    'Harbor',
-    'Sentry',
-    'Vigil',
+    'Ajax',
+    'Belfast',
+    'Orion',
+    'Drake',
+    'Hastings',
+    'Valiant',
+    'Endurance',
+    'Resolute',
+    'Triton',
+    'Persephone',
   ],
-  air: ['Dart', 'Shear', 'Kite', 'Vesper', 'Ash', 'Crow', 'Nimbus', 'Quill'],
-  land: ['Anvil', 'Ridgeback', 'Mortar', 'Spur', 'Bolt', 'Hearth', 'Rampart', 'Forge'],
+  air: ['Falcon', 'Viper', 'Hawk', 'Raven', 'Swift', 'Osprey', 'Harrier', 'Corsair'],
+  land: ['Bastion', 'Bulwark', 'Sabre', 'Lancer', 'Sentinel', 'Outpost', 'Vanguard', 'Ironclad'],
 } as const;

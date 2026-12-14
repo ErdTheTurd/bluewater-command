@@ -10,7 +10,7 @@ export interface MenuCallbacks {
 export interface MenuApi {
   destroy: () => void;
   setVisible: (v: boolean) => void;
-  /** Progress 0..1 while the theater is being charted; 1 enables the start button. */
+  /** Progress 0..1 while the map is loading; 1 enables the start button. */
   setProgress: (f: number) => void;
 }
 
@@ -22,16 +22,16 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
   const diffs = Object.values(DIFFICULTIES);
   el.innerHTML = `
     <div class="m-panel">
-      <div class="m-top">${MARK}<span>Theater 01 / Solo vs AI</span><span class="sp"></span><span>v0.2</span></div>
+      <div class="m-top">${MARK}<span>Solo vs AI</span><span class="sp"></span><span>v0.2</span></div>
       <div class="m-title">
         <h1>Bluewater<span>Command</span></h1>
         <div class="m-rule"></div>
-        <p class="m-lede">Combined-arms conquest across a contested archipelago. Command the fleet, scramble the jets, land the armor, and take every port before your rivals do.</p>
+        <p class="m-lede">Fight for 22 islands with ships, jets, and tanks. Take ports for cash. Hold 14 to win.</p>
       </div>
       <div class="m-specs">
-        <div><b>22</b><small>Sectors</small></div>
-        <div><b>6</b><small>Factions</small></div>
-        <div><b>3</b><small>Branches</small></div>
+        <div><b>22</b><small>Islands</small></div>
+        <div><b>6</b><small>Navies</small></div>
+        <div><b>3</b><small>Arms</small></div>
       </div>
       <p class="m-label">Difficulty</p>
       <div class="diff" id="diff" role="radiogroup" aria-label="Difficulty">
@@ -39,16 +39,16 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
           .map(
             (d) =>
               `<button type="button" role="radio" data-diff="${d.id}" class="${d.id === 'fleet' ? 'on' : ''}" aria-checked="${d.id === 'fleet'}">
-                <span class="dn">${d.label}</span><span class="dr">${d.rivalCount} RIVALS</span>
+                <span class="dn">${d.label}</span><span class="dr">${d.rivalCount} AI</span>
                 <span class="db">${d.blurb}</span>
               </button>`,
           )
           .join('')}
       </div>
-      <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Charting theater</span><i class="prog" id="start-prog"></i></button>
+      <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Loading map</span><i class="prog" id="start-prog"></i></button>
       <div class="m-foot">
         <div class="keys">
-          <span><kbd>WASD</kbd>Helm</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Unit</span><span><kbd>M</kbd>Map</span>
+          <span><kbd>WASD</kbd>Move</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Next unit</span><span><kbd>M</kbd>Map</span>
         </div>
         <div class="q-seg" id="qual" role="group" aria-label="Graphics quality">
           ${(['auto', 'high', 'low'] as const)
@@ -57,7 +57,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
         </div>
       </div>
     </div>
-    <div class="m-live"><i></i>Live simulation</div>
+    <div class="m-live"><i></i>Demo running</div>
   `;
   root.appendChild(el);
 
@@ -95,12 +95,12 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       if (f >= 1) {
         ready = true;
         start.disabled = false;
-        label.textContent = 'Begin operation';
+        label.textContent = 'Start';
         prog.style.width = '0';
       } else {
         ready = false;
         start.disabled = true;
-        label.textContent = `Charting theater ${Math.round(f * 100)}%`;
+        label.textContent = `Loading map ${Math.round(f * 100)}%`;
         prog.style.width = `${f * 100}%`;
       }
     },
