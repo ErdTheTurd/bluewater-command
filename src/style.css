@@ -360,6 +360,7 @@ button {
   left: 50%;
   top: var(--pad);
   transform: translateX(-50%);
+  z-index: 14;
   max-width: min(440px, 40vw);
   padding: 7px 14px 7px 12px;
   background: rgba(11, 16, 21, 0.94);
@@ -1076,7 +1077,7 @@ body.map-open #btn-jump {
   }
   #toast {
     top: auto;
-    bottom: 190px;
+    bottom: 204px;
     max-width: 90vw;
     font-size: 13px;
   }
@@ -1247,11 +1248,11 @@ body.map-open #btn-jump {
   color: var(--danger);
 }
 
-/* Above the minimap so it never sits on the chart edge. */
+/* Own slot above the minimap — not on its right edge. */
 .hud-cmd-btn {
   position: absolute;
-  right: var(--pad);
-  bottom: calc(var(--pad) + 248px);
+  right: calc(var(--pad) + 8px);
+  bottom: calc(var(--pad) + 270px);
   z-index: 20;
   pointer-events: auto;
   min-width: 44px;
@@ -1269,12 +1270,15 @@ body.map-open #btn-jump {
   border-color: var(--acc);
   color: var(--acc);
 }
+body.cmd-open .hud-cmd-btn {
+  display: none;
+}
 
 /* Sit under the toast band so GOD never covers radio text. */
 #power-chips {
   position: absolute;
   left: 50%;
-  top: calc(var(--pad) + 42px);
+  top: calc(var(--pad) + 48px);
   transform: translateX(-50%);
   display: flex;
   flex-wrap: wrap;
@@ -1296,14 +1300,17 @@ body.map-open #btn-jump {
   color: var(--acc);
 }
 
-/* Stack above groups + hints: hints, groups, then goals. */
+/* Stack above groups + hints: hints → groups → goals. */
 #challenge-panel {
   position: absolute;
   left: var(--pad);
-  bottom: calc(var(--pad) + 100px);
+  bottom: calc(var(--pad) + 112px);
   width: 220px;
   z-index: 11;
   pointer-events: none;
+}
+body.cmd-open #challenge-panel {
+  visibility: hidden;
 }
 #challenge-panel .ch-row {
   display: flex;
@@ -1390,8 +1397,10 @@ body.map-open #btn-jump {
   color: var(--mut);
 }
 .shop-price {
+  grid-column: 2;
   grid-row: 1 / 3;
   align-self: center;
+  justify-self: end;
   font-family: var(--mono);
   color: var(--acc);
   font-size: 15px;
@@ -1454,18 +1463,18 @@ body.map-open #btn-jump {
   .command-bar {
     bottom: 168px;
   }
-  /* Left column: goals above the centered group row and stick. */
+  /* Left column: goals above toast band, clear of group row. */
   #challenge-panel {
     width: min(168px, 42vw);
     left: var(--pad);
     right: auto;
     top: auto;
-    bottom: calc(var(--pad) + 210px);
+    bottom: calc(var(--pad) + 248px);
   }
-  /* Under the top-right mini, clear of its right edge. */
+  /* Same row as PAUSE, to its left — clear of mini and PAUSE. */
   .hud-cmd-btn {
-    top: calc(var(--pad) + 108px);
-    right: var(--pad);
+    top: 122px;
+    right: calc(var(--pad) + 70px);
     bottom: auto;
   }
   /* Top band on phone so chips never sit on the bottom toast. */

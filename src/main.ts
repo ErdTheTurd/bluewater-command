@@ -164,8 +164,8 @@ function main(): void {
     queueWorldCmd(u.id, { k: 'icbm', targetId });
   };
 
-  cmdBar.onOpenChange = () => {
-    /* input swallow handled inside bar */
+  cmdBar.onOpenChange = (open) => {
+    document.body.classList.toggle('cmd-open', open);
   };
   cmdBar.onNotice = (msg) => {
     if (world) {
