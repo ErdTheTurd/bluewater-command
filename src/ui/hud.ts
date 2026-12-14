@@ -1,6 +1,7 @@
 import { UNIT_STATS } from '../sim/constants';
+import type { ControlGroups } from '../sim/controlGroups';
 import { getControlled, summarizeFactions } from '../sim/sim';
-import type { WorldState } from '../sim/types';
+import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from '../render/camera';
 import type { Rect } from '../render/strategic';
 import { drawMinimap, sizeMinimap } from './minimap';
@@ -15,7 +16,7 @@ export interface StickState {
 
 export interface HudApi {
   root: HTMLElement;
-  update(world: WorldState, cam: Camera, viewW: number, viewH: number): void;
+  update(world: WorldState, cam: Camera, viewW: number, viewH: number, groups?: ControlGroups): void;
   setPaused(v: boolean): void;
   setTouch(v: boolean): void;
   setStick(s: StickState, viewH: number): void;
@@ -30,9 +31,17 @@ export interface HudApi {
   onResume: (() => void) | null;
   onMenu: (() => void) | null;
   onPause: (() => void) | null;
+  /** Tap a control-group slot (1..9). */
+  onGroupSelect: ((slot: number) => void) | null;
   /** True while touch Fire is held. */
   fireHeld: boolean;
 }
+
+const BRANCH_MARK: Record<UnitState['branch'], string> = {
+  sea: 'S',
+  air: 'A',
+  land: 'T',
+};
 
 const BRANCH_TAG = { sea: 'Ship', air: 'Air', land: 'Tank' } as const;
 const MAX_FUEL = 45;
@@ -80,11 +89,20 @@ export function mountHud(parent: HTMLElement): HudApi {
         <button type="button" id="m-map"><kbd>M</kbd>Map</button>
       </div>
     </section>
+    <div id="groups" class="panel" aria-label="Groups">
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9]
+        .map(
+          (n) =>
+            `<button type="button" class="g-slot empty" data-slot="${n}" aria-label="Group ${n}"><b>${n}</b><i>·</i></button>`,
+        )
+        .join('')}
+    </div>
     <div class="panel" id="hints">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Helm</span>
       <span><kbd>Mouse</kbd>Aim</span>
       <span><kbd>Click</kbd>Fire</span>
-      <span><kbd>Shift</kbd>Boost</span>
+      <span><kbd>1-9</kbd>Group</span>
+      <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
     <div id="touch" class="hidden">
@@ -154,7 +172,10 @@ export function mountHud(parent: HTMLElement): HudApi {
     theater: $(root, '#theater'),
     miniPanel: $(root, '#mini'),
     hints: $(root, '#hints'),
+    groups: $(root, '#groups'),
   };
+
+  const groupSlots = Array.from(root.querySelectorAll('.g-slot')) as HTMLButtonElement[];
 
   let rowCount = 0;
   let touchOn = false;
@@ -184,8 +205,9 @@ export function mountHud(parent: HTMLElement): HudApi {
     onResume: null,
     onMenu: null,
     onPause: null,
+    onGroupSelect: null,
     fireHeld: false,
-    update(world, cam, viewW, viewH) {
+    update(world, cam, viewW, viewH, groups) {
       frameN++;
       const unit = getControlled(world);
       if (unit) {
@@ -311,6 +333,23 @@ export function mountHud(parent: HTMLElement): HudApi {
       }
       if (frameN % 2 === 0) drawMinimap(el.mini, world, { cam, w: viewW, h: viewH });
       document.body.classList.toggle('map-open', world.strategicView);
+
+      if (groups) {
+        for (let s = 1; s <= 9; s++) {
+          const btn = groupSlots[s - 1]!;
+          const id = groups[s] ?? 0;
+          const u = id
+            ? world.units.find((x) => x.id === id && x.alive && x.faction === world.playerFaction)
+            : null;
+          const empty = !u;
+          btn.classList.toggle('empty', empty);
+          btn.classList.toggle('on', !!u && u.id === world.controlId);
+          btn.disabled = empty;
+          const mark = btn.querySelector('i')!;
+          mark.textContent = u ? BRANCH_MARK[u.branch] : '·';
+          mark.className = u ? u.branch : '';
+        }
+      }
     },
     setPaused(v) {
       $(root, '#pause-sheet').classList.toggle('hidden', !v);
@@ -334,7 +373,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     },
     rects() {
       const out: Rect[] = [];
-      for (const n of [el.unit, el.theater, el.miniPanel, el.hints]) {
+      for (const n of [el.unit, el.theater, el.miniPanel, el.hints, el.groups]) {
         const r = n.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
         out.push({ x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 });
@@ -363,6 +402,12 @@ export function mountHud(parent: HTMLElement): HudApi {
   press('#btn-resume', () => api.onResume?.());
   press('#btn-menu', () => api.onMenu?.());
   press('#btn-end-menu', () => api.onMenu?.());
+  el.groups.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('button[data-slot]') as HTMLButtonElement | null;
+    if (!btn || btn.disabled) return;
+    const slot = Number(btn.dataset.slot);
+    if (slot >= 1 && slot <= 9) api.onGroupSelect?.(slot);
+  });
 
   return api;
 }

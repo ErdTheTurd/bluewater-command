@@ -13,6 +13,7 @@ npm run dev
 
 - **WASD** helm · **Mouse** aim · **Click / Space** fire
 - **Tab** / **Shift+Tab** next friendly unit
+- **1-9** jump to group · **Ctrl/Cmd+1-9** bind current unit
 - **Shift** boost (jets) · **M** map · **Esc** pause
 
 ## Scripts

@@ -433,6 +433,70 @@ button {
   text-align: center;
 }
 
+/* Control groups */
+#groups {
+  left: var(--pad);
+  bottom: calc(var(--pad) + 48px);
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+  pointer-events: auto;
+}
+.g-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 28px;
+  height: 34px;
+  padding: 0;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--mut);
+  font-family: var(--mono);
+  line-height: 1;
+}
+.g-slot b {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.g-slot i {
+  font-style: normal;
+  font-family: var(--head);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--mut);
+}
+.g-slot i.sea {
+  color: #8ec1d8;
+}
+.g-slot i.air {
+  color: #e6ebef;
+}
+.g-slot i.land {
+  color: var(--acc);
+}
+.g-slot.on {
+  border-color: var(--acc);
+  background: var(--bg2);
+}
+.g-slot.on b {
+  color: var(--acc);
+}
+.g-slot.empty {
+  opacity: 0.45;
+}
+.g-slot:not(.empty):hover {
+  border-color: var(--line2);
+}
+.g-slot:disabled {
+  cursor: default;
+}
+
 /* Key hints */
 #hints {
   left: var(--pad);
@@ -996,6 +1060,19 @@ body.map-open #btn-jump {
   }
   #hints {
     display: none;
+  }
+  #groups {
+    left: 50%;
+    right: auto;
+    bottom: 156px;
+    transform: translateX(-50%);
+    padding: 3px;
+    gap: 2px;
+    background: rgba(11, 16, 21, 0.92);
+  }
+  .g-slot {
+    width: 26px;
+    height: 32px;
   }
   #toast {
     top: auto;

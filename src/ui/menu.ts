@@ -48,7 +48,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Plotting chart</span><i class="prog" id="start-prog"></i></button>
       <div class="m-foot">
         <div class="keys">
-          <span><kbd>WASD</kbd>Helm</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Next</span><span><kbd>M</kbd>Map</span>
+          <span><kbd>WASD</kbd>Helm</span><span><kbd>Mouse</kbd>Aim</span><span><kbd>Click</kbd>Fire</span><span><kbd>Tab</kbd>Next</span><span><kbd>1-9</kbd>Group</span><span><kbd>M</kbd>Map</span>
         </div>
         <div class="q-seg" id="qual" role="group" aria-label="Graphics quality">
           ${(['auto', 'high', 'low'] as const)

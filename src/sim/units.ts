@@ -45,8 +45,41 @@ export function createUnit(
   };
 }
 
+function applyTerrainConstraints(world: WorldState, u: UnitState): void {
+  const terr = territoryAt(world.territories, u.x, u.y);
+  if (u.branch === 'land') {
+    if (!terr || !isLandKind(terr.kind)) {
+      // Soft push back toward last land — slow and damage lightly at sea
+      u.vx *= 0.5;
+      u.vy *= 0.5;
+      u.hp -= 8 * DT;
+    }
+  } else if (u.branch === 'sea') {
+    if (terr && isLandKind(terr.kind) && u.kind !== 'amphib') {
+      // Grounding — bounce off coast
+      u.x -= u.vx * DT * 2;
+      u.y -= u.vy * DT * 2;
+      u.vx *= -0.3;
+      u.vy *= -0.3;
+    }
+  }
+}
+
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
-  if (!u.alive || u.controlLock > 0) return;
+  if (!u.alive) return;
+  // controlLock must tick even while blocking input — otherwise a jump permanently
+  // freezes helm and reload (early return used to skip the decrements below).
+  if (u.controlLock > 0) {
+    u.controlLock = Math.max(0, u.controlLock - DT);
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    u.x += u.vx * DT;
+    u.y += u.vy * DT;
+    const c = clampToMap(u.x, u.y);
+    u.x = c.x;
+    u.y = c.y;
+    applyTerrainConstraints(world, u);
+    return;
+  }
   const stats = UNIT_STATS[u.kind];
 
   // Movement by branch
@@ -104,27 +137,9 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
   u.x = c.x;
   u.y = c.y;
 
-  // Terrain constraints
-  const terr = territoryAt(world.territories, u.x, u.y);
-  if (u.branch === 'land') {
-    if (!terr || !isLandKind(terr.kind)) {
-      // Soft push back toward last land — slow and damage lightly at sea
-      u.vx *= 0.5;
-      u.vy *= 0.5;
-      u.hp -= 8 * DT;
-    }
-  } else if (u.branch === 'sea') {
-    if (terr && isLandKind(terr.kind) && u.kind !== 'amphib') {
-      // Grounding — bounce off coast
-      u.x -= u.vx * DT * 2;
-      u.y -= u.vy * DT * 2;
-      u.vx *= -0.3;
-      u.vy *= -0.3;
-    }
-  }
+  applyTerrainConstraints(world, u);
 
   if (u.reload > 0) u.reload -= DT;
-  if (u.controlLock > 0) u.controlLock -= DT;
 }
 
 export function tryFire(

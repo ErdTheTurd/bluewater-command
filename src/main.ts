@@ -7,6 +7,14 @@ import { renderWorld, resizeRenderer, type RenderContext } from './render/render
 import { buildTerrain, getTerrain } from './render/terrain';
 import { clearTrails } from './render/trails';
 import { clearSpriteCache } from './render/unitArt';
+import {
+  assignGroup,
+  emptyControlGroups,
+  fillDefaultGroups,
+  groupUnit,
+  pruneControlGroups,
+  type ControlGroups,
+} from './sim/controlGroups';
 import { DT, createWorld, getControlled, stepWorld } from './sim/sim';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
 import { mountHud } from './ui/hud';
@@ -53,6 +61,8 @@ function main(): void {
   let fpsT = 0;
   let frameN = 0;
   let pendingJump = false;
+  let pendingGroupJump = 0;
+  let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
   const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
@@ -69,6 +79,9 @@ function main(): void {
   const hud = mountHud(uiRoot);
   hud.onJump = () => {
     pendingJump = true;
+  };
+  hud.onGroupSelect = (slot) => {
+    pendingGroupJump = slot;
   };
   hud.onMap = () => {
     if (world) world.strategicView = !world.strategicView;
@@ -109,6 +122,12 @@ function main(): void {
     clearTrails();
     const seed = (Math.random() * 0xffffffff) >>> 0;
     world = createWorld(seed, difficulty);
+    groups = fillDefaultGroups(world);
+    // Drop any digit presses that queued while the menu was up.
+    input.consumeGroupAssign();
+    input.consumeGroupSelect();
+    pendingGroupJump = 0;
+    pendingJump = false;
     freeCam = false;
     hud.kills = 0;
     hud.resetAlerts();
@@ -131,11 +150,32 @@ function main(): void {
   function endToMenu(): void {
     running = false;
     world = null;
+    groups = emptyControlGroups();
+    pendingGroupJump = 0;
     document.body.classList.remove('map-open');
     hud.root.classList.add('hidden');
     hud.setPaused(false);
     menu.setVisible(true);
     newDemo();
+  }
+
+  function bindOrSelectGroup(slot: number, assign: boolean): void {
+    if (!world || slot < 1 || slot > 9) return;
+    if (assign) {
+      const u = getControlled(world);
+      if (!u) return;
+      assignGroup(groups, slot, u.id);
+      world.message = `Bound ${slot}: ${u.name}.`;
+      world.messageT = 1.6;
+      return;
+    }
+    const u = groupUnit(groups, slot, world);
+    if (!u) {
+      world.message = `Group ${slot} empty.`;
+      world.messageT = 1.2;
+      return;
+    }
+    pendingGroupJump = slot;
   }
 
   window.addEventListener('resize', () => resizeRenderer(rc));
@@ -249,6 +289,11 @@ function main(): void {
       }
       if (input.consumeStrategicToggle()) world.strategicView = !world.strategicView;
 
+      const assignSlot = input.consumeGroupAssign();
+      if (assignSlot) bindOrSelectGroup(assignSlot, true);
+      const selectSlot = input.consumeGroupSelect();
+      if (selectSlot) bindOrSelectGroup(selectSlot, false);
+
       const touch = input.touchActive || coarsePointer;
       hud.setTouch(touch);
 
@@ -262,13 +307,20 @@ function main(): void {
             cmd = { ...cmd, jumpNext: true };
             pendingJump = false;
           }
+          if (pendingGroupJump) {
+            const target = groupUnit(groups, pendingGroupJump, world);
+            if (target) cmd = { ...cmd, jumpId: target.id, jumpNext: false, jumpPrev: false };
+            pendingGroupJump = 0;
+          }
           stepWorld(world, cmd);
+          pruneControlGroups(groups, world);
           handleEvents(world);
           acc -= DT;
           steps++;
         }
       } else {
         input.sample(cam, rc.w, rc.h, world.controlId);
+        pruneControlGroups(groups, world);
       }
 
       const u = getControlled(world);
@@ -292,7 +344,7 @@ function main(): void {
         chrome: true,
         overlays: true,
       });
-      hud.update(world, cam, rc.w, rc.h);
+      hud.update(world, cam, rc.w, rc.h, groups);
       hud.setStick(input.stick, rc.h);
     } else if (getTerrain() && demo) {
       updateDemo(rawDt);
