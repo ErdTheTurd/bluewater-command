@@ -20,10 +20,20 @@ export interface ShopApi {
 
 const PATH_COST = 100_000_000;
 
+/** Shop coin label: 1K / 1M / 100M (capital suffix). */
 function fmt(n: number): string {
-  if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(n % 1_000_000_000 ? 1 : 0) + 'b';
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0) + 'm';
-  if (n >= 1_000) return (n / 1_000).toFixed(n % 1_000 ? 1 : 0) + 'k';
+  if (n >= 1_000_000_000) {
+    const v = n / 1_000_000_000;
+    return (Number.isInteger(v) ? String(v) : v.toFixed(1)) + 'B';
+  }
+  if (n >= 1_000_000) {
+    const v = n / 1_000_000;
+    return (Number.isInteger(v) ? String(v) : v.toFixed(1)) + 'M';
+  }
+  if (n >= 1_000) {
+    const v = n / 1_000;
+    return (Number.isInteger(v) ? String(v) : v.toFixed(1)) + 'K';
+  }
   return String(n);
 }
 

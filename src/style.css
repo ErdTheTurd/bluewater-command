@@ -1247,10 +1247,11 @@ body.map-open #btn-jump {
   color: var(--danger);
 }
 
+/* Above the minimap so it never sits on the chart edge. */
 .hud-cmd-btn {
   position: absolute;
   right: var(--pad);
-  bottom: 118px;
+  bottom: calc(var(--pad) + 248px);
   z-index: 20;
   pointer-events: auto;
   min-width: 44px;
@@ -1269,10 +1270,11 @@ body.map-open #btn-jump {
   color: var(--acc);
 }
 
+/* Sit under the toast band so GOD never covers radio text. */
 #power-chips {
   position: absolute;
   left: 50%;
-  top: calc(var(--pad) + 4px);
+  top: calc(var(--pad) + 42px);
   transform: translateX(-50%);
   display: flex;
   flex-wrap: wrap;
@@ -1294,10 +1296,11 @@ body.map-open #btn-jump {
   color: var(--acc);
 }
 
+/* Stack above groups + hints: hints, groups, then goals. */
 #challenge-panel {
   position: absolute;
   left: var(--pad);
-  bottom: var(--pad);
+  bottom: calc(var(--pad) + 100px);
   width: 220px;
   z-index: 11;
   pointer-events: none;
@@ -1374,11 +1377,12 @@ body.map-open #btn-jump {
   opacity: 0.45;
 }
 .shop-name {
-  font-family: var(--head);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  font-size: 13px;
+  font-family: var(--body);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  font-size: 16px;
+  color: var(--text);
 }
 .shop-blurb {
   grid-column: 1;
@@ -1390,7 +1394,8 @@ body.map-open #btn-jump {
   align-self: center;
   font-family: var(--mono);
   color: var(--acc);
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .chart-dialog {
@@ -1449,12 +1454,25 @@ body.map-open #btn-jump {
   .command-bar {
     bottom: 168px;
   }
+  /* Left column: goals above the centered group row and stick. */
   #challenge-panel {
-    width: 160px;
-    bottom: auto;
-    top: 210px;
+    width: min(168px, 42vw);
+    left: var(--pad);
+    right: auto;
+    top: auto;
+    bottom: calc(var(--pad) + 210px);
   }
+  /* Under the top-right mini, clear of its right edge. */
   .hud-cmd-btn {
-    bottom: 200px;
+    top: calc(var(--pad) + 108px);
+    right: var(--pad);
+    bottom: auto;
+  }
+  /* Top band on phone so chips never sit on the bottom toast. */
+  #power-chips {
+    top: calc(var(--pad) + 4px);
+    bottom: auto;
+    left: 50%;
+    max-width: min(200px, 46vw);
   }
 }
