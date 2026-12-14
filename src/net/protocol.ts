@@ -1,0 +1,261 @@
+/**
+ * Versioned, compact multiplayer protocol for Bluewater Command.
+ *
+ * Transport is undecided at the app layer: WebRTC data channels (preferred)
+ * or Supabase Realtime relay (fallback) both carry these messages.
+ * Territory ownership is event/delta driven — not resent in every unit snapshot.
+ */
+
+import type { CommandTuple } from '../sim/commands';
+import type {
+  DifficultyId,
+  FactionId,
+  GamePhase,
+  UnitKind,
+  WorldState,
+} from '../sim/types';
+
+/** Bump when snapshot layout or channel semantics change. */
+export const PROTOCOL_VERSION = 1 as const;
+
+/** Signaling / data-channel label namespace. */
+export const CHANNEL = {
+  /** Reliable ordered: joins, handoff, territory deltas, chat-free control. */
+  control: 'bwc-control-v1',
+  /** Unreliable-ish game ticks (WebRTC unordered maxRetransmits:0); relay may be ordered. */
+  game: 'bwc-game-v1',
+} as const;
+
+export type PeerRole = 'host' | 'client';
+
+/** Unit physics blob — fast path, no territory ownership. */
+export type UnitTuple = [
+  id: number,
+  faction: number,
+  kind: number, // UnitKind code
+  x: number,
+  y: number,
+  vx: number,
+  vy: number,
+  angleCenti: number,
+  turretCenti: number,
+  hp: number,
+  maxHp: number,
+  reloadCenti: number,
+  fuelCenti: number,
+  flags: number, // bit0 alive
+];
+
+export type ProjectileTuple = [
+  id: number,
+  ownerId: number,
+  faction: number,
+  x: number,
+  y: number,
+  vx: number,
+  vy: number,
+  lifeCenti: number,
+  damage: number,
+  kind: number,
+];
+
+export type FactionTuple = [
+  id: number,
+  treasury: number,
+  alive: number,
+  isPlayer: number,
+];
+
+/** Full join / host-handoff snapshot. Territory ownership sent once here, then deltas. */
+export interface SnapshotMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'snapshot';
+  tick: number;
+  timeCenti: number;
+  phase: GamePhase;
+  seed: number;
+  difficulty: DifficultyId;
+  playerFaction: FactionId;
+  controlId: number;
+  nextId: number;
+  incomeCenti: number;
+  winner: number; // -1 none
+  ownership: number[]; // FactionId per territory
+  factions: FactionTuple[];
+  units: UnitTuple[];
+  projectiles: ProjectileTuple[];
+  controlIds: number[]; // per-faction controlled unit (future multiplayer)
+}
+
+/** Periodic host broadcast — units/projectiles only. */
+export interface DeltaMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'delta';
+  tick: number;
+  timeCenti: number;
+  units: UnitTuple[];
+  projectiles: ProjectileTuple[];
+  removedUnits?: number[];
+  removedProjectiles?: number[];
+  controlId?: number;
+}
+
+export type TerritoryEventKind = 'capture' | 'income' | 'spawn' | 'eliminated' | 'win';
+
+export interface TerritoryEventMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'territory';
+  tick: number;
+  ev: TerritoryEventKind;
+  territoryId?: number;
+  faction?: FactionId;
+  value?: number;
+  /** Ownership patch: [territoryId, factionId] pairs. */
+  patch?: number[];
+}
+
+export interface InputMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'input';
+  tick: number;
+  peerId: string;
+  cmd: CommandTuple;
+}
+
+export interface HelloMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'hello';
+  peerId: string;
+  name: string;
+  protocol: typeof PROTOCOL_VERSION;
+}
+
+export interface WelcomeMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'welcome';
+  peerId: string;
+  role: PeerRole;
+  hostId: string;
+}
+
+export interface HandoffMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'handoff';
+  newHostId: string;
+  snapshot: SnapshotMsg;
+}
+
+export interface PingMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'ping' | 'pong';
+  t: number;
+}
+
+export type NetMessage =
+  | SnapshotMsg
+  | DeltaMsg
+  | TerritoryEventMsg
+  | InputMsg
+  | HelloMsg
+  | WelcomeMsg
+  | HandoffMsg
+  | PingMsg;
+
+const UNIT_KINDS: UnitKind[] = [
+  'destroyer',
+  'frigate',
+  'cruiser',
+  'carrier',
+  'amphib',
+  'fighter',
+  'tank',
+];
+
+const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb'] as const;
+
+export function unitKindCode(k: UnitKind): number {
+  const i = UNIT_KINDS.indexOf(k);
+  return i < 0 ? 0 : i;
+}
+
+export function unitKindFromCode(c: number): UnitKind {
+  return UNIT_KINDS[c | 0] ?? 'frigate';
+}
+
+export function projKindCode(k: (typeof PROJ_KINDS)[number]): number {
+  const i = PROJ_KINDS.indexOf(k);
+  return i < 0 ? 0 : i;
+}
+
+const q1 = (v: number): number => Math.round(v * 10) / 10;
+const centi = (v: number): number => Math.round(v * 100);
+
+export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
+  return [
+    u.id,
+    u.faction,
+    unitKindCode(u.kind),
+    q1(u.x),
+    q1(u.y),
+    q1(u.vx),
+    q1(u.vy),
+    centi(u.angle),
+    centi(u.turret),
+    Math.round(u.hp),
+    Math.round(u.maxHp),
+    centi(u.reload),
+    centi(u.fuel),
+    u.alive ? 1 : 0,
+  ];
+}
+
+export function projectileToTuple(p: WorldState['projectiles'][number]): ProjectileTuple {
+  return [
+    p.id,
+    p.ownerId,
+    p.faction,
+    q1(p.x),
+    q1(p.y),
+    q1(p.vx),
+    q1(p.vy),
+    centi(p.life),
+    Math.round(p.damage),
+    projKindCode(p.kind),
+  ];
+}
+
+export function worldToSnapshot(world: WorldState, controlIds: number[] = []): SnapshotMsg {
+  return {
+    v: PROTOCOL_VERSION,
+    kind: 'snapshot',
+    tick: world.tick,
+    timeCenti: centi(world.time),
+    phase: world.phase,
+    seed: world.config.seed,
+    difficulty: world.config.difficulty,
+    playerFaction: world.playerFaction,
+    controlId: world.controlId,
+    nextId: world.nextId,
+    incomeCenti: centi(world.incomeTimer),
+    winner: world.winner ?? -1,
+    ownership: world.ownership.slice(),
+    factions: world.factions.map((f) => [f.id, Math.round(f.treasury), f.alive ? 1 : 0, f.isPlayer ? 1 : 0]),
+    units: world.units.filter((u) => u.alive).map(unitToTuple),
+    projectiles: world.projectiles.map(projectileToTuple),
+    controlIds: controlIds.length ? controlIds : [world.controlId],
+  };
+}
+
+export function encodeMessage(msg: NetMessage): string {
+  return JSON.stringify(msg);
+}
+
+export function decodeMessage(raw: string): NetMessage | null {
+  try {
+    const m = JSON.parse(raw) as NetMessage;
+    if (!m || m.v !== PROTOCOL_VERSION || typeof m.kind !== 'string') return null;
+    return m;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,175 @@
+import type { Camera } from '../render/camera';
+import { screenToWorld } from '../render/camera';
+import { emptyCommand } from '../sim/commands';
+import type { UnitCommand } from '../sim/types';
+
+export interface InputManager {
+  attach(): void;
+  detach(): void;
+  sample(cam: Camera, viewW: number, viewH: number, unitId: number): UnitCommand;
+  pointerWorld: { x: number; y: number };
+  touchActive: boolean;
+  consumeStrategicToggle(): boolean;
+  consumePause(): boolean;
+}
+
+export function createInputManager(canvas: HTMLCanvasElement): InputManager {
+  const keys = new Set<string>();
+  let pointer = { x: 0, y: 0 };
+  let pointerWorld = { x: 0, y: 0 };
+  let fireHeld = false;
+  let secondaryHeld = false;
+  let jumpNext = false;
+  let jumpPrev = false;
+  let strategicToggle = false;
+  let pausePressed = false;
+  let touchActive = false;
+
+  let stickId = -1;
+  let stickOrigin = { x: 0, y: 0 };
+  let stickVec = { x: 0, y: 0 };
+  let aimTouchId = -1;
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat) return;
+    keys.add(e.code);
+    if (e.code === 'Tab') {
+      e.preventDefault();
+      if (e.shiftKey) jumpPrev = true;
+      else jumpNext = true;
+    }
+    if (e.code === 'KeyM' || e.code === 'KeyZ') strategicToggle = true;
+    if (e.code === 'Escape' || e.code === 'KeyP') pausePressed = true;
+  };
+  const onKeyUp = (e: KeyboardEvent) => {
+    keys.delete(e.code);
+  };
+  const onMouseMove = (e: MouseEvent) => {
+    const r = canvas.getBoundingClientRect();
+    pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onMouseDown = (e: MouseEvent) => {
+    if (e.button === 0) fireHeld = true;
+    if (e.button === 2) secondaryHeld = true;
+  };
+  const onMouseUp = (e: MouseEvent) => {
+    if (e.button === 0) fireHeld = false;
+    if (e.button === 2) secondaryHeld = false;
+  };
+  const onContext = (e: Event) => e.preventDefault();
+
+  const onTouchStart = (e: TouchEvent) => {
+    touchActive = true;
+    const r = canvas.getBoundingClientRect();
+    for (const t of Array.from(e.changedTouches)) {
+      const x = t.clientX - r.left;
+      const y = t.clientY - r.top;
+      if (x < r.width * 0.45 && y > r.height * 0.45 && stickId < 0) {
+        stickId = t.identifier;
+        stickOrigin = { x, y };
+        stickVec = { x: 0, y: 0 };
+      } else if (aimTouchId < 0) {
+        aimTouchId = t.identifier;
+        pointer = { x, y };
+        fireHeld = true;
+      }
+    }
+  };
+  const onTouchMove = (e: TouchEvent) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    for (const t of Array.from(e.touches)) {
+      const x = t.clientX - r.left;
+      const y = t.clientY - r.top;
+      if (t.identifier === stickId) {
+        const dx = x - stickOrigin.x;
+        const dy = y - stickOrigin.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const max = 54;
+        const s = Math.min(max, len) / max;
+        stickVec = { x: (dx / len) * s, y: (dy / len) * s };
+      }
+      if (t.identifier === aimTouchId) pointer = { x, y };
+    }
+  };
+  const onTouchEnd = (e: TouchEvent) => {
+    for (const t of Array.from(e.changedTouches)) {
+      if (t.identifier === stickId) {
+        stickId = -1;
+        stickVec = { x: 0, y: 0 };
+      }
+      if (t.identifier === aimTouchId) {
+        aimTouchId = -1;
+        fireHeld = false;
+      }
+    }
+  };
+
+  return {
+    get pointerWorld() {
+      return pointerWorld;
+    },
+    get touchActive() {
+      return touchActive;
+    },
+    attach() {
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      canvas.addEventListener('mousemove', onMouseMove);
+      canvas.addEventListener('mousedown', onMouseDown);
+      window.addEventListener('mouseup', onMouseUp);
+      canvas.addEventListener('contextmenu', onContext);
+      canvas.addEventListener('touchstart', onTouchStart, { passive: true });
+      canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+      canvas.addEventListener('touchend', onTouchEnd);
+      canvas.addEventListener('touchcancel', onTouchEnd);
+    },
+    detach() {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      canvas.removeEventListener('mousemove', onMouseMove);
+      canvas.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+      canvas.removeEventListener('contextmenu', onContext);
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchEnd);
+    },
+    sample(cam, viewW, viewH, unitId) {
+      pointerWorld = screenToWorld(cam, pointer.x, pointer.y, viewW, viewH);
+      const cmd = emptyCommand(unitId);
+      let throttle = 0;
+      let steer = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) throttle -= 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) steer -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) steer += 1;
+      if (stickId >= 0) {
+        throttle = Math.max(-1, Math.min(1, throttle - stickVec.y));
+        steer = Math.max(-1, Math.min(1, steer + stickVec.x));
+      }
+      cmd.throttle = throttle;
+      cmd.steer = steer;
+      cmd.aimX = pointerWorld.x;
+      cmd.aimY = pointerWorld.y;
+      cmd.fire = fireHeld || keys.has('Space');
+      cmd.secondary = secondaryHeld || keys.has('ShiftLeft') || keys.has('ShiftRight');
+      cmd.jumpNext = jumpNext;
+      cmd.jumpPrev = jumpPrev;
+      jumpNext = false;
+      jumpPrev = false;
+      return cmd;
+    },
+    consumeStrategicToggle() {
+      const v = strategicToggle;
+      strategicToggle = false;
+      return v;
+    },
+    consumePause() {
+      const v = pausePressed;
+      pausePressed = false;
+      return v;
+    },
+  };
+}
