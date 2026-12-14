@@ -2,20 +2,46 @@ import { MAP_H, MAP_W } from './constants';
 import { polyCentroid } from './math';
 import type { TerritoryDef, Vec2 } from './types';
 
-function rect(cx: number, cy: number, w: number, h: number, jitter = 0): Vec2[] {
+/** Deterministic value noise for coast displacement. */
+function n2(x: number, y: number, seed: number): number {
+  let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function fbm(angle: number, seed: number): number {
+  const t = angle * 10;
+  return (
+    (n2(Math.floor(t), seed, 1) - 0.5) * 0.72 +
+    (n2(Math.floor(t * 2.3), seed + 3, 2) - 0.5) * 0.38 +
+    (n2(Math.floor(t * 5.1), seed + 7, 3) - 0.5) * 0.2 +
+    Math.sin(angle * 2.5 + seed * 0.7) * 0.12 +
+    Math.sin(angle * 5.5 + seed * 1.9) * 0.08 +
+    Math.sin(angle * 11 + seed) * 0.04
+  );
+}
+
+/**
+ * Organic island / coastal outline: dense points with bays and headlands.
+ * Collision/ownership uses this polygon; art may refine further.
+ */
+function island(cx: number, cy: number, w: number, h: number, seed: number): Vec2[] {
   const hw = w / 2;
-  const hh = h / 3;
-  // Soft irregular coastal outline (deterministic offsets from position).
+  const hh = h / 2;
+  const steps = 48;
   const pts: Vec2[] = [];
-  const steps = 10;
   for (let i = 0; i < steps; i++) {
-    const t = i / steps;
-    const ang = t * Math.PI * 2 - Math.PI / 2;
-    const rx = hw * (0.85 + 0.15 * Math.sin(ang * 3 + cx * 0.01));
-    const ry = hh * (0.9 + 0.12 * Math.cos(ang * 2 + cy * 0.01));
-    const jx = jitter * Math.sin(ang * 5 + cx);
-    const jy = jitter * Math.cos(ang * 4 + cy);
-    pts.push({ x: cx + Math.cos(ang) * rx + jx, y: cy + Math.sin(ang) * ry + jy });
+    const ang = (i / steps) * Math.PI * 2 - Math.PI / 2;
+    let lobe = 1 + fbm(ang, seed + Math.floor(cx * 0.01 + cy * 0.01));
+    // Deep bays and sharp headlands
+    if (n2(i, seed, 11) < 0.16) lobe *= 0.62;
+    else if (n2(i, seed, 12) < 0.14) lobe *= 1.22;
+    const rx = hw * lobe * (0.86 + 0.12 * Math.cos(ang * 2 + seed));
+    const ry = hh * lobe * (0.88 + 0.1 * Math.sin(ang * 3 + seed * 0.5));
+    pts.push({
+      x: cx + Math.cos(ang) * Math.max(hw * 0.45, rx),
+      y: cy + Math.sin(ang) * Math.max(hh * 0.45, ry),
+    });
   }
   return pts;
 }
@@ -34,7 +60,6 @@ function seaZone(cx: number, cy: number, w: number, h: number): Vec2[] {
 /** Finite archipelago theater — land islands, ports, airbases, and sea lanes. */
 export function buildTheater(): TerritoryDef[] {
   const defs: Omit<TerritoryDef, 'id'>[] = [
-    // Western home waters / islands
     {
       name: 'Bluewater Roads',
       kind: 'sea',
@@ -46,7 +71,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Cape Meridian',
       kind: 'port',
-      poly: rect(780, 1180, 280, 200, 8),
+      poly: island(780, 1180, 300, 220, 11),
       neighbors: [],
       income: 18,
       depot: { x: 780, y: 1180 },
@@ -54,7 +79,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Meridian Hills',
       kind: 'land',
-      poly: rect(980, 980, 320, 260, 12),
+      poly: island(980, 980, 340, 280, 22),
       neighbors: [],
       income: 12,
       depot: { x: 980, y: 980 },
@@ -62,7 +87,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'West Reach Airfield',
       kind: 'airbase',
-      poly: rect(720, 1980, 260, 180, 6),
+      poly: island(720, 1980, 280, 200, 33),
       neighbors: [],
       income: 16,
       depot: { x: 720, y: 1980 },
@@ -75,11 +100,10 @@ export function buildTheater(): TerritoryDef[] {
       income: 6,
       depot: { x: 1400, y: 1600 },
     },
-    // Central archipelago
     {
       name: 'Iron Atoll',
       kind: 'land',
-      poly: rect(2100, 900, 380, 280, 14),
+      poly: island(2100, 900, 400, 300, 44),
       neighbors: [],
       income: 14,
       depot: { x: 2100, y: 900 },
@@ -87,7 +111,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Iron Pier',
       kind: 'port',
-      poly: rect(2280, 1180, 240, 170, 7),
+      poly: island(2280, 1180, 260, 190, 55),
       neighbors: [],
       income: 20,
       depot: { x: 2280, y: 1180 },
@@ -103,7 +127,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Sandline Strand',
       kind: 'land',
-      poly: rect(2500, 2300, 420, 300, 16),
+      poly: island(2500, 2300, 440, 320, 66),
       neighbors: [],
       income: 13,
       depot: { x: 2500, y: 2300 },
@@ -111,7 +135,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Strand Harbor',
       kind: 'port',
-      poly: rect(2320, 2480, 240, 160, 6),
+      poly: island(2320, 2480, 260, 180, 77),
       neighbors: [],
       income: 18,
       depot: { x: 2320, y: 2480 },
@@ -119,12 +143,11 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Crow Nest Field',
       kind: 'airbase',
-      poly: rect(2680, 2100, 240, 160, 5),
+      poly: island(2680, 2100, 260, 180, 88),
       neighbors: [],
       income: 15,
       depot: { x: 2680, y: 2100 },
     },
-    // North
     {
       name: 'Northwatch Sound',
       kind: 'sea',
@@ -136,7 +159,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Watchtower Isle',
       kind: 'land',
-      poly: rect(3000, 520, 300, 220, 10),
+      poly: island(3000, 520, 320, 240, 99),
       neighbors: [],
       income: 11,
       depot: { x: 3000, y: 520 },
@@ -144,12 +167,11 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Watchtower Docks',
       kind: 'port',
-      poly: rect(3180, 700, 220, 150, 5),
+      poly: island(3180, 700, 240, 170, 101),
       neighbors: [],
       income: 17,
       depot: { x: 3180, y: 700 },
     },
-    // East
     {
       name: 'Coral Approaches',
       kind: 'sea',
@@ -161,7 +183,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Coral Shelf',
       kind: 'land',
-      poly: rect(3900, 1100, 360, 280, 12),
+      poly: island(3900, 1100, 380, 300, 112),
       neighbors: [],
       income: 14,
       depot: { x: 3900, y: 1100 },
@@ -169,7 +191,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Shelf Port',
       kind: 'port',
-      poly: rect(3720, 1320, 240, 160, 6),
+      poly: island(3720, 1320, 260, 180, 123),
       neighbors: [],
       income: 19,
       depot: { x: 3720, y: 1320 },
@@ -177,7 +199,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'East Flank Strip',
       kind: 'airbase',
-      poly: rect(4040, 1680, 240, 160, 5),
+      poly: island(4040, 1680, 260, 180, 134),
       neighbors: [],
       income: 15,
       depot: { x: 4040, y: 1680 },
@@ -185,7 +207,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Ash Lagoon',
       kind: 'land',
-      poly: rect(3600, 2400, 380, 280, 13),
+      poly: island(3600, 2400, 400, 300, 145),
       neighbors: [],
       income: 12,
       depot: { x: 3600, y: 2400 },
@@ -193,12 +215,11 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Lagoon Quay',
       kind: 'port',
-      poly: rect(3420, 2560, 230, 150, 5),
+      poly: island(3420, 2560, 250, 170, 156),
       neighbors: [],
       income: 16,
       depot: { x: 3420, y: 2560 },
     },
-    // Southern sea
     {
       name: 'Southern Drift',
       kind: 'sea',
@@ -210,7 +231,7 @@ export function buildTheater(): TerritoryDef[] {
     {
       name: 'Low Reef',
       kind: 'land',
-      poly: rect(1400, 2500, 300, 220, 10),
+      poly: island(1400, 2500, 320, 240, 167),
       neighbors: [],
       income: 10,
       depot: { x: 1400, y: 2500 },
@@ -219,7 +240,6 @@ export function buildTheater(): TerritoryDef[] {
 
   const territories: TerritoryDef[] = defs.map((d, i) => ({ ...d, id: i, neighbors: [] }));
 
-  // Neighbor links by proximity of centroids.
   const cents = territories.map((t) => polyCentroid(t.poly));
   for (let i = 0; i < territories.length; i++) {
     const links: { j: number; d: number }[] = [];
@@ -245,7 +265,6 @@ export function territoryAt(
   x: number,
   y: number,
 ): TerritoryDef | null {
-  // Prefer land/port/airbase over sea when overlapping edges.
   let sea: TerritoryDef | null = null;
   for (const t of territories) {
     if (pointInPolyFast(x, y, t.poly)) {

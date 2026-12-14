@@ -85,7 +85,21 @@ try {
     await page.waitForTimeout(700);
     await page.keyboard.up('KeyD');
     await page.keyboard.press('Space');
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(200);
+    // Seed readable combat FX around the controlled unit
+    await page.evaluate(() => {
+      const w = window.__BWC.world();
+      if (!w) return;
+      const u = w.units.find((x) => x.id === w.controlId);
+      if (!u) return;
+      w.effects.push(
+        { id: w.nextId++, kind: 'muzzle', x: u.x + Math.cos(u.angle) * 36, y: u.y + Math.sin(u.angle) * 36, angle: u.angle, life: 0.9, maxLife: 1.0, scale: 1.8, faction: u.faction },
+        { id: w.nextId++, kind: 'splash', x: u.x + Math.cos(u.angle) * 110, y: u.y + Math.sin(u.angle) * 110, angle: 0, life: 1.2, maxLife: 1.2, scale: 1.8, faction: u.faction },
+        { id: w.nextId++, kind: 'smoke', x: u.x - Math.cos(u.angle) * 50, y: u.y - Math.sin(u.angle) * 50, angle: 0, life: 3.0, maxLife: 3.0, scale: 1.5, faction: u.faction },
+        { id: w.nextId++, kind: 'wake', x: u.x - Math.cos(u.angle) * 28, y: u.y - Math.sin(u.angle) * 28, angle: u.angle, life: 2.0, maxLife: 2.0, scale: 1.6, faction: u.faction },
+      );
+    });
+    await page.waitForTimeout(250);
     await saveShot(page, 'desktop-play.png');
 
     await page.keyboard.press('Tab');
@@ -147,7 +161,12 @@ try {
     await browser.close();
   }
 } finally {
-  preview.kill('SIGTERM');
+  try {
+    preview.kill('SIGTERM');
+  } catch {
+    /* ignore */
+  }
+  setTimeout(() => process.exit(report.errors.length ? 1 : 0), 200);
 }
 
 console.log(JSON.stringify(report, null, 2));

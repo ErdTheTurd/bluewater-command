@@ -164,14 +164,27 @@ function drawMinimap(canvas: HTMLCanvasElement, world: WorldState): void {
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#d8d2c4';
+
+  // Chart paper inset
+  ctx.fillStyle = '#0b2a3a';
   ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = '#3a4a56';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
 
   const sx = w / MAP_W;
   const sy = h / MAP_H;
+
+  // Faint graticule
+  ctx.strokeStyle = 'rgba(90, 122, 136, 0.35)';
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  for (let x = 0; x < MAP_W; x += 400) {
+    ctx.moveTo(x * sx, 0);
+    ctx.lineTo(x * sx, h);
+  }
+  for (let y = 0; y < MAP_H; y += 400) {
+    ctx.moveTo(0, y * sy);
+    ctx.lineTo(w, y * sy);
+  }
+  ctx.stroke();
 
   for (const t of world.territories) {
     const owner = world.factions[world.ownership[t.id]!];
@@ -183,11 +196,24 @@ function drawMinimap(canvas: HTMLCanvasElement, world: WorldState): void {
       else ctx.lineTo(x, y);
     });
     ctx.closePath();
-    ctx.fillStyle = owner?.color ?? '#888';
-    ctx.globalAlpha = t.kind === 'sea' ? 0.2 : 0.55;
+    if (t.kind === 'sea') {
+      ctx.fillStyle = owner?.color ?? '#143849';
+      ctx.globalAlpha = 0.12;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      continue;
+    }
+    ctx.fillStyle = '#c4b392';
+    ctx.globalAlpha = 0.85;
     ctx.fill();
-    ctx.globalAlpha = 0.35;
+    if (owner) {
+      ctx.fillStyle = owner.color;
+      ctx.globalAlpha = 0.35;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.9;
     ctx.strokeStyle = '#1a2430';
+    ctx.lineWidth = 0.9;
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -195,10 +221,21 @@ function drawMinimap(canvas: HTMLCanvasElement, world: WorldState): void {
   for (const u of world.units) {
     if (!u.alive) continue;
     const f = world.factions[u.faction]!;
-    ctx.fillStyle = f.ink;
-    const r = u.id === world.controlId ? 2.4 : 1.5;
+    ctx.fillStyle = f.color;
+    ctx.strokeStyle = '#1a2430';
+    ctx.lineWidth = 0.6;
+    const r = u.id === world.controlId ? 2.6 : 1.6;
     ctx.beginPath();
     ctx.arc(u.x * sx, u.y * sy, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
   }
+
+  // Inked double frame
+  ctx.strokeStyle = '#c4bdae';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
+  ctx.strokeStyle = '#1a2430';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(3.5, 3.5, w - 7, h - 7);
 }

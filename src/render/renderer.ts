@@ -36,7 +36,6 @@ export function renderWorld(rc: RenderContext, world: WorldState): void {
   const { ctx, cam, w, h, quality } = rc;
   ctx.clearRect(0, 0, w, h);
 
-  // Paper surround
   ctx.fillStyle = P.paperDeep;
   ctx.fillRect(0, 0, w, h);
 
@@ -45,11 +44,9 @@ export function renderWorld(rc: RenderContext, world: WorldState): void {
   ctx.scale(cam.zoom, cam.zoom);
   ctx.translate(-cam.x, -cam.y);
 
-  // Chart map
   const map = getMapCanvas(world);
   ctx.drawImage(map, 0, 0, world.config.mapWidth, world.config.mapHeight);
 
-  // Capture progress rings
   for (const c of world.captures) {
     if (c.progress <= 0.05) continue;
     const t = world.territories[c.territoryId];
@@ -66,71 +63,83 @@ export function renderWorld(rc: RenderContext, world: WorldState): void {
     cy /= t.poly.length;
     inkStroke(ctx, owner.color, 2.5, 0.7);
     ctx.beginPath();
-    ctx.arc(cx, cy, 28, -Math.PI / 2, -Math.PI / 2 + c.progress * Math.PI * 2);
+    ctx.arc(cx, cy, 32, -Math.PI / 2, -Math.PI / 2 + c.progress * Math.PI * 2);
     ctx.stroke();
   }
 
-  // Effects under units
   for (const e of world.effects) {
     if (e.kind === 'scorch' || e.kind === 'wake' || e.kind === 'contrail') {
       drawEffect(ctx, e, quality.effects);
     }
   }
 
-  // Projectiles
   for (const p of world.projectiles) {
     const f = world.factions[p.faction];
-    inkStroke(ctx, f?.ink ?? P.ink, 1.6, 0.9);
+    inkStroke(ctx, f?.ink ?? P.ink, 2, 0.92);
     ctx.beginPath();
-    ctx.moveTo(p.x - p.vx * 0.02, p.y - p.vy * 0.02);
+    ctx.moveTo(p.x - p.vx * 0.025, p.y - p.vy * 0.025);
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
   }
 
-  // Units
   const controlled = getControlled(world);
+  // Draw scale: readable ink stamps at gameplay zoom
+  const unitScale = cam.zoom < 0.4 ? 2.8 : 2.55;
+
   for (const u of world.units) {
     if (!u.alive) continue;
     const f = world.factions[u.faction]!;
+
+    // Detached fighter shadow on water/land
+    if (u.branch === 'air') {
+      ctx.save();
+      ctx.translate(u.x + 10, u.y + 14);
+      ctx.rotate(u.angle);
+      ctx.scale(unitScale * 0.85, unitScale * 0.55);
+      ctx.fillStyle = 'rgba(10, 24, 32, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(-10, 0);
+      ctx.lineTo(14, 0);
+      ctx.lineTo(-8, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     const sprite = getUnitSprite(u.kind, f.color, f.ink, 1);
     ctx.save();
     ctx.translate(u.x, u.y);
     ctx.rotate(u.angle);
-    // Slightly oversized silhouettes read better as ink stamps
-    const scale = cam.zoom < 0.4 ? 2.1 : 1.35;
-    ctx.scale(scale, scale);
+    ctx.scale(unitScale, unitScale);
     ctx.drawImage(sprite.canvas, -sprite.cx, -sprite.cy);
     if (u.kind === 'tank') {
-      drawTankTurret(ctx, f.ink, u.turret - u.angle);
+      drawTankTurret(ctx, f.ink, f.color, u.turret - u.angle);
     }
     ctx.restore();
 
-    // Selection ring
     if (controlled && u.id === controlled.id) {
-      inkStroke(ctx, P.muzzle, 1.6, 0.85);
+      inkStroke(ctx, P.muzzle, 1.7, 0.85);
       ctx.beginPath();
-      ctx.arc(u.x, u.y, UNIT_STATS[u.kind].radius + 10, 0, Math.PI * 2);
+      ctx.arc(u.x, u.y, UNIT_STATS[u.kind].radius * unitScale * 0.55 + 14, 0, Math.PI * 2);
       ctx.stroke();
-      // Range ring
-      inkStroke(ctx, P.inkFaint, 1, 0.25);
+      inkStroke(ctx, P.inkFaint, 1, 0.22);
       ctx.beginPath();
       ctx.arc(u.x, u.y, UNIT_STATS[u.kind].fireRange, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // HP tick
     if (u.hp < u.maxHp) {
-      const bw = 28;
+      const bw = 34;
+      const by = u.y - UNIT_STATS[u.kind].radius * unitScale * 0.5 - 16;
       ctx.fillStyle = P.paper;
-      ctx.globalAlpha = 0.8;
-      ctx.fillRect(u.x - bw / 2, u.y - UNIT_STATS[u.kind].radius - 12, bw, 3);
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(u.x - bw / 2, by, bw, 3);
       ctx.globalAlpha = 1;
       ctx.fillStyle = f.color;
-      ctx.fillRect(u.x - bw / 2, u.y - UNIT_STATS[u.kind].radius - 12, bw * (u.hp / u.maxHp), 3);
+      ctx.fillRect(u.x - bw / 2, by, bw * (u.hp / u.maxHp), 3);
     }
   }
 
-  // Over effects
   for (const e of world.effects) {
     if (e.kind !== 'scorch' && e.kind !== 'wake' && e.kind !== 'contrail') {
       drawEffect(ctx, e, quality.effects);
@@ -139,17 +148,17 @@ export function renderWorld(rc: RenderContext, world: WorldState): void {
 
   ctx.restore();
 
-  // Labels in strategic view (screen space)
   if (world.strategicView || cam.zoom < 0.45) {
     drawTerritoryLabels(
       ctx,
       world,
       (x, y) => worldToScreen(cam, x, y, w, h),
       cam.zoom,
+      w,
+      h,
     );
   }
 
-  // Chart corner marks
   inkStroke(ctx, P.inkSoft, 1.2, 0.4);
   const m = 18;
   ctx.beginPath();

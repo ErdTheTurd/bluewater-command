@@ -337,29 +337,29 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
 
 function spawnMotionFx(world: WorldState, u: import('./types').UnitState): void {
   const sp = Math.hypot(u.vx, u.vy);
-  if (u.branch === 'sea' && sp > 25 && world.tick % 4 === (u.id % 4)) {
+  if (u.branch === 'sea' && sp > 20 && world.tick % 3 === (u.id % 3)) {
     world.effects.push({
       id: world.nextId++,
       kind: 'wake',
-      x: u.x - Math.cos(u.angle) * 18,
-      y: u.y - Math.sin(u.angle) * 18,
+      x: u.x - Math.cos(u.angle) * 22,
+      y: u.y - Math.sin(u.angle) * 22,
       angle: u.angle,
-      life: 1.2,
-      maxLife: 1.2,
-      scale: 0.8 + sp / 120,
+      life: 1.6,
+      maxLife: 1.6,
+      scale: 1 + sp / 100,
       faction: u.faction,
     });
   }
-  if (u.branch === 'air' && world.tick % 3 === (u.id % 3)) {
+  if (u.branch === 'air' && world.tick % 2 === (u.id % 2)) {
     world.effects.push({
       id: world.nextId++,
       kind: 'contrail',
-      x: u.x - Math.cos(u.angle) * 10,
-      y: u.y - Math.sin(u.angle) * 10,
+      x: u.x - Math.cos(u.angle) * 14,
+      y: u.y - Math.sin(u.angle) * 14,
       angle: u.angle,
-      life: 0.8,
-      maxLife: 0.8,
-      scale: 1,
+      life: 1.1,
+      maxLife: 1.1,
+      scale: 1.15,
       faction: u.faction,
     });
   }
@@ -377,9 +377,9 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
         x: p.x,
         y: p.y,
         angle: 0,
-        life: 0.35,
-        maxLife: 0.35,
-        scale: 1,
+        life: 0.55,
+        maxLife: 0.55,
+        scale: 1.35,
         faction: p.faction,
       });
       continue;
