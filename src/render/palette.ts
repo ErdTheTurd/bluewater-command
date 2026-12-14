@@ -1,34 +1,48 @@
-/** Hand-inked modern naval chart palette — muted, print-like, no neon. */
-export const P = {
-  paper: '#d8d2c4',
-  paperDeep: '#c4bdae',
-  ink: '#1a2430',
-  inkSoft: '#2c3a48',
-  inkFaint: '#5a6a78',
-  seaDeep: '#0b2a3a',
-  seaMid: '#143849',
-  seaLight: '#1f4d5e',
-  shallows: '#2f6574',
-  shoal: '#4a7f88',
-  foam: '#cfd8d4',
-  sand: '#c4b392',
-  sandShadow: '#9e8c6e',
-  grass: '#5c6b4a',
-  grassDark: '#3e4a34',
-  rock: '#6a7370',
-  steel: '#6e7880',
-  steelDark: '#3e464c',
-  steelLight: '#9aa3aa',
-  olive: '#5a6248',
-  charcoal: '#2a2e32',
-  wake: 'rgba(200, 214, 218, 0.35)',
-  contrail: 'rgba(210, 218, 220, 0.4)',
-  muzzle: '#c9b48a',
-  smoke: 'rgba(60, 66, 70, 0.45)',
-  scorch: 'rgba(40, 36, 30, 0.35)',
-  hudPanel: 'rgba(216, 210, 196, 0.92)',
-  hudLine: '#3a4a56',
-  danger: '#8a4a3a',
-  warning: '#8a7340',
-  shadow: 'rgba(10, 24, 32, 0.35)',
+export const C = {
+  bg: '#07192b',
+  foam: '#eef7f4',
+  sun: [-0.62, -0.78] as const,
+
+  hull: '#6f7a82',
+  hullDark: '#4a545b',
+  hullLight: '#8c979e',
+  deck: '#98a2a8',
+  deckDark: '#7a858c',
+  superstructure: '#b3bcc1',
+  superTop: '#cdd4d8',
+  metal: '#2a3237',
+  black: '#1c2226',
+
+  amber: '#f5a524',
+  ink: '#e6ebef',
+  muted: '#8a97a3',
+  panel: '#0e1317',
 } as const;
+
+export function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.replace(/./g, '$&$&') : h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function rgba(hex: string, a: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+export function mixHex(a: string, b: string, t: number): string {
+  const [ar, ag, ab] = hexToRgb(a);
+  const [br, bg, bb] = hexToRgb(b);
+  const r = Math.round(ar + (br - ar) * t);
+  const g = Math.round(ag + (bg - ag) * t);
+  const bl = Math.round(ab + (bb - ab) * t);
+  return `rgb(${r},${g},${bl})`;
+}
+
+export function darken(hex: string, t: number): string {
+  return mixHex(hex, '#0a1014', t);
+}
+
+export function lighten(hex: string, t: number): string {
+  return mixHex(hex, '#ffffff', t);
+}

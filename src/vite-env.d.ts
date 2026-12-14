@@ -5,5 +5,8 @@ interface Window {
     world: () => import('./sim/types').WorldState | null;
     start: (difficulty?: import('./sim/types').DifficultyId) => void;
     setQuality: (q: import('./render/quality').QualityLevel) => void;
+    ready: () => boolean;
+    camera: () => import('./render/camera').Camera;
+    focus: (x: number, y: number, zoom?: number) => void;
   };
 }

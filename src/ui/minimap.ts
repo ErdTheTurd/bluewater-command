@@ -1,0 +1,106 @@
+import { MAP_H, MAP_W } from '../sim/constants';
+import type { WorldState } from '../sim/types';
+import type { Camera } from '../render/camera';
+import { getTerrain } from '../render/terrain';
+
+export interface MinimapView {
+  cam: Camera;
+  w: number;
+  h: number;
+}
+
+export function sizeMinimap(canvas: HTMLCanvasElement): void {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const r = canvas.getBoundingClientRect();
+  const w = Math.max(40, Math.round(r.width * dpr));
+  const h = Math.max(30, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+}
+
+export function drawMinimap(canvas: HTMLCanvasElement, world: WorldState, view?: MinimapView): void {
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+  const terrain = getTerrain();
+  const sx = w / MAP_W;
+  const sy = h / MAP_H;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#0a2a44';
+  ctx.fillRect(0, 0, w, h);
+  if (terrain) {
+    ctx.drawImage(terrain.sea, 0, 0, w, h);
+    ctx.fillStyle = 'rgba(4,16,30,0.4)';
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 800; x < MAP_W; x += 800) {
+    ctx.moveTo(Math.round(x * sx) + 0.5, 0);
+    ctx.lineTo(Math.round(x * sx) + 0.5, h);
+  }
+  for (let y = 800; y < MAP_H; y += 800) {
+    ctx.moveTo(0, Math.round(y * sy) + 0.5);
+    ctx.lineTo(w, Math.round(y * sy) + 0.5);
+  }
+  ctx.stroke();
+
+  if (terrain) {
+    ctx.save();
+    ctx.scale(sx, sy);
+    for (const a of terrain.islands) {
+      const owner = world.factions[world.ownership[a.t.id]!];
+      ctx.fillStyle = '#c9bd98';
+      ctx.fill(a.path);
+      if (owner) {
+        ctx.globalAlpha = 0.7;
+        ctx.fillStyle = owner.color;
+        ctx.fill(a.path);
+        ctx.globalAlpha = 1;
+      }
+      ctx.lineWidth = 1.2 / sx;
+      ctx.strokeStyle = 'rgba(6,14,20,0.85)';
+      ctx.stroke(a.path);
+    }
+    ctx.restore();
+  }
+
+  const dpr = w / Math.max(1, canvas.getBoundingClientRect().width || w);
+  for (const u of world.units) {
+    if (!u.alive) continue;
+    const f = world.factions[u.faction]!;
+    const me = u.id === world.controlId;
+    const r = (me ? 3.4 : u.kind === 'carrier' || u.kind === 'cruiser' ? 2.4 : 1.8) * Math.max(1, dpr * 0.8);
+    ctx.fillStyle = f.color;
+    ctx.strokeStyle = me ? '#ffffff' : 'rgba(6,14,20,0.9)';
+    ctx.lineWidth = me ? 1.6 : 1;
+    ctx.beginPath();
+    if (u.branch === 'air') {
+      const x = u.x * sx;
+      const y = u.y * sy;
+      ctx.moveTo(x, y - r * 1.2);
+      ctx.lineTo(x + r, y + r);
+      ctx.lineTo(x - r, y + r);
+      ctx.closePath();
+    } else if (u.branch === 'land') {
+      ctx.rect(u.x * sx - r * 0.8, u.y * sy - r * 0.8, r * 1.6, r * 1.6);
+    } else {
+      ctx.arc(u.x * sx, u.y * sy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  if (view && !world.strategicView) {
+    const z = view.cam.zoom;
+    const vw = view.w / z;
+    const vh = view.h / z;
+    ctx.strokeStyle = '#f5a524';
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.strokeRect((view.cam.x - vw / 2) * sx, (view.cam.y - vh / 2) * sy, vw * sx, vh * sy);
+  }
+}

@@ -53,110 +53,86 @@ async function saveShot(page, name) {
 }
 
 const report = { desktop: {}, mobile: {}, errors: [] };
+const fail = (msg) => report.errors.push(msg);
+
+const ready = (page) =>
+  page.waitForFunction(() => window.__BWC && window.__BWC.ready(), null, { timeout: 60000 });
 
 try {
   {
-    const browser = await chromium.launch({
-      headless: true,
-      args: ['--use-gl=swiftshader', '--no-sandbox'],
-    });
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-      deviceScaleFactor: 1,
-    });
+    const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader', '--no-sandbox'] });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
-    page.on('pageerror', (e) => report.errors.push(String(e)));
+    page.on('pageerror', (e) => fail(String(e)));
     page.on('console', (m) => {
-      if (m.type() === 'error') report.errors.push(m.text());
+      if (m.type() === 'error') fail(m.text());
     });
 
     await page.goto(BASE, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(800);
+    await ready(page);
+    await page.waitForTimeout(2500);
     await saveShot(page, 'desktop-menu.png');
 
-    await page.locator('.seg-btn[data-diff="fleet"]').click();
-    await page.locator('.seg-btn[data-q="high"]').click();
+    await page.locator('#diff button[data-diff="fleet"]').click();
     await page.locator('#btn-start').click();
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(1500);
 
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(900);
-    await page.keyboard.down('KeyD');
-    await page.waitForTimeout(700);
-    await page.keyboard.up('KeyD');
-    await page.keyboard.press('Space');
-    await page.waitForTimeout(200);
-    // Seed readable combat FX around the controlled unit
-    await page.evaluate(() => {
-      const w = window.__BWC.world();
-      if (!w) return;
-      const u = w.units.find((x) => x.id === w.controlId);
-      if (!u) return;
-      w.effects.push(
-        { id: w.nextId++, kind: 'muzzle', x: u.x + Math.cos(u.angle) * 36, y: u.y + Math.sin(u.angle) * 36, angle: u.angle, life: 0.9, maxLife: 1.0, scale: 1.8, faction: u.faction },
-        { id: w.nextId++, kind: 'splash', x: u.x + Math.cos(u.angle) * 110, y: u.y + Math.sin(u.angle) * 110, angle: 0, life: 1.2, maxLife: 1.2, scale: 1.8, faction: u.faction },
-        { id: w.nextId++, kind: 'smoke', x: u.x - Math.cos(u.angle) * 50, y: u.y - Math.sin(u.angle) * 50, angle: 0, life: 3.0, maxLife: 3.0, scale: 1.5, faction: u.faction },
-        { id: w.nextId++, kind: 'wake', x: u.x - Math.cos(u.angle) * 28, y: u.y - Math.sin(u.angle) * 28, angle: u.angle, life: 2.0, maxLife: 2.0, scale: 1.6, faction: u.faction },
-      );
-    });
-    await page.waitForTimeout(250);
+    await page.mouse.move(900, 300);
+    await page.mouse.down();
+    let shots = 0;
+    for (let i = 0; i < 12; i++) {
+      await page.waitForTimeout(200);
+      shots = Math.max(shots, await page.evaluate(() => window.__BWC.world().projectiles.length));
+    }
+    await page.mouse.up();
+    if (shots === 0) fail('holding fire spawned no projectiles');
     await saveShot(page, 'desktop-play.png');
 
     await page.keyboard.press('Tab');
-    await page.waitForTimeout(350);
-    await page.keyboard.press('Tab');
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(600);
     await saveShot(page, 'desktop-jump.png');
 
     await page.keyboard.press('KeyM');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1600);
     await saveShot(page, 'desktop-strategic.png');
     await page.keyboard.up('KeyW');
 
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    await saveShot(page, 'desktop-pause.png');
+
     const telemetry = await page.evaluate(() => {
       const w = window.__BWC.world();
-      return {
-        tick: w?.tick,
-        units: w?.units.length,
-        controlId: w?.controlId,
-        strategic: w?.strategicView,
-        factions: w?.factions.length,
-        phase: w?.phase,
-      };
+      return { tick: w?.tick, units: w?.units.length, strategic: w?.strategicView, factions: w?.factions.length, phase: w?.phase };
     });
+    if (!telemetry.tick || telemetry.tick < 60) fail('simulation did not advance');
     report.desktop = { telemetry };
     await context.close();
     await browser.close();
   }
 
   {
-    const browser = await chromium.launch({
-      headless: true,
-      args: ['--use-gl=swiftshader', '--no-sandbox'],
-    });
-    const iPhone = devices['iPhone 12'];
-    const context = await browser.newContext({ ...iPhone, hasTouch: true });
+    const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader', '--no-sandbox'] });
+    const context = await browser.newContext({ ...devices['iPhone 12'] });
     const page = await context.newPage();
-    page.on('pageerror', (e) => report.errors.push(String(e)));
+    page.on('pageerror', (e) => fail(String(e)));
 
     await page.goto(BASE, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(600);
+    await ready(page);
+    await page.waitForTimeout(2500);
     await saveShot(page, 'mobile-menu.png');
     await page.locator('#btn-start').tap();
-    await page.waitForTimeout(700);
-    // Wake touch UI via a canvas tap, then use HUD buttons
-    await page.locator('#game').tap({ position: { x: 80, y: 600 } });
-    await page.waitForTimeout(200);
-    await page.evaluate(() => {
-      const touch = document.getElementById('hud-touch');
-      touch?.classList.remove('hidden');
-    });
-    await page.locator('#btn-jump').tap({ force: true });
-    await page.waitForTimeout(300);
-    await page.locator('#btn-map').tap({ force: true });
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1500);
+    await page.locator('#btn-fire').tap();
+    await page.waitForTimeout(1500);
     await saveShot(page, 'mobile-play.png');
-    report.mobile = { ok: true };
+    await page.locator('#btn-map').tap();
+    await page.waitForTimeout(1800);
+    const strategic = await page.evaluate(() => window.__BWC.world().strategicView);
+    if (!strategic) fail('touch map button did not open the theater map');
+    await saveShot(page, 'mobile-strategic.png');
+    report.mobile = { strategic };
     await context.close();
     await browser.close();
   }

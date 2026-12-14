@@ -29,6 +29,7 @@ import {
   tryFire,
 } from './units';
 import type {
+  TerritoryDef,
   DifficultyId,
   FactionId,
   UnitCommand,
@@ -108,6 +109,7 @@ export function createWorld(
     }
     ownership[i] = bestF;
   }
+  balanceStart(territories, ownership, hubs, factionCount);
   for (let f = 0; f < factionCount; f++) {
     ensureStarterAssets(territories, ownership, f as FactionId, rng);
   }
@@ -157,6 +159,44 @@ function pickStartingHubs(n: number, factions: number, rng: Rng): number[] {
     hubs.push(pool.splice(idx, 1)[0]!);
   }
   return hubs;
+}
+
+/** Move border territories from the largest faction to the smallest until starts are within one of each other. */
+function balanceStart(
+  territories: TerritoryDef[],
+  ownership: FactionId[],
+  hubs: number[],
+  factionCount: number,
+): void {
+  const centre = (t: TerritoryDef) => ({
+    x: (t.bbox.x0 + t.bbox.x1) / 2,
+    y: (t.bbox.y0 + t.bbox.y1) / 2,
+  });
+  for (let guard = 0; guard < 60; guard++) {
+    const counts = new Array<number>(factionCount).fill(0);
+    for (const o of ownership) counts[o]!++;
+    let big = 0;
+    let small = 0;
+    for (let f = 1; f < factionCount; f++) {
+      if (counts[f]! > counts[big]!) big = f;
+      if (counts[f]! < counts[small]!) small = f;
+    }
+    if (counts[big]! - counts[small]! <= 1) return;
+    const target = centre(territories[hubs[small]!]!);
+    let pick = -1;
+    let pickD = Infinity;
+    for (const t of territories) {
+      if (ownership[t.id] !== big || hubs.includes(t.id)) continue;
+      const c = centre(t);
+      const d = Math.hypot(c.x - target.x, c.y - target.y);
+      if (d < pickD) {
+        pickD = d;
+        pick = t.id;
+      }
+    }
+    if (pick < 0) return;
+    ownership[pick] = small as FactionId;
+  }
 }
 
 function ensureStarterAssets(

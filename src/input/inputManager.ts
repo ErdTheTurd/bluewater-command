@@ -9,6 +9,8 @@ export interface InputManager {
   sample(cam: Camera, viewW: number, viewH: number, unitId: number): UnitCommand;
   pointerWorld: { x: number; y: number };
   touchActive: boolean;
+  /** Virtual stick state in canvas pixels, for drawing the on-screen control. */
+  stick: { active: boolean; ox: number; oy: number; x: number; y: number };
   consumeStrategicToggle(): boolean;
   consumePause(): boolean;
 }
@@ -108,6 +110,9 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   return {
     get pointerWorld() {
       return pointerWorld;
+    },
+    get stick() {
+      return { active: stickId >= 0, ox: stickOrigin.x, oy: stickOrigin.y, x: stickVec.x * 54, y: stickVec.y * 54 };
     },
     get touchActive() {
       return touchActive;
