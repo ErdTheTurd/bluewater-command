@@ -10,37 +10,36 @@ function n2(x: number, y: number, seed: number): number {
 }
 
 function fbm(angle: number, seed: number): number {
-  const t = angle * 10;
+  const t = angle * 6;
+  // Smooth multi-octave displacement — avoid star-spike headlands
   return (
-    (n2(Math.floor(t), seed, 1) - 0.5) * 0.72 +
-    (n2(Math.floor(t * 2.3), seed + 3, 2) - 0.5) * 0.38 +
-    (n2(Math.floor(t * 5.1), seed + 7, 3) - 0.5) * 0.2 +
-    Math.sin(angle * 2.5 + seed * 0.7) * 0.12 +
-    Math.sin(angle * 5.5 + seed * 1.9) * 0.08 +
-    Math.sin(angle * 11 + seed) * 0.04
+    (n2(Math.floor(t), seed, 1) - 0.5) * 0.38 +
+    (n2(Math.floor(t * 2), seed + 3, 2) - 0.5) * 0.22 +
+    (n2(Math.floor(t * 4), seed + 7, 3) - 0.5) * 0.1 +
+    Math.sin(angle * 2 + seed * 0.6) * 0.1 +
+    Math.sin(angle * 5 + seed * 1.4) * 0.06
   );
 }
 
 /**
- * Organic island / coastal outline: dense points with bays and headlands.
- * Collision/ownership uses this polygon; art may refine further.
+ * Organic island / coastal outline: dense points with soft bays and headlands.
  */
 function island(cx: number, cy: number, w: number, h: number, seed: number): Vec2[] {
   const hw = w / 2;
   const hh = h / 2;
-  const steps = 48;
+  const steps = 40;
   const pts: Vec2[] = [];
   for (let i = 0; i < steps; i++) {
     const ang = (i / steps) * Math.PI * 2 - Math.PI / 2;
     let lobe = 1 + fbm(ang, seed + Math.floor(cx * 0.01 + cy * 0.01));
-    // Deep bays and sharp headlands
-    if (n2(i, seed, 11) < 0.16) lobe *= 0.62;
-    else if (n2(i, seed, 12) < 0.14) lobe *= 1.22;
-    const rx = hw * lobe * (0.86 + 0.12 * Math.cos(ang * 2 + seed));
-    const ry = hh * lobe * (0.88 + 0.1 * Math.sin(ang * 3 + seed * 0.5));
+    // Occasional soft bay (not a knife cut)
+    if (n2(i, seed, 11) < 0.1) lobe *= 0.82;
+    lobe = Math.max(0.72, Math.min(1.18, lobe));
+    const rx = hw * lobe * (0.9 + 0.08 * Math.cos(ang * 2 + seed));
+    const ry = hh * lobe * (0.92 + 0.07 * Math.sin(ang * 3 + seed * 0.5));
     pts.push({
-      x: cx + Math.cos(ang) * Math.max(hw * 0.45, rx),
-      y: cy + Math.sin(ang) * Math.max(hh * 0.45, ry),
+      x: cx + Math.cos(ang) * rx,
+      y: cy + Math.sin(ang) * ry,
     });
   }
   return pts;

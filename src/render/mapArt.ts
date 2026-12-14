@@ -444,8 +444,8 @@ export function drawTerritoryLabels(
 
 function shortenLabel(name: string): string {
   const map: Record<string, string> = {
-    'Watchtower Docks': 'Watchtower',
-    'Watchtower Isle': 'Watchtower',
+    'Watchtower Docks': 'Wtch Docks',
+    'Watchtower Isle': 'Wtch Isle',
     'West Reach Airfield': 'West Reach',
     'Crow Nest Field': 'Crow Nest',
     'East Flank Strip': 'East Flank',
@@ -455,8 +455,14 @@ function shortenLabel(name: string): string {
     'Meridian Hills': 'Meridian',
     'Coral Approaches': 'Coral Sea',
     'Bluewater Roads': 'Bluewater',
-    'Northwatch Sound': 'Northwatch',
+    'Northwatch Sound': 'N. Sound',
     'Southern Drift': 'S. Drift',
+    'Lagoon Quay': 'Lagoon',
+    'Low Reef': 'Low Reef',
+    'Iron Pier': 'Iron Pier',
+    'Iron Atoll': 'Iron Atoll',
+    'Shelf Port': 'Shelf Port',
+    'Ash Lagoon': 'Ash Lagoon',
   };
   return map[name] ?? name;
 }
