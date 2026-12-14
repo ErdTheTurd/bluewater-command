@@ -117,7 +117,23 @@ function centroid(poly: ReadonlyArray<Vec2>): Vec2 {
 }
 
 export function distToPoly(px: number, py: number, poly: ReadonlyArray<Vec2>): number {
+  return nearestShore(poly, px, py).depth;
+}
+
+/**
+ * Closest shoreline point and unit outward normal (land → water).
+ * `depth` is distance to the boundary; the point is inside the poly when `inside`.
+ */
+export function nearestShore(
+  poly: ReadonlyArray<Vec2>,
+  px: number,
+  py: number,
+): { x: number; y: number; nx: number; ny: number; depth: number; inside: boolean } {
   let best = Infinity;
+  let qx = px;
+  let qy = py;
+  let tx = 1;
+  let ty = 0;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[j]!;
     const b = poly[i]!;
@@ -125,10 +141,28 @@ export function distToPoly(px: number, py: number, poly: ReadonlyArray<Vec2>): n
     const dy = b.y - a.y;
     const l2 = dx * dx + dy * dy || 1;
     const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
-    const d = Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
-    if (d < best) best = d;
+    const sx = a.x + dx * t;
+    const sy = a.y + dy * t;
+    const d = Math.hypot(px - sx, py - sy);
+    if (d < best) {
+      best = d;
+      qx = sx;
+      qy = sy;
+      tx = dx;
+      ty = dy;
+    }
   }
-  return best;
+  const tl = Math.hypot(tx, ty) || 1;
+  tx /= tl;
+  ty /= tl;
+  // Outward normal: perpendicular that points into open water.
+  let nx = -ty;
+  let ny = tx;
+  if (pointInPoly(qx + nx * 2, qy + ny * 2, poly)) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return { x: qx, y: qy, nx, ny, depth: best, inside: pointInPoly(px, py, poly) };
 }
 
 let cached: TerritoryDef[] | null = null;

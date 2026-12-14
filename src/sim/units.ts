@@ -1,8 +1,7 @@
-import { UNIT_NAMES, UNIT_STATS } from './constants';
+import { DT, UNIT_NAMES, UNIT_STATS } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
-import { clampToMap, isLandKind, landAt, territoryAt } from './map';
+import { clampToMap, landAt, nearestShore } from './map';
 import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
-import { DT } from './constants';
 import type { Rng } from './rng';
 
 export function createUnit(
@@ -45,24 +44,120 @@ export function createUnit(
   };
 }
 
+/**
+ * Keep ships in water (hull margin so bows don't park on the beach) and tanks
+ * on land. Jets ignore terrain. Landward velocity is stripped so units slide
+ * along the shoreline instead of bouncing, tunneling, or getting stuck inland.
+ */
 function applyTerrainConstraints(world: WorldState, u: UnitState): void {
-  const terr = territoryAt(world.territories, u.x, u.y);
-  if (u.branch === 'land') {
-    if (!terr || !isLandKind(terr.kind)) {
-      // Soft push back toward last land — slow and damage lightly at sea
-      u.vx *= 0.5;
-      u.vy *= 0.5;
-      u.hp -= 8 * DT;
+  if (u.branch === 'air') return;
+
+  if (u.branch === 'sea') {
+    // Docks sit ~80u offshore; a radius-scaled margin still lets ships kiss the pier.
+    const margin = Math.max(12, UNIT_STATS[u.kind].radius * 0.55);
+    resolveSeaUnit(world, u, margin);
+    return;
+  }
+
+  if (!resolveLandUnit(world, u)) {
+    u.vx *= 0.5;
+    u.vy *= 0.5;
+    u.hp -= 8 * DT;
+  }
+}
+
+/** Push a sea unit into open water and kill the landward velocity component. */
+function resolveSeaUnit(world: WorldState, u: UnitState, margin: number): void {
+  const stats = UNIT_STATS[u.kind];
+  const ca = Math.cos(u.angle);
+  const sa = Math.sin(u.angle);
+  // Center + bow/stern so long hulls cannot pivot onto the beach.
+  const span = stats.length * 0.38;
+
+  for (let iter = 0; iter < 5; iter++) {
+    const pts = [
+      { x: u.x, y: u.y },
+      { x: u.x + ca * span, y: u.y + sa * span },
+      { x: u.x - ca * span * 0.7, y: u.y - sa * span * 0.7 },
+    ];
+    let pushX = 0;
+    let pushY = 0;
+    let nx = 0;
+    let ny = 0;
+    let hits = 0;
+    for (const p of pts) {
+      for (const t of world.territories) {
+        if (t.kind === 'sea') continue;
+        const shore = nearestShore(t.poly, p.x, p.y);
+        const need = shore.inside ? shore.depth + margin : margin - shore.depth;
+        if (need <= 0.05) continue;
+        if (!shore.inside && shore.depth > margin + 4) continue;
+        hits++;
+        pushX += shore.nx * need;
+        pushY += shore.ny * need;
+        nx += shore.nx;
+        ny += shore.ny;
+      }
     }
-  } else if (u.branch === 'sea') {
-    if (terr && isLandKind(terr.kind) && u.kind !== 'amphib') {
-      // Grounding — bounce off coast
-      u.x -= u.vx * DT * 2;
-      u.y -= u.vy * DT * 2;
-      u.vx *= -0.3;
-      u.vy *= -0.3;
+    if (!hits) break;
+    u.x += pushX / hits;
+    u.y += pushY / hits;
+    const nl = Math.hypot(nx, ny) || 1;
+    nx /= nl;
+    ny /= nl;
+    // Outward normal points land→water; negative dot means driving onto land.
+    const into = u.vx * nx + u.vy * ny;
+    if (into < 0) {
+      u.vx -= into * nx;
+      u.vy -= into * ny;
     }
   }
+
+  const c = clampToMap(u.x, u.y);
+  u.x = c.x;
+  u.y = c.y;
+}
+
+/** Push a tank back onto land; returns false if no land was nearby. */
+function resolveLandUnit(world: WorldState, u: UnitState): boolean {
+  const here = landAt(world.territories, u.x, u.y);
+  if (here) {
+    const margin = 6;
+    const shore = nearestShore(here.poly, u.x, u.y);
+    if (shore.inside && shore.depth < margin) {
+      const need = margin - shore.depth;
+      u.x -= shore.nx * need;
+      u.y -= shore.ny * need;
+      const intoWater = u.vx * shore.nx + u.vy * shore.ny;
+      if (intoWater > 0) {
+        u.vx -= intoWater * shore.nx;
+        u.vy -= intoWater * shore.ny;
+      }
+    }
+    return true;
+  }
+
+  let best: ReturnType<typeof nearestShore> | null = null;
+  let bestD = Infinity;
+  for (const t of world.territories) {
+    if (t.kind === 'sea') continue;
+    const shore = nearestShore(t.poly, u.x, u.y);
+    if (shore.depth < bestD) {
+      bestD = shore.depth;
+      best = shore;
+    }
+  }
+  if (!best || bestD > 220) return false;
+  u.x = best.x - best.nx * 10;
+  u.y = best.y - best.ny * 10;
+  const intoWater = u.vx * best.nx + u.vy * best.ny;
+  if (intoWater > 0) {
+    u.vx -= intoWater * best.nx;
+    u.vy -= intoWater * best.ny;
+  }
+  u.vx *= 0.6;
+  u.vy *= 0.6;
+  return landAt(world.territories, u.x, u.y) !== null;
 }
 
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
@@ -352,14 +447,19 @@ export function tickSupply(world: WorldState): void {
   }
 }
 
-/** Landing ships beach, unload their tanks onto hostile shore, and rearm at friendly ports. */
+/**
+ * Landing ships unload from the waterline (they no longer drive inland) and
+ * rearm cargo at friendly ports.
+ */
 export function tickLandings(world: WorldState, rng: Rng): void {
   for (const u of world.units) {
     if (!u.alive || u.kind !== 'amphib') continue;
-    const shore = landAt(world.territories, u.x, u.y);
-    if (shore && world.ownership[shore.id] !== u.faction) {
+    const beach = nearestHostileShore(world, u.faction, u.x, u.y, 70);
+    if (beach) {
       if (u.cargo > 0 && Math.hypot(u.vx, u.vy) < 45 && (world.tick + u.id) % 80 === 0) {
-        const spot = findSpawn(world, rng, 'tank', u.x, u.y, 70);
+        const ax = beach.x - beach.nx * 28;
+        const ay = beach.y - beach.ny * 28;
+        const spot = findSpawn(world, rng, 'tank', ax, ay, 70);
         if (validSpot(world, 'land', spot.x, spot.y)) {
           const t = createUnit(world, rng, u.faction, 'tank', spot.x, spot.y, u.angle);
           world.units.push(t);
@@ -380,4 +480,24 @@ export function tickLandings(world: WorldState, rng: Rng): void {
       }
     }
   }
+}
+
+function nearestHostileShore(
+  world: WorldState,
+  faction: FactionId,
+  x: number,
+  y: number,
+  maxDist: number,
+): { x: number; y: number; nx: number; ny: number } | null {
+  let best: { x: number; y: number; nx: number; ny: number; d: number } | null = null;
+  for (const t of world.territories) {
+    if (t.kind === 'sea') continue;
+    if (world.ownership[t.id] === faction) continue;
+    const shore = nearestShore(t.poly, x, y);
+    if (shore.depth > maxDist) continue;
+    if (!best || shore.depth < best.d) {
+      best = { x: shore.x, y: shore.y, nx: shore.nx, ny: shore.ny, d: shore.depth };
+    }
+  }
+  return best;
 }
