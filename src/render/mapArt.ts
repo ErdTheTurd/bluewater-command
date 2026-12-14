@@ -402,6 +402,9 @@ export function drawTerritoryLabels(
   const padRight = mobile ? 128 : 20;
 
   for (const t of world.territories) {
+    // Phones: skip sea-zone labels — they clutter open water and sit under Jump/Map/Fire
+    if (mobile && t.kind === 'sea') continue;
+
     let cx = 0;
     let cy = 0;
     for (const p of t.poly) {
@@ -414,10 +417,7 @@ export function drawTerritoryLabels(
     if (s.x < -40 || s.x > viewW + 40 || s.y < -20 || s.y > viewH + 20) continue;
 
     let label = t.name;
-    // Prefer short form on phones / near edges
-    if (mobile && label.length > 14) {
-      label = shortenLabel(label);
-    }
+    if (mobile) label = shortenLabel(label);
 
     let tw = ctx.measureText(label).width + 8;
     let x = Math.max(padX + tw / 2, Math.min(viewW - padRight - tw / 2, s.x));
