@@ -454,9 +454,10 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
   tickAa(world, rng);
   tickProjectiles(world, rng);
   tickBingoDitch(world, rng);
-  noteLosses(world, aliveBefore);
   tickBuilds(world, rng);
   stepPowers(world, rng);
+  // After powers so mine / aura losses also queue rebuilds.
+  noteLosses(world, aliveBefore);
   tickEffects(world);
   tickTerritory(world, rng);
   checkVictory(world);
@@ -512,7 +513,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
       for (const u of world.units) {
         if (!u.alive || u.isEscort) continue;
         if (dist(p.x, p.y, u.x, u.y) > blast) continue;
-        damageUnit(world, u, p.damage, p.ownerId, 5, rng);
+        damageUnit(world, u, p.damage, p.ownerId, 5, rng, p.ownerBranch);
       }
       p.life = 0;
       continue;
@@ -540,7 +541,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
       if (dist(p.x, p.y, u.x, u.y) >= r) continue;
       const weapon = p.kind === 'homing' || p.kind === 'missile' ? 2 : 1;
       const before = u.hp;
-      damageUnit(world, u, p.damage, p.ownerId, weapon, rng);
+      damageUnit(world, u, p.damage, p.ownerId, weapon, rng, p.ownerBranch);
       if (u.hp < before || !u.alive) {
         p.life = 0;
         world.effects.push({

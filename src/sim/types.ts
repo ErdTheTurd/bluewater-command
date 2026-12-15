@@ -157,6 +157,11 @@ export interface Projectile {
   turnRate: number;
   targetId: number;
   blast: number;
+  /**
+   * Firing branch locked at shot time so counters still apply if the shooter dies.
+   * `'aa'` marks ground flak (ownerId may be 0).
+   */
+  ownerBranch: Branch | 'aa';
 }
 
 export interface Effect {

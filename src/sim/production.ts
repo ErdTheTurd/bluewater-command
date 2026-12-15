@@ -52,6 +52,32 @@ export function queueRebuild(
   }
 }
 
+/** Move an existing order to another friendly facility without soft-cap checks. */
+function retargetBuild(
+  world: WorldState,
+  b: WorldState['builds'][number],
+  nearX: number,
+  nearY: number,
+): boolean {
+  let bestId = -1;
+  let bestD = Infinity;
+  for (const t of world.territories) {
+    if (world.ownership[t.id] !== b.faction) continue;
+    if (b.kind === 'fighter' && t.kind !== 'airbase') continue;
+    if (b.kind === 'tank' && !(t.kind === 'land' || t.kind === 'port' || t.kind === 'airbase')) continue;
+    if (t.id === b.territoryId) continue;
+    const d = dist(nearX, nearY, t.depot.x, t.depot.y);
+    if (d < bestD) {
+      bestD = d;
+      bestId = t.id;
+    }
+  }
+  if (bestId < 0) return false;
+  b.territoryId = bestId;
+  b.readyAt = world.time + REBUILD_DELAY;
+  return true;
+}
+
 /** Finish queued rebuilds at friendly bases / airfields. */
 export function tickBuilds(world: WorldState, rng: Rng): void {
   if (world.builds.length === 0) return;
@@ -63,8 +89,7 @@ export function tickBuilds(world: WorldState, rng: Rng): void {
     }
     const t = world.territories[b.territoryId];
     if (!t || world.ownership[t.id] !== b.faction) {
-      // Base lost — try to retarget once.
-      queueRebuild(world, b.faction, b.kind, t?.depot.x ?? 0, t?.depot.y ?? 0);
+      if (retargetBuild(world, b, t?.depot.x ?? 0, t?.depot.y ?? 0)) left.push(b);
       continue;
     }
     const at = findSpawn(world, rng, b.kind, t.depot.x, t.depot.y, b.kind === 'fighter' ? 90 : 70);
@@ -100,6 +125,7 @@ export function noteLosses(world: WorldState, before: UnitState[]): void {
 export function tickBingoDitch(world: WorldState, rng: Rng): void {
   for (const u of world.units) {
     if (!u.alive || u.kind !== 'fighter') continue;
+    if (u.godMode) continue;
     if (u.fuel > 0) continue;
     if (u.bingoTimer < 18) continue;
     u.alive = false;
@@ -115,12 +141,12 @@ export function tickBingoDitch(world: WorldState, rng: Rng): void {
       scale: 0.9,
       faction: u.faction,
     });
+    // No attacker faction — ditch is an environmental loss, not a kill credit.
     world.events.push({
       type: 'kill',
       x: u.x,
       y: u.y,
       unitId: u.id,
-      faction: u.faction,
       value: 0,
     });
     if (u.faction === world.playerFaction) {
@@ -177,6 +203,7 @@ export function tickAa(world: WorldState, rng: Rng): void {
       turnRate: 2.2,
       targetId: target.id,
       blast: 0,
+      ownerBranch: 'aa',
     });
     world.effects.push({
       id: world.nextId++,

@@ -1,12 +1,13 @@
 import { UNIT_STATS } from '../constants';
 import type { Rng } from '../rng';
-import type { UnitState, WorldState } from '../types';
+import type { Branch, UnitState, WorldState } from '../types';
 import { sparedByOwner } from './spare';
 import { effectiveStats } from './stats';
 
 /**
  * Apply damage with spare list, god invuln, and angel mitigation.
  * weapon: 1 gun, 2 missile, 3 mine, 4 aura, 5 nuke/icbm
+ * attackerBranch: locked at fire time (`'aa'` = ground flak).
  */
 export function damageUnit(
   world: WorldState,
@@ -15,6 +16,7 @@ export function damageUnit(
   attackerId: number,
   weapon: number,
   rng: Rng,
+  attackerBranch?: Branch | 'aa' | null,
 ): void {
   if (!victim.alive) return;
   if (sparedByOwner(world, attackerId, victim)) return;
@@ -23,17 +25,14 @@ export function damageUnit(
   const st = effectiveStats(victim, world.shopHoming, world.shopPathing);
   let dmg = raw * st.damageTaken;
   const attacker = world.units.find((u) => u.id === attackerId);
+  const branch = attackerBranch ?? attacker?.branch ?? null;
   // Branch counters: jets hurt ships/tanks; guns and AA shred jets; tanks own land fights.
-  if (attacker) {
-    if (attacker.branch === 'air' && victim.branch === 'sea') dmg *= 1.55;
-    else if (attacker.branch === 'air' && victim.branch === 'land') dmg *= 1.35;
-    else if (attacker.branch === 'sea' && victim.branch === 'air') dmg *= 1.85;
-    else if (attacker.branch === 'land' && victim.branch === 'air') dmg *= 0.55;
-    else if (attacker.branch === 'land' && victim.branch === 'land') dmg *= 1.15;
-  } else if (victim.branch === 'air' && weapon === 1) {
-    // Ground AA shells (ownerId 0).
-    dmg *= 1.7;
-  }
+  if (branch === 'aa' && victim.branch === 'air') dmg *= 1.7;
+  else if (branch === 'air' && victim.branch === 'sea') dmg *= 1.55;
+  else if (branch === 'air' && victim.branch === 'land') dmg *= 1.35;
+  else if (branch === 'sea' && victim.branch === 'air') dmg *= 1.85;
+  else if (branch === 'land' && victim.branch === 'air') dmg *= 0.55;
+  else if (branch === 'land' && victim.branch === 'land') dmg *= 1.15;
   if (victim.kind === 'tank' && world.shopTankPlate > 0) {
     dmg *= Math.max(0.55, 1 - world.shopTankPlate * 0.12);
   }

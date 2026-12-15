@@ -422,6 +422,7 @@ function launchNukeAll(world: WorldState, owner: UnitState): number {
       turnRate: 0,
       targetId: u.id,
       blast: 90,
+      ownerBranch: owner.branch,
     });
     world.effects.push({
       id: world.nextId++,
@@ -710,6 +711,7 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         turnRate: 0,
         targetId: target.id,
         blast: 110,
+        ownerBranch: ship.branch,
       });
       world.effects.push({
         id: world.nextId++,

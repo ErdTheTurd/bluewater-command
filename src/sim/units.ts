@@ -372,6 +372,7 @@ export function tryFire(
       turnRate: shopSeek ? stats.homingTurn : jetSeek ? 1.55 : 0,
       targetId,
       blast: 0,
+      ownerBranch: u.branch,
     });
   }
 
@@ -623,7 +624,7 @@ export function tickSupply(world: WorldState): void {
           u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * 6 * DT);
           state = 'rearming';
         }
-        if (u.hp < u.maxHp && atPort) {
+        if (u.hp < u.maxHp) {
           u.hp = Math.min(u.maxHp, u.hp + 6 * DT);
           if (state === 'none') state = 'repairing';
         }
