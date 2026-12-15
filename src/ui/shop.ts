@@ -19,6 +19,12 @@ export interface ShopApi {
 }
 
 const PATH_COST = 100_000_000;
+const TANK_PLATE_COST = 500_000;
+const TANK_PLATE_MAX = 3;
+const ROCKET_COST = 750_000;
+const ROCKET_MAX = 2;
+const JET_STOCK_COST = 250_000;
+const JET_STOCK_MAX = 4;
 
 /** Shop coin label: 1K / 1M / 100M (capital suffix). */
 function fmt(n: number): string {
@@ -35,6 +41,10 @@ function fmt(n: number): string {
     return (Number.isInteger(v) ? String(v) : v.toFixed(1)) + 'K';
   }
   return String(n);
+}
+
+function lvl(s: CoinSave, key: string): number {
+  return Math.max(0, Math.floor(s.upgrades[key] ?? 0));
 }
 
 export function mountShop(root: HTMLElement): ShopApi {
@@ -72,6 +82,9 @@ export function mountShop(root: HTMLElement): ShopApi {
       const s = loadCoins();
       coinEl.textContent = fmt(s.coins) + ' coins';
       const homingCost = HOMING_BASE_COST * Math.pow(2, s.homing);
+      const plate = lvl(s, 'tankPlate');
+      const rockets = lvl(s, 'rockets');
+      const jets = lvl(s, 'jetStock');
       rows.innerHTML = `
         <button type="button" class="shop-row" data-buy="icbm">
           <span class="shop-name">ICBM pack</span>
@@ -87,6 +100,21 @@ export function mountShop(root: HTMLElement): ShopApi {
           <span class="shop-name">Pathing missiles</span>
           <span class="shop-blurb">Steer around islands</span>
           <span class="shop-price">${s.pathing ? 'Owned' : fmt(PATH_COST)}</span>
+        </button>
+        <button type="button" class="shop-row" data-buy="rockets" ${rockets >= ROCKET_MAX ? 'disabled' : ''}>
+          <span class="shop-name">Rocket pods</span>
+          <span class="shop-blurb">Jet strike · ${rockets}/${ROCKET_MAX}</span>
+          <span class="shop-price">${rockets >= ROCKET_MAX ? 'Max' : fmt(ROCKET_COST * Math.pow(2, rockets))}</span>
+        </button>
+        <button type="button" class="shop-row" data-buy="plate" ${plate >= TANK_PLATE_MAX ? 'disabled' : ''}>
+          <span class="shop-name">Tank plate</span>
+          <span class="shop-blurb">Armor · ${plate}/${TANK_PLATE_MAX}</span>
+          <span class="shop-price">${plate >= TANK_PLATE_MAX ? 'Max' : fmt(TANK_PLATE_COST * Math.pow(2, plate))}</span>
+        </button>
+        <button type="button" class="shop-row" data-buy="jet" ${jets >= JET_STOCK_MAX ? 'disabled' : ''}>
+          <span class="shop-name">Extra jet</span>
+          <span class="shop-blurb">Start +1 · ${jets}/${JET_STOCK_MAX}</span>
+          <span class="shop-price">${jets >= JET_STOCK_MAX ? 'Max' : fmt(JET_STOCK_COST)}</span>
         </button>
       `;
     },
@@ -114,6 +142,30 @@ export function mountShop(root: HTMLElement): ShopApi {
       const next = spendCoins(PATH_COST);
       if (!next) return;
       next.pathing = true;
+      saveCoins(next);
+      s = next;
+    } else if (buy === 'rockets') {
+      const n = lvl(s, 'rockets');
+      if (n >= ROCKET_MAX) return;
+      const next = spendCoins(ROCKET_COST * Math.pow(2, n));
+      if (!next) return;
+      next.upgrades.rockets = n + 1;
+      saveCoins(next);
+      s = next;
+    } else if (buy === 'plate') {
+      const n = lvl(s, 'tankPlate');
+      if (n >= TANK_PLATE_MAX) return;
+      const next = spendCoins(TANK_PLATE_COST * Math.pow(2, n));
+      if (!next) return;
+      next.upgrades.tankPlate = n + 1;
+      saveCoins(next);
+      s = next;
+    } else if (buy === 'jet') {
+      const n = lvl(s, 'jetStock');
+      if (n >= JET_STOCK_MAX) return;
+      const next = spendCoins(JET_STOCK_COST);
+      if (!next) return;
+      next.upgrades.jetStock = n + 1;
       saveCoins(next);
       s = next;
     }

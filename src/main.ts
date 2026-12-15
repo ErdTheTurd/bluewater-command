@@ -129,6 +129,9 @@ function main(): void {
     if (world) {
       world.shopHoming = s.homing;
       world.shopPathing = s.pathing;
+      world.shopTankPlate = Math.max(0, Math.min(3, Math.floor(s.upgrades?.tankPlate ?? 0)));
+      world.shopRockets = Math.max(0, Math.min(2, Math.floor(s.upgrades?.rockets ?? 0)));
+      world.shopJetStock = Math.max(0, Math.min(4, Math.floor(s.upgrades?.jetStock ?? 0)));
     }
   };
 
@@ -285,6 +288,9 @@ function main(): void {
     const coins = loadCoins();
     world.shopHoming = coins.homing;
     world.shopPathing = coins.pathing;
+    world.shopTankPlate = Math.max(0, Math.min(3, Math.floor(coins.upgrades?.tankPlate ?? 0)));
+    world.shopRockets = Math.max(0, Math.min(2, Math.floor(coins.upgrades?.rockets ?? 0)));
+    world.shopJetStock = Math.max(0, Math.min(4, Math.floor(coins.upgrades?.jetStock ?? 0)));
     challengeList = makeChallengeProgress(world.challengeIds);
     challengeTrack = emptyTrack();
     groups = fillDefaultGroups(world);

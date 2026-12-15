@@ -228,6 +228,17 @@ button {
 .bar.low > i {
   --on: var(--danger);
 }
+.u-pad {
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--acc);
+}
+.u-pad.hidden {
+  display: none;
+}
 .u-read {
   display: flex;
   gap: 14px;

@@ -1,4 +1,4 @@
-import { UNIT_STATS } from '../sim/constants';
+import { MAX_FUEL, UNIT_STATS } from '../sim/constants';
 import type { ControlGroups } from '../sim/controlGroups';
 import { getControlled, summarizeFactions } from '../sim/sim';
 import type { UnitState, WorldState } from '../sim/types';
@@ -48,7 +48,13 @@ const BRANCH_MARK: Record<UnitState['branch'], string> = {
 };
 
 const BRANCH_TAG = { sea: 'Ship', air: 'Air', land: 'Tank' } as const;
-const MAX_FUEL = 45;
+
+const RESUPPLY_LABEL: Record<UnitState['resupply'], string> = {
+  none: '',
+  rearming: 'Rearming',
+  refueling: 'Refueling',
+  repairing: 'Repairing',
+};
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => root.querySelector(sel) as T;
 
@@ -71,6 +77,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         <div class="stat"><label>Hull</label><div class="bar hull" id="b-hull"><i></i></div><span class="v" id="v-hull"></span></div>
         <div class="stat"><label>Ammo</label><div class="bar ammo" id="b-ammo"><i></i></div><span class="v" id="v-ammo"></span></div>
         <div class="stat" id="row-fuel"><label>Fuel</label><div class="bar fuel" id="b-fuel"><i></i></div><span class="v" id="v-fuel"></span></div>
+        <div class="u-pad hidden" id="u-pad">Rearming</div>
         <div class="u-read"><span>Speed <b id="r-spd">0</b></span><span>Hdg <b id="r-hdg">000</b></span><span id="r-extra"></span></div>
         <div class="u-hold"><span>Held <b id="h-own">0/0</b></span><span>Supply <b id="h-cash">0</b></span></div>
       </div>
@@ -162,6 +169,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     rowFuel: $(root, '#row-fuel'),
     bFuel: $(root, '#b-fuel'),
     vFuel: $(root, '#v-fuel'),
+    pad: $(root, '#u-pad'),
     spd: $(root, '#r-spd'),
     hdg: $(root, '#r-hdg'),
     extra: $(root, '#r-extra'),
@@ -253,13 +261,17 @@ export function mountHud(parent: HTMLElement): HudApi {
           el.vFuel.textContent = `${Math.ceil(unit.fuel)}s`;
           if (unit.fuel < 8 && fuelAlertId !== unit.id) {
             fuelAlertId = unit.id;
-            localAlert = 'BINGO FUEL!';
+            localAlert = 'Bingo fuel';
             localAlertT = 2.2;
           }
         }
+        const padLabel = RESUPPLY_LABEL[unit.resupply];
+        el.pad.textContent = padLabel;
+        el.pad.classList.toggle('hidden', !padLabel);
         if (hullFrac > 0 && hullFrac <= 0.3 && hullAlertId !== unit.id) {
           hullAlertId = unit.id;
-          localAlert = 'TAKING WATER!';
+          localAlert =
+            unit.branch === 'sea' ? 'Hull low' : unit.branch === 'air' ? 'Airframe hit' : 'Tracks hit';
           localAlertT = 2.2;
         }
         const spd = Math.hypot(unit.vx, unit.vy);
@@ -277,6 +289,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.vHull.textContent = '0';
         el.vAmmo.textContent = '0';
         el.rowFuel.style.display = 'none';
+        el.pad.classList.add('hidden');
       }
 
       if (localAlertT > 0) {

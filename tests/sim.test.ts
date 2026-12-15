@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { emptyCommand } from '../src/sim/commands';
-import { DIFFICULTIES, DT, UNIT_STATS } from '../src/sim/constants';
+import { DIFFICULTIES, DT, MAX_FUEL, UNIT_STATS } from '../src/sim/constants';
+import { queueRebuild, tickBuilds } from '../src/sim/production';
+import { aiCommand } from '../src/sim/ai';
+import { nearFriendlyCarrier, tickSupply } from '../src/sim/units';
 import {
   assignGroup,
   fillDefaultGroups,
@@ -113,15 +116,17 @@ run('controlLock clears after jump so helm and fire work again', () => {
   u.reload = 0;
   const aimX = u.x + Math.cos(u.angle) * 80;
   const aimY = u.y + Math.sin(u.angle) * 80;
-  const ammo0 = u.ammo;
+  let fired = false;
   for (let i = 0; i < 10; i++) {
     const cmd = emptyCommand(w.controlId);
     cmd.fire = true;
     cmd.aimX = aimX;
     cmd.aimY = aimY;
     stepWorld(w, cmd);
+    if (w.events.some((e) => e.type === 'fire' && e.unitId === u.id)) fired = true;
+    if (w.projectiles.some((p) => p.ownerId === u.id)) fired = true;
   }
-  assert.ok(u.ammo < ammo0 || w.projectiles.some((p) => p.ownerId === u.id), 'unit can fire after lock');
+  assert.ok(fired || u.reload > 0, 'unit can fire after lock');
 });
 
 run('control groups default-fill, jump by id, and prune dead', () => {
@@ -307,7 +312,7 @@ run('landing ships unload armor onto hostile shore', () => {
 });
 
 run('ships never enter land at speed, after jumps, or when spawned inland', () => {
-  const islands = ['Halloran Hills', 'Grey Atoll', 'Long Strand', 'Low Reef', 'Port Halloran'];
+  const islands = ['Halloran Hills', 'Grey Atoll', 'Long Strand', 'Low Reef Field', 'Port Halloran', 'Pike Field'];
   const kinds: UnitKind[] = ['frigate', 'destroyer', 'cruiser', 'carrier', 'amphib'];
   for (const name of islands) {
     for (const kind of kinds) {
@@ -472,6 +477,167 @@ run('LocalTransport connects without peers', async () => {
   t.broadcast({ v: PROTOCOL_VERSION, kind: 'ping', t: 1 });
   t.disconnect();
   assert.equal(t.state, 'closed');
+});
+
+run('tanks reach cruise speed on land', () => {
+  const w = createWorld(42, 'patrol');
+  const hills = w.territories.find((t) => t.name === 'Halloran Hills')!;
+  const tank = createUnit(w, new Rng(3), 0, 'tank', hills.depot.x, hills.depot.y, 0);
+  w.units.push(tank);
+  w.controlId = tank.id;
+  for (let i = 0; i < 180; i++) {
+    const cmd = emptyCommand(tank.id);
+    cmd.throttle = 1;
+    applyUnitCommand(w, tank, cmd);
+  }
+  const sp = Math.hypot(tank.vx, tank.vy);
+  assert.ok(sp > 40, `tank too slow (${sp.toFixed(1)})`);
+});
+
+run('jets refuel and rearm at friendly airfields', () => {
+  const w = createWorld(42, 'patrol');
+  const air = w.territories.find((t) => t.kind === 'airbase')!;
+  w.ownership[air.id] = 0;
+  const jet = createUnit(w, new Rng(6), 0, 'fighter', air.depot.x, air.depot.y, 0);
+  jet.fuel = 5;
+  jet.ammo = 2;
+  w.units.push(jet);
+  for (let i = 0; i < 60 * 4; i++) {
+    tickSupply(w);
+    w.time += DT;
+  }
+  assert.ok(jet.fuel > 40, `fuel ${jet.fuel}`);
+  assert.ok(jet.ammo > 20, `ammo ${jet.ammo}`);
+  assert.ok(jet.resupply === 'refueling' || jet.fuel >= MAX_FUEL - 0.5);
+});
+
+run('jets refuel over friendly carriers', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port')!;
+  const carrier = createUnit(w, new Rng(7), 0, 'carrier', port.dock.x, port.dock.y, 0);
+  const jet = createUnit(w, new Rng(8), 0, 'fighter', carrier.x, carrier.y, 0);
+  jet.fuel = 8;
+  w.units.push(carrier, jet);
+  assert.ok(nearFriendlyCarrier(w, jet));
+  for (let i = 0; i < 60 * 3; i++) tickSupply(w);
+  assert.ok(jet.fuel > 30, `carrier fuel ${jet.fuel}`);
+  assert.equal(jet.resupply, 'refueling');
+});
+
+run('tanks repair and rearm at friendly depots', () => {
+  const w = createWorld(42, 'patrol');
+  const land = w.territories.find((t) => t.kind === 'land')!;
+  w.ownership[land.id] = 0;
+  const tank = createUnit(w, new Rng(9), 0, 'tank', land.depot.x, land.depot.y, 0);
+  tank.hp = 40;
+  tank.ammo = 4;
+  w.units.push(tank);
+  for (let i = 0; i < 60 * 5; i++) tickSupply(w);
+  assert.ok(tank.hp > 90, `hp ${tank.hp}`);
+  assert.ok(tank.ammo > 20, `ammo ${tank.ammo}`);
+  assert.ok(tank.resupply === 'repairing' || tank.resupply === 'rearming' || tank.hp >= tank.maxHp);
+});
+
+run('ships rearm at friendly ports', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port')!;
+  w.ownership[port.id] = 0;
+  const ship = createUnit(w, new Rng(10), 0, 'destroyer', port.dock.x, port.dock.y, port.dockAngle);
+  ship.ammo = 3;
+  w.units.push(ship);
+  let sawRearm = false;
+  for (let i = 0; i < 60 * 4; i++) {
+    tickSupply(w);
+    if (ship.resupply === 'rearming') sawRearm = true;
+  }
+  assert.ok(ship.ammo > 20, `ship ammo ${ship.ammo}`);
+  assert.ok(sawRearm, 'expected rearming state at pier');
+});
+
+run('lost jets and tanks queue production at bases', () => {
+  const w = createWorld(42, 'patrol');
+  const air = w.territories.find((t) => t.kind === 'airbase')!;
+  const land = w.territories.find((t) => t.kind === 'land')!;
+  w.ownership[air.id] = 0;
+  w.ownership[land.id] = 0;
+  const jetsBefore = w.units.filter((u) => u.faction === 0 && u.kind === 'fighter').length;
+  const tanksBefore = w.units.filter((u) => u.faction === 0 && u.kind === 'tank').length;
+  queueRebuild(w, 0, 'fighter', air.depot.x, air.depot.y);
+  queueRebuild(w, 0, 'tank', land.depot.x, land.depot.y);
+  assert.equal(w.builds.length, 2);
+  w.time = w.builds[0]!.readyAt + 0.1;
+  tickBuilds(w, new Rng(11));
+  assert.ok(w.units.filter((u) => u.faction === 0 && u.kind === 'fighter').length > jetsBefore);
+  assert.ok(w.units.filter((u) => u.faction === 0 && u.kind === 'tank').length > tanksBefore);
+});
+
+run('starters field more armor and jets; each side has an airbase', () => {
+  for (const seed of [3, 11, 42]) {
+    const w = createWorld(seed, 'fleet');
+    for (const f of w.factions) {
+      const air = w.territories.some((t) => t.kind === 'airbase' && w.ownership[t.id] === f.id);
+      assert.ok(air, `faction ${f.id} missing airbase (seed ${seed})`);
+      const jets = w.units.filter((u) => u.alive && u.faction === f.id && u.kind === 'fighter').length;
+      const tanks = w.units.filter((u) => u.alive && u.faction === f.id && u.kind === 'tank').length;
+      if (f.id === 0) {
+        assert.ok(jets >= 4, `player jets ${jets}`);
+        assert.ok(tanks >= 5, `player tanks ${tanks}`);
+      } else {
+        assert.ok(jets >= 2, `AI jets ${jets}`);
+        assert.ok(tanks >= 3, `AI tanks ${tanks}`);
+      }
+    }
+  }
+});
+
+run('AI jets strike or return; AI tanks capture ashore', () => {
+  const w = createWorld(55, 'war');
+  const rng = new Rng(12);
+  const jet = w.units.find((u) => u.faction !== 0 && u.kind === 'fighter' && u.alive);
+  assert.ok(jet);
+  jet!.fuel = 40;
+  jet!.aiTimer = 0;
+  aiCommand(w, jet!, rng);
+  assert.ok(
+    ['strike', 'intercept', 'patrol', 'cover', 'return'].includes(jet!.aiMode),
+    `jet mode ${jet!.aiMode}`,
+  );
+
+  const enemyLand = w.territories.find(
+    (t) => t.kind === 'land' && w.ownership[t.id] !== 0,
+  )!;
+  // Clear nearby foes so capture wins over attack.
+  for (const u of w.units) {
+    if (!u.alive || u.faction === 1) continue;
+    if (Math.hypot(u.x - enemyLand.depot.x, u.y - enemyLand.depot.y) < 600) u.alive = false;
+  }
+  w.units = w.units.filter((u) => u.alive);
+  const tank = createUnit(w, rng, 1, 'tank', enemyLand.depot.x, enemyLand.depot.y, 0);
+  w.units.push(tank);
+  tank.aiTimer = 0;
+  aiCommand(w, tank, rng);
+  assert.equal(tank.aiMode, 'capture');
+  assert.equal(tank.aiTarget, enemyLand.id);
+});
+
+run('empty fuel slows jets and eventually ditches them for a rebuild', () => {
+  const w = createWorld(42, 'patrol');
+  const air = w.territories.find((t) => t.kind === 'airbase')!;
+  w.ownership[air.id] = 0;
+  // Clear other jets so soft-cap allows rebuild.
+  for (const u of w.units) {
+    if (u.kind === 'fighter' && u.faction === 0) u.alive = false;
+  }
+  w.units = w.units.filter((u) => u.alive);
+  const jet = createUnit(w, new Rng(13), 0, 'fighter', 800, 800, 0);
+  jet.fuel = 0;
+  jet.bingoTimer = 17.5;
+  w.units.push(jet);
+  w.controlId = jet.id;
+  const buildsBefore = w.builds.length;
+  for (let i = 0; i < 60; i++) stepWorld(w, emptyCommand(w.controlId));
+  assert.ok(!w.units.some((u) => u.id === jet.id && u.alive), 'jet should ditch');
+  assert.ok(w.builds.length > buildsBefore || w.units.some((u) => u.kind === 'fighter' && u.faction === 0));
 });
 
 console.log('\nAll sim tests passed.');

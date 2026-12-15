@@ -27,6 +27,12 @@ import {
   tickSupply,
   tryFire,
 } from './units';
+import {
+  noteLosses,
+  tickAa,
+  tickBingoDitch,
+  tickBuilds,
+} from './production';
 import type {
   TerritoryDef,
   DifficultyId,
@@ -120,8 +126,12 @@ export function createWorld(
   for (let f = 0; f < factionCount; f++) {
     ensureStarterAssets(territories, ownership, f as FactionId, rng);
   }
+  ensureAirbaseCoverage(territories, ownership, factionCount);
 
-  const coins = typeof localStorage !== 'undefined' ? loadCoins() : { homing: 0, pathing: false };
+  const coins =
+    typeof localStorage !== 'undefined'
+      ? loadCoins()
+      : { homing: 0, pathing: false, upgrades: {} as Record<string, number> };
   const challengeIds =
     typeof localStorage !== 'undefined' ? loadNextChallengeIds() : ['gun3', 'sup8', 'survive120'];
 
@@ -164,9 +174,14 @@ export function createWorld(
     boss: null,
     shopHoming: coins.homing ?? 0,
     shopPathing: !!coins.pathing,
+    shopTankPlate: Math.max(0, Math.min(3, Math.floor(coins.upgrades?.tankPlate ?? 0))),
+    shopRockets: Math.max(0, Math.min(2, Math.floor(coins.upgrades?.rockets ?? 0))),
+    shopJetStock: Math.max(0, Math.min(4, Math.floor(coins.upgrades?.jetStock ?? 0))),
     challengeIds,
     supplyTimer: 4,
     upgradeTimer: 35 + rng.range(0, 20),
+    builds: [],
+    aaTimer: new Array(territories.length).fill(0),
   };
 
   // Spawn starting fleets
@@ -249,6 +264,38 @@ function ensureStarterAssets(
   void rng;
 }
 
+/** Give every navy an airfield when the map has enough; extras stay with whoever held them. */
+function ensureAirbaseCoverage(
+  territories: WorldState['territories'],
+  ownership: FactionId[],
+  factionCount: number,
+): void {
+  const airs = territories.filter((t) => t.kind === 'airbase');
+  if (airs.length === 0) return;
+  const have = new Set<number>();
+  for (const a of airs) have.add(ownership[a.id]!);
+  for (let f = 0; f < factionCount; f++) {
+    if (have.has(f)) continue;
+    // Prefer a duplicate field from the richest navy.
+    const counts = new Array(factionCount).fill(0);
+    for (const a of airs) counts[ownership[a.id]!]!++;
+    let donor = -1;
+    let donorN = 1;
+    for (let i = 0; i < factionCount; i++) {
+      if (counts[i]! > donorN) {
+        donorN = counts[i]!;
+        donor = i;
+      }
+    }
+    if (donor < 0) break;
+    const gift = airs.find((t) => ownership[t.id] === donor);
+    if (!gift) break;
+    ownership[gift.id] = f as FactionId;
+    counts[donor]!--;
+    have.add(f);
+  }
+}
+
 function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): void {
   const ports = world.territories.filter(
     (t) => t.kind === 'port' && world.ownership[t.id] === faction,
@@ -266,7 +313,8 @@ function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): vo
     faction === 0
       ? ['cruiser', 'destroyer', 'frigate', 'frigate', 'amphib']
       : ['destroyer', 'frigate', 'frigate', 'amphib'];
-  if (rng.chance(0.4)) seaKinds.unshift('carrier');
+  // Carriers more often so jets have decks to rearm.
+  if (rng.chance(faction === 0 ? 0.7 : 0.55)) seaKinds.unshift('carrier');
 
   const heading = port.dockAngle;
   for (const kind of seaKinds) {
@@ -275,17 +323,19 @@ function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): vo
   }
 
   const air = airs[0] ?? port;
-  const fighterCount = faction === 0 ? 2 : 1;
+  const fighterCount = (faction === 0 ? 4 : 2) + (faction === 0 ? world.shopJetStock : 0);
   const base = airs[0] ? air.depot : port.dock;
   for (let i = 0; i < fighterCount; i++) {
-    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 90);
-    world.units.push(createUnit(world, rng, faction, 'fighter', at.x, at.y, air.axis + (i % 2 ? Math.PI : 0)));
+    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 110);
+    world.units.push(
+      createUnit(world, rng, faction, 'fighter', at.x, at.y, air.axis + (i % 2 ? Math.PI : 0)),
+    );
   }
 
-  const tankCount = faction === 0 ? 3 : 2;
+  const tankCount = faction === 0 ? 5 : 3;
   const landDepot = lands.find((t) => t.kind === 'land') ?? lands[0] ?? port;
   for (let i = 0; i < tankCount; i++) {
-    const at = findSpawn(world, rng, 'tank', landDepot.depot.x, landDepot.depot.y, 70);
+    const at = findSpawn(world, rng, 'tank', landDepot.depot.x, landDepot.depot.y, 90);
     world.units.push(createUnit(world, rng, faction, 'tank', at.x, at.y, rng.range(0, Math.PI * 2)));
   }
 }
@@ -400,7 +450,12 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
   separateUnits(world);
   tickSupply(world);
   tickLandings(world, rng);
+  const aliveBefore = world.units.filter((u) => u.alive && (u.kind === 'fighter' || u.kind === 'tank'));
+  tickAa(world, rng);
   tickProjectiles(world, rng);
+  tickBingoDitch(world, rng);
+  noteLosses(world, aliveBefore);
+  tickBuilds(world, rng);
   stepPowers(world, rng);
   tickEffects(world);
   tickTerritory(world, rng);

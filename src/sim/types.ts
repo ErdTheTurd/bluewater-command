@@ -81,6 +81,10 @@ export interface UnitState {
   /** Rounds in the magazine; refills over time and faster inside friendly territory. */
   ammo: number;
   maxAmmo: number;
+  /** Pad / deck status for HUD. */
+  resupply: ResupplyKind;
+  /** Seconds spent at bingo (fuel empty); ditch after timeout. */
+  bingoTimer: number;
   alive: boolean;
   /** Soft stun after jump or landing. */
   controlLock: number;
@@ -120,7 +124,21 @@ export type AiMode =
   | 'escort'
   | 'invade'
   | 'intercept'
-  | 'return';
+  | 'return'
+  | 'strike'
+  | 'cover';
+
+/** Active pad / deck work shown in the HUD. */
+export type ResupplyKind = 'none' | 'rearming' | 'refueling' | 'repairing';
+
+/** Queued rebuild of a lost tank or jet at a friendly base. */
+export interface BuildOrder {
+  id: number;
+  faction: FactionId;
+  kind: 'fighter' | 'tank';
+  territoryId: number;
+  readyAt: number;
+}
 
 export interface Projectile {
   id: number;
@@ -352,10 +370,20 @@ export interface WorldState {
   /** Shop homing level mirrored into the match for deterministic fire. */
   shopHoming: number;
   shopPathing: boolean;
+  /** Shop tank plate level (damage taken down). */
+  shopTankPlate: number;
+  /** Shop rocket pods (fighter damage up). */
+  shopRockets: number;
+  /** Extra starting jets from shop. */
+  shopJetStock: number;
   /** Challenge ids active this match. */
   challengeIds: string[];
   /** Next supply spawn timer. */
   supplyTimer: number;
   /** Random upgrade timer. */
   upgradeTimer: number;
+  /** Pending tank / jet rebuilds from bases and airfields. */
+  builds: BuildOrder[];
+  /** AA flak cooldown per territory id. */
+  aaTimer: number[];
 }

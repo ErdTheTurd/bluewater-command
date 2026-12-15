@@ -22,11 +22,25 @@ export function damageUnit(
 
   const st = effectiveStats(victim, world.shopHoming, world.shopPathing);
   let dmg = raw * st.damageTaken;
+  const attacker = world.units.find((u) => u.id === attackerId);
+  // Branch counters: jets hurt ships/tanks; guns and AA shred jets; tanks own land fights.
+  if (attacker) {
+    if (attacker.branch === 'air' && victim.branch === 'sea') dmg *= 1.55;
+    else if (attacker.branch === 'air' && victim.branch === 'land') dmg *= 1.35;
+    else if (attacker.branch === 'sea' && victim.branch === 'air') dmg *= 1.85;
+    else if (attacker.branch === 'land' && victim.branch === 'air') dmg *= 0.55;
+    else if (attacker.branch === 'land' && victim.branch === 'land') dmg *= 1.15;
+  } else if (victim.branch === 'air' && weapon === 1) {
+    // Ground AA shells (ownerId 0).
+    dmg *= 1.7;
+  }
+  if (victim.kind === 'tank' && world.shopTankPlate > 0) {
+    dmg *= Math.max(0.55, 1 - world.shopTankPlate * 0.12);
+  }
   if (dmg <= 0) return;
 
   victim.hp -= dmg;
   victim.sinceHit = 0;
-  const attacker = world.units.find((u) => u.id === attackerId);
   world.events.push({
     type: 'hit',
     x: victim.x,
