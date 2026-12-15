@@ -2,6 +2,7 @@ import { UNIT_STATS } from '../constants';
 import { clampToMap, landAt, nearestShore } from '../map';
 import type { Escort, UnitState, WorldState } from '../types';
 import { ESCORT_COUNT, ESCORT_SCALE } from './stats';
+import { wrapBearing, wrapDelta } from '../wrap';
 
 export function escortTarget(owner: UnitState, slot: number): { x: number; y: number } {
   const R = UNIT_STATS[owner.kind].radius * (owner.cmdSize || 1);
@@ -86,15 +87,13 @@ export function syncEscorts(world: WorldState, dt: number): void {
     const o = owners.get(e.ownerId)!;
     const raw = escortTarget(o, e.slot);
     const p = escortAfloat(world, raw.x, raw.y);
-    const dx = p.x - e.x;
-    const dy = p.y - e.y;
-    if (Math.hypot(dx, dy) > 500) {
+    const dlt = wrapDelta(e.x, e.y, p.x, p.y);
+    if (Math.hypot(dlt.x, dlt.y) > 500) {
       e.x = p.x;
       e.y = p.y;
     } else {
-      e.x += dx * k;
-      e.y += dy * k;
-      const wet = escortAfloat(world, e.x, e.y);
+      const mid = clampToMap(e.x + dlt.x * k, e.y + dlt.y * k);
+      const wet = escortAfloat(world, mid.x, mid.y);
       e.x = wet.x;
       e.y = wet.y;
     }
@@ -118,7 +117,7 @@ export function fireEscortVolley(
 ): void {
   const escorts = world.escorts.filter((e) => e.ownerId === owner.id);
   if (!escorts.length) return;
-  const ang = Math.atan2(aimY - owner.y, aimX - owner.x);
+  const ang = wrapBearing(owner.x, owner.y, aimX, aimY);
   for (const e of escorts) {
     const r = UNIT_STATS[owner.kind].radius * ESCORT_SCALE;
     for (let i = 0; i < 2; i++) {

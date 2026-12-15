@@ -1,5 +1,6 @@
 import { MAP_H, MAP_W } from '../sim/constants';
 import { clamp, lerp } from '../sim/math';
+import { wrapCoord, wrapDelta1 } from '../sim/wrap';
 
 export interface Camera {
   x: number;
@@ -53,10 +54,16 @@ export function addShake(cam: Camera, amount: number): void {
   cam.shake = Math.min(14, cam.shake + amount);
 }
 
+/**
+ * Smooth follow on the torus: lerp along the shortest wrapped delta so the
+ * camera never snaps when the focus unit crosses a seam.
+ */
 export function updateCamera(cam: Camera, dt: number, reduced: boolean): void {
   const k = 1 - Math.pow(0.001, dt);
-  cam.x = lerp(cam.x, cam.targetX, k);
-  cam.y = lerp(cam.y, cam.targetY, k);
+  const dx = wrapDelta1(cam.targetX - cam.x, MAP_W);
+  const dy = wrapDelta1(cam.targetY - cam.y, MAP_H);
+  cam.x = wrapCoord(cam.x + dx * k, MAP_W);
+  cam.y = wrapCoord(cam.y + dy * k, MAP_H);
   cam.zoom = lerp(cam.zoom, cam.targetZoom, Math.min(1, k * 1.2));
   cam.rot = reduced ? cam.targetRot : lerp(cam.rot, cam.targetRot, Math.min(1, k * 1.2));
   if (Math.abs(cam.rot - cam.targetRot) < 0.002) cam.rot = cam.targetRot;
@@ -80,8 +87,8 @@ export function worldToScreen(
 ): { x: number; y: number } {
   const c = Math.cos(cam.rot);
   const sn = Math.sin(cam.rot);
-  const dx = (wx - cam.x) * cam.zoom;
-  const dy = (wy - cam.y) * cam.zoom;
+  const dx = wrapDelta1(wx - cam.x, MAP_W) * cam.zoom;
+  const dy = wrapDelta1(wy - cam.y, MAP_H) * cam.zoom;
   return { x: dx * c - dy * sn + viewW / 2, y: dx * sn + dy * c + viewH / 2 };
 }
 
@@ -97,7 +104,7 @@ export function screenToWorld(
   const dx = sx - viewW / 2;
   const dy = sy - viewH / 2;
   return {
-    x: (dx * c + dy * sn) / cam.zoom + cam.x,
-    y: (-dx * sn + dy * c) / cam.zoom + cam.y,
+    x: wrapCoord((dx * c + dy * sn) / cam.zoom + cam.x, MAP_W),
+    y: wrapCoord((-dx * sn + dy * c) / cam.zoom + cam.y, MAP_H),
   };
 }

@@ -9,6 +9,7 @@ import { isLandKind } from './map';
 import type { FactionId, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
 import { createUnit, findSpawn } from './units';
+import { wrapBearing } from './wrap';
 
 /** Queue a free rebuild when a tank or jet is lost (or a jet ditches). */
 export function queueRebuild(
@@ -183,7 +184,7 @@ export function tickAa(world: WorldState, rng: Rng): void {
     if (!target) continue;
 
     world.aaTimer[t.id] = t.kind === 'airbase' ? 0.55 : 0.85;
-    const ang = Math.atan2(target.y - t.depot.y, target.x - t.depot.x);
+    const ang = wrapBearing(t.depot.x, t.depot.y, target.x, target.y);
     const jitter = rng.range(-0.12, 0.12);
     const a = ang + jitter;
     const sp = 480;

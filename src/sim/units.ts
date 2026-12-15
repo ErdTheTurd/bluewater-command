@@ -7,6 +7,7 @@ import {
 } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
 import { clampToMap, landAt, nearestShore } from './map';
+import { wrapBearing, wrapDelta, wrapPos } from './wrap';
 import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
 import { fireEscortVolley } from './powers/escorts';
@@ -273,7 +274,7 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
       u.vx = (u.vx / sp) * stats.maxSpeed;
       u.vy = (u.vy / sp) * stats.maxSpeed;
     }
-    const aimAng = Math.atan2(cmd.aimY - u.y, cmd.aimX - u.x);
+    const aimAng = wrapBearing(u.x, u.y, cmd.aimX, cmd.aimY);
     const td = angleDiff(u.turret, aimAng);
     u.turret = normAngle(u.turret + clamp(td, -2.8 * DT, 2.8 * DT));
   }
@@ -303,7 +304,7 @@ export function tryFire(
       ? u.turret
       : u.branch === 'air'
         ? u.angle
-        : Math.atan2(aimY - u.y, aimX - u.x);
+        : wrapBearing(u.x, u.y, aimX, aimY);
 
   // Sea guns have limited traverse from bow
   if (u.branch === 'sea') {
@@ -454,12 +455,13 @@ export function shoreClearance(world: WorldState, x: number, y: number): number 
 
 /** True when a unit of this branch may stand at the point. */
 export function validSpot(world: WorldState, branch: UnitState['branch'], x: number, y: number): boolean {
-  if (x < 60 || y < 60 || x > world.config.mapWidth - 60 || y > world.config.mapHeight - 60) return false;
+  // Toroidal map — no edge pads; wrap first so seam-adjacent water stays valid.
+  const p = wrapPos(x, y, world.config.mapWidth, world.config.mapHeight);
   if (branch === 'air') return true;
-  const onLand = landAt(world.territories, x, y) !== null;
+  const onLand = landAt(world.territories, p.x, p.y) !== null;
   if (branch === 'land') return onLand;
   // Sea: open water with beach clearance so hulls (and teleports) never spawn ashore.
-  return !onLand && shoreClearance(world, x, y) >= 14;
+  return !onLand && shoreClearance(world, p.x, p.y) >= 14;
 }
 
 /**
@@ -507,8 +509,9 @@ export function separateUnits(world: WorldState): void {
       const b = us[j]!;
       if (!b.alive || b.ghost || b.branch !== a.branch) continue;
       const minD = (ra + UNIT_STATS[b.kind].radius * (b.cmdSize || 1)) * (a.branch === 'air' ? 0.9 : 0.82);
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
+      const dlt = wrapDelta(a.x, a.y, b.x, b.y);
+      const dx = dlt.x;
+      const dy = dlt.y;
       if (Math.abs(dx) > minD || Math.abs(dy) > minD) continue;
       let d = Math.hypot(dx, dy);
       if (d >= minD) continue;
@@ -534,11 +537,10 @@ export function separateUnits(world: WorldState): void {
 }
 
 function nudge(world: WorldState, u: UnitState, dx: number, dy: number): void {
-  const nx = u.x + dx;
-  const ny = u.y + dy;
-  if (u.branch !== 'air' && u.kind !== 'amphib' && !validSpot(world, u.branch, nx, ny)) return;
-  u.x = nx;
-  u.y = ny;
+  const p = wrapPos(u.x + dx, u.y + dy);
+  if (u.branch !== 'air' && u.kind !== 'amphib' && !validSpot(world, u.branch, p.x, p.y)) return;
+  u.x = p.x;
+  u.y = p.y;
 }
 
 /** Nearest friendly carrier deck under a jet (hover / overfly). */
@@ -654,10 +656,10 @@ export function tickLandings(world: WorldState, rng: Rng): void {
     if (!u.alive || u.kind !== 'amphib') continue;
     const beach = nearestHostileShore(world, u.faction, u.x, u.y, 70);
     if (beach) {
-      if (u.cargo > 0 && Math.hypot(u.vx, u.vy) < 45 && (world.tick + u.id) % 55 === 0) {
+      if (u.cargo > 0 && Math.hypot(u.vx, u.vy) < 45 && (world.tick + u.id) % 40 === 0) {
         const ax = beach.x - beach.nx * 28;
         const ay = beach.y - beach.ny * 28;
-        const spot = findSpawn(world, rng, 'tank', ax, ay, 70);
+        const spot = findSpawn(world, rng, 'tank', ax, ay, 110);
         if (validSpot(world, 'land', spot.x, spot.y)) {
           const t = createUnit(world, rng, u.faction, 'tank', spot.x, spot.y, u.angle);
           t.aiMode = 'capture';
@@ -667,8 +669,8 @@ export function tickLandings(world: WorldState, rng: Rng): void {
           u.cargo -= 1;
           world.events.push({ type: 'land', x: spot.x, y: spot.y, unitId: t.id, faction: u.faction });
           if (u.faction === world.playerFaction) {
-            world.message = 'Tanks ashore.';
-            world.messageT = 2;
+            world.message = 'Your tanks are ashore.';
+            world.messageT = 2.5;
           }
         }
       }

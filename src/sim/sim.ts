@@ -13,6 +13,7 @@ import {
 import { clampCommand, emptyCommand } from './commands';
 import { buildTheater, isLandKind, landAt } from './map';
 import { angleDiff, clamp, dist } from './math';
+import { wrapBearing, wrapDist, wrapPos } from './wrap';
 import { Rng } from './rng';
 import { tickAi } from './ai';
 import { checkVictory, countOwned, tickTerritory } from './territory';
@@ -88,7 +89,7 @@ export function createWorld(
   // Assign starting territories — each hub claims itself + neighbors, rest → nearest hub
   const ownership = new Array<FactionId>(territories.length);
   for (let i = 0; i < territories.length; i++) ownership[i] = 0;
-  const hubs = pickStartingHubs(territories.length, factionCount, rng);
+  const hubs = pickStartingHubs(territories, factionCount, rng);
   const claimed = new Set<number>();
   for (let f = 0; f < factionCount; f++) {
     const hub = hubs[f]!;
@@ -114,7 +115,7 @@ export function createWorld(
       const h = territories[hubs[f]!]!;
       const hx = h.poly.reduce((s, p) => s + p.x, 0) / h.poly.length;
       const hy = h.poly.reduce((s, p) => s + p.y, 0) / h.poly.length;
-      const d = Math.hypot(cx - hx, cy - hy);
+      const d = wrapDist(cx, cy, hx, hy);
       if (d < bestD) {
         bestD = d;
         bestF = f as FactionId;
@@ -157,7 +158,7 @@ export function createWorld(
     strategicView: false,
     winner: null,
     incomeTimer: INCOME_INTERVAL * 0.5,
-    message: 'Map is live. Take the ports.',
+    message: 'The match has started. Capture ports to take control of the islands.',
     messageT: 4,
     weather: 'calm',
     wind: {
@@ -195,14 +196,45 @@ export function createWorld(
   return world;
 }
 
-function pickStartingHubs(n: number, factions: number, rng: Rng): number[] {
-  // Prefer ports as hubs
-  const ports = [1, 6, 9, 13, 16, 19].filter((i) => i < n);
+function pickStartingHubs(
+  territories: TerritoryDef[],
+  factions: number,
+  rng: Rng,
+): number[] {
+  // Prefer ports as hubs, spread around the torus.
+  const ports = territories.filter((t) => t.kind === 'port').map((t) => t.id);
   const hubs: number[] = [];
-  const pool = ports.length >= factions ? [...ports] : [...Array(n).keys()];
+  const pool = ports.length >= factions ? [...ports] : territories.map((t) => t.id);
+  // Greedy farthest-point sampling so starting navies are not stacked.
   while (hubs.length < factions && pool.length) {
-    const idx = rng.int(0, pool.length - 1);
-    hubs.push(pool.splice(idx, 1)[0]!);
+    if (hubs.length === 0) {
+      const idx = rng.int(0, pool.length - 1);
+      hubs.push(pool.splice(idx, 1)[0]!);
+      continue;
+    }
+    let bestI = 0;
+    let bestScore = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const t = territories[pool[i]!]!;
+      const c = {
+        x: (t.bbox.x0 + t.bbox.x1) / 2,
+        y: (t.bbox.y0 + t.bbox.y1) / 2,
+      };
+      let minD = Infinity;
+      for (const h of hubs) {
+        const ht = territories[h]!;
+        const hc = {
+          x: (ht.bbox.x0 + ht.bbox.x1) / 2,
+          y: (ht.bbox.y0 + ht.bbox.y1) / 2,
+        };
+        minD = Math.min(minD, wrapDist(c.x, c.y, hc.x, hc.y));
+      }
+      if (minD > bestScore) {
+        bestScore = minD;
+        bestI = i;
+      }
+    }
+    hubs.push(pool.splice(bestI, 1)[0]!);
   }
   return hubs;
 }
@@ -234,7 +266,7 @@ function balanceStart(
     for (const t of territories) {
       if (ownership[t.id] !== big || hubs.includes(t.id)) continue;
       const c = centre(t);
-      const d = Math.hypot(c.x - target.x, c.y - target.y);
+      const d = wrapDist(c.x, c.y, target.x, target.y);
       if (d < pickD) {
         pickD = d;
         pick = t.id;
@@ -309,30 +341,32 @@ function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): vo
   const port = ports[0] ?? lands[0];
   if (!port) return;
 
+  // Bigger theater: denser starting fleets so the map does not feel empty.
   const seaKinds: UnitKind[] =
     faction === 0
-      ? ['cruiser', 'destroyer', 'frigate', 'frigate', 'amphib']
-      : ['destroyer', 'frigate', 'frigate', 'amphib'];
+      ? ['cruiser', 'destroyer', 'destroyer', 'frigate', 'frigate', 'frigate', 'amphib', 'amphib']
+      : ['destroyer', 'destroyer', 'frigate', 'frigate', 'amphib'];
   // Carriers more often so jets have decks to rearm.
-  if (rng.chance(faction === 0 ? 0.7 : 0.55)) seaKinds.unshift('carrier');
+  if (rng.chance(faction === 0 ? 0.85 : 0.65)) seaKinds.unshift('carrier');
+  if (faction !== 0 && rng.chance(0.35)) seaKinds.push('cruiser');
 
   const heading = port.dockAngle;
   for (const kind of seaKinds) {
-    const at = findSpawn(world, rng, kind, port.dock.x, port.dock.y, 140);
+    const at = findSpawn(world, rng, kind, port.dock.x, port.dock.y, 180);
     world.units.push(createUnit(world, rng, faction, kind, at.x, at.y, heading + rng.range(-0.5, 0.5)));
   }
 
   const air = airs[0] ?? port;
-  const fighterCount = (faction === 0 ? 4 : 2) + (faction === 0 ? world.shopJetStock : 0);
+  const fighterCount = (faction === 0 ? 6 : 3) + (faction === 0 ? world.shopJetStock : 0);
   const base = airs[0] ? air.depot : port.dock;
   for (let i = 0; i < fighterCount; i++) {
-    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 110);
+    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 140);
     world.units.push(
       createUnit(world, rng, faction, 'fighter', at.x, at.y, air.axis + (i % 2 ? Math.PI : 0)),
     );
   }
 
-  const tankCount = faction === 0 ? 5 : 3;
+  const tankCount = faction === 0 ? 7 : 4;
   const landDepot = lands.find((t) => t.kind === 'land') ?? lands[0] ?? port;
   for (let i = 0; i < tankCount; i++) {
     const at = findSpawn(world, rng, 'tank', landDepot.depot.x, landDepot.depot.y, 90);
@@ -475,7 +509,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
     if (p.homing && p.targetId) {
       const t = world.units.find((u) => u.id === p.targetId && u.alive && !u.ghost);
       if (t) {
-        const want = Math.atan2(t.y - p.y, t.x - p.x);
+        const want = wrapBearing(p.x, p.y, t.x, t.y);
         const cur = Math.atan2(p.vy, p.vx);
         let da = angleDiff(cur, want);
         da = clamp(da, -p.turnRate * DT, p.turnRate * DT);
@@ -493,8 +527,9 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
       p.vy = Math.sin(a) * sp;
     }
 
-    p.x += p.vx * DT;
-    p.y += p.vy * DT;
+    const next = wrapPos(p.x + p.vx * DT, p.y + p.vy * DT);
+    p.x = next.x;
+    p.y = next.y;
     p.life -= DT;
 
     if (p.kind === 'icbm' && p.life <= 0.05) {

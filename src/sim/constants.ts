@@ -3,9 +3,11 @@ import type { DifficultyId, UnitKind } from './types';
 export const TICK_HZ = 60;
 export const DT = 1 / TICK_HZ;
 
-export const MAP_W = 4800;
-export const MAP_H = 3200;
+/** Theater size — roughly 3.5× the original 4800×3200 board. */
+export const MAP_W = 16800;
+export const MAP_H = 11200;
 
+/** Hold this fraction of all territories to win (scaled with island count). */
 export const WIN_SHARE = 0.6;
 
 export const INCOME_INTERVAL = 12; // seconds between payouts
@@ -17,8 +19,8 @@ export const MAX_FUEL = 60;
 export const AMPHIB_CARGO = 3;
 
 /** Soft caps per faction before auto-rebuild pauses. */
-export const AIR_SOFT_CAP = 6;
-export const LAND_SOFT_CAP = 8;
+export const AIR_SOFT_CAP = 10;
+export const LAND_SOFT_CAP = 12;
 
 /** Seconds until a lost jet/tank rebuilds at a friendly base. */
 export const REBUILD_DELAY = 14;
@@ -240,7 +242,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   patrol: {
     id: 'patrol',
     label: 'Easy',
-    blurb: '3 soft AI.',
+    blurb: 'Three quieter opponents.',
     aiAggro: 0.5,
     aiIncomeMult: 0.8,
     playerIncomeMult: 1.2,
@@ -251,7 +253,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   fleet: {
     id: 'fleet',
     label: 'Normal',
-    blurb: '4 AI. Even fight.',
+    blurb: 'Four opponents. A fair fight.',
     aiAggro: 0.85,
     aiIncomeMult: 1,
     playerIncomeMult: 1,
@@ -262,7 +264,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   war: {
     id: 'war',
     label: 'Hard',
-    blurb: '5 AI. Jets and armor press.',
+    blurb: 'Five opponents. Jets and armor press hard.',
     aiAggro: 1.2,
     aiIncomeMult: 1.2,
     playerIncomeMult: 0.88,

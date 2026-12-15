@@ -1,8 +1,8 @@
 # Bluewater Command
 
-Solo fight for 22 islands with ships, jets, and tanks. Take ports for supply. Hold 14 to win.
+Fight across a large wrapping ocean with sixty-one zones, long land strips, channels, and island chains. Ships, jets, and tanks share the theater. Take ports for supply, and hold thirty-seven zones to win.
 
-Online multiplayer (WebRTC + Supabase Realtime) is sketched under `src/net/` but not wired yet.
+The map wraps like Asteroids: cross any edge and you continue onto the other side with no teleport flash. Online multiplayer (WebRTC + Supabase Realtime) is sketched under `src/net/` but not fully wired yet.
 
 ## Play
 

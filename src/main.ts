@@ -29,6 +29,7 @@ import { consumeIcbmUse, grantCoins, loadCoins, parseCoinAmount } from './sim/po
 import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
 import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
+import { wrapDist } from './sim/wrap';
 import { CommandBar } from './ui/commandBar';
 import { mountHelpPanel } from './ui/helpPanel';
 import { mountHud } from './ui/hud';
@@ -480,7 +481,7 @@ function main(): void {
         if (!u.alive || u.faction === demo.playerFaction || u.branch === 'air') continue;
         let n = 0;
         for (const o of demo.units) {
-          if (o.alive && o.faction !== u.faction && Math.hypot(o.x - u.x, o.y - u.y) < 420) n++;
+          if (o.alive && o.faction !== u.faction && wrapDist(u.x, u.y, o.x, o.y) < 420) n++;
         }
         const score = n * 3 + (u.kind === 'carrier' ? 2 : 0) + Math.random();
         if (score > best && u.id !== demoFocus) {

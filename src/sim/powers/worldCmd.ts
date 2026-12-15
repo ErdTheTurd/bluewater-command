@@ -115,8 +115,8 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     return {
       k: 'tp',
-      x: Math.max(80, Math.min(MAP_W - 80, x)),
-      y: Math.max(80, Math.min(MAP_H - 80, y)),
+      x: ((x % MAP_W) + MAP_W) % MAP_W,
+      y: ((y % MAP_H) + MAP_H) % MAP_H,
     };
   }
   if (head === 'mg') return { k: 'magnet', on: arg === '1' };
@@ -192,7 +192,7 @@ export function safeSpot(
   branch: UnitState['branch'],
   x: number,
   y: number,
-  pad = 40,
+  _pad = 40,
   margin = 0,
 ): { x: number; y: number } {
   const seaPad = branch === 'sea' ? Math.max(14, margin) : 0;
@@ -213,7 +213,10 @@ export function safeSpot(
       if (ok(cx, cy)) return { x: cx, y: cy };
     }
   }
-  return { x: Math.max(pad, Math.min(MAP_W - pad, x)), y: Math.max(pad, Math.min(MAP_H - pad, y)) };
+  return {
+    x: ((x % MAP_W) + MAP_W) % MAP_W,
+    y: ((y % MAP_H) + MAP_H) % MAP_H,
+  };
 }
 
 /** Nudge an escort phantom into open water if it drifts onto an island. */
