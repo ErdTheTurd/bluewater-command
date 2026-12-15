@@ -151,6 +151,60 @@ export interface PingMsg {
   t: number;
 }
 
+export interface LobbyMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'lobby';
+  hostId: string;
+  room: string;
+  phase: 'lobby' | 'starting' | 'playing';
+  difficulty: DifficultyId;
+  seed: number;
+  startsAt: number;
+  cheats: boolean;
+  seats: Array<{ peerId: string; name: string; faction: FactionId; ready: boolean }>;
+}
+
+export interface StartMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'start';
+  seed: number;
+  difficulty: DifficultyId;
+  cheats: boolean;
+  /** peerId → faction */
+  assignments: Array<[string, FactionId]>;
+  snapshot: SnapshotMsg;
+}
+
+export interface AssignMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'assign';
+  peerId: string;
+  faction: FactionId;
+  controlId: number;
+}
+
+export interface WorldCmdMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'worldcmd';
+  peerId: string;
+  unitId: number;
+  /** encodeCommand wire text. */
+  wire: string;
+}
+
+export interface ReadyMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'ready';
+  peerId: string;
+  ready: boolean;
+}
+
+export interface CheatsMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'cheats';
+  enabled: boolean;
+}
+
 export type NetMessage =
   | SnapshotMsg
   | DeltaMsg
@@ -159,7 +213,13 @@ export type NetMessage =
   | HelloMsg
   | WelcomeMsg
   | HandoffMsg
-  | PingMsg;
+  | PingMsg
+  | LobbyMsg
+  | StartMsg
+  | AssignMsg
+  | WorldCmdMsg
+  | ReadyMsg
+  | CheatsMsg;
 
 const UNIT_KINDS: UnitKind[] = [
   'destroyer',

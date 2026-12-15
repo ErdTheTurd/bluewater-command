@@ -386,7 +386,99 @@ export function queueWorldCmd(unitId: number, cmd: WorldCmd): void {
   pendingCmds.push({ unitId, cmd });
 }
 
-export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): void {
+/** Extra human drivers for host-authoritative multiplayer. */
+export interface RemoteHumanInput {
+  faction: FactionId;
+  /** Mutable control id for this human; updated by jump intents. */
+  controlId: number;
+  cmd: UnitCommand | null;
+}
+
+export interface StepOpts {
+  remotes?: RemoteHumanInput[];
+}
+
+function driveHuman(
+  world: WorldState,
+  faction: FactionId,
+  controlId: number,
+  playerCmd: UnitCommand | null,
+): number {
+  let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
+  let nextControl = controlId;
+  if (cmd.jumpNext) {
+    nextControl = cycleControl(world, faction, nextControl, 1);
+    world.events.push({ type: 'jump', x: 0, y: 0, unitId: nextControl, faction });
+    const u = world.units.find((x) => x.id === nextControl);
+    if (u) {
+      u.controlLock = 0.15;
+      if (faction === world.playerFaction) {
+        world.message = `You're now controlling ${u.name}.`;
+        world.messageT = 2;
+      }
+    }
+  } else if (cmd.jumpPrev) {
+    nextControl = cycleControl(world, faction, nextControl, -1);
+    world.events.push({ type: 'jump', x: 0, y: 0, unitId: nextControl, faction });
+    const u = world.units.find((x) => x.id === nextControl);
+    if (u) {
+      u.controlLock = 0.15;
+      if (faction === world.playerFaction) {
+        world.message = `You're now controlling ${u.name}.`;
+        world.messageT = 2;
+      }
+    }
+  } else if (cmd.jumpId > 0) {
+    const target = world.units.find((u) => u.id === cmd.jumpId && u.alive && u.faction === faction);
+    if (target) {
+      nextControl = target.id;
+      target.controlLock = 0.15;
+      world.events.push({
+        type: 'jump',
+        x: target.x,
+        y: target.y,
+        unitId: target.id,
+        faction,
+      });
+      if (faction === world.playerFaction) {
+        world.message = `You're now controlling ${target.name}.`;
+        world.messageT = 2;
+      }
+    }
+  }
+
+  let controlled = world.units.find((u) => u.id === nextControl && u.alive);
+  if (!controlled) {
+    nextControl = cycleControl(world, faction, 0, 1);
+    controlled = world.units.find((u) => u.id === nextControl && u.alive);
+  }
+
+  if (controlled) {
+    const auto = autodriveCommand(world, controlled);
+    if (auto) {
+      cmd = {
+        ...cmd,
+        unitId: controlled.id,
+        throttle: auto.throttle,
+        steer: auto.steer,
+        aimX: auto.aimX,
+        aimY: auto.aimY,
+        fire: auto.fire || cmd.fire,
+      };
+    } else {
+      cmd = { ...cmd, unitId: controlled.id };
+    }
+    applyUnitCommand(world, controlled, cmd);
+    if (cmd.fire) tryFire(world, controlled, cmd.aimX, cmd.aimY);
+  }
+  return nextControl;
+}
+
+export function stepWorld(
+  world: WorldState,
+  playerCmd: UnitCommand | null,
+  opts?: StepOpts,
+): void {
   if (world.phase !== 'playing') return;
 
   const rng = new Rng(world.rngSeed);
@@ -398,88 +490,27 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
     applyWorldCmd(world, c.unitId, c.cmd, rng);
   }
 
-  // Player jump / control
-  let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(world.controlId);
-  if (cmd.jumpNext) {
-    world.controlId = cycleControl(world, world.playerFaction, world.controlId, 1);
-    world.events.push({
-      type: 'jump',
-      x: 0,
-      y: 0,
-      unitId: world.controlId,
-      faction: world.playerFaction,
-    });
-    const u = world.units.find((x) => x.id === world.controlId);
-    if (u) {
-      u.controlLock = 0.15;
-      world.message = `You're now controlling ${u.name}.`;
-      world.messageT = 2;
-    }
-  } else if (cmd.jumpPrev) {
-    world.controlId = cycleControl(world, world.playerFaction, world.controlId, -1);
-    world.events.push({
-      type: 'jump',
-      x: 0,
-      y: 0,
-      unitId: world.controlId,
-      faction: world.playerFaction,
-    });
-    const u = world.units.find((x) => x.id === world.controlId);
-    if (u) {
-      u.controlLock = 0.15;
-      world.message = `You're now controlling ${u.name}.`;
-      world.messageT = 2;
-    }
-  } else if (cmd.jumpId > 0) {
-    const target = world.units.find(
-      (u) => u.id === cmd.jumpId && u.alive && u.faction === world.playerFaction,
-    );
-    if (target) {
-      world.controlId = target.id;
-      target.controlLock = 0.15;
-      world.events.push({
-        type: 'jump',
-        x: target.x,
-        y: target.y,
-        unitId: target.id,
-        faction: world.playerFaction,
-      });
-      world.message = `You're now controlling ${target.name}.`;
-      world.messageT = 2;
+  const skip = new Set<number>();
+  world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd);
+  skip.add(world.controlId);
+
+  if (opts?.remotes) {
+    for (const remote of opts.remotes) {
+      remote.controlId = driveHuman(world, remote.faction, remote.controlId, remote.cmd);
+      skip.add(remote.controlId);
     }
   }
 
-  // Ensure control is valid
-  const controlled = world.units.find((u) => u.id === world.controlId && u.alive);
-  if (!controlled) {
-    world.controlId = cycleControl(world, world.playerFaction, 0, 1);
-  }
-
-  const playerUnit = world.units.find((u) => u.id === world.controlId && u.alive);
-  if (playerUnit) {
-    const auto = autodriveCommand(world, playerUnit);
-    if (auto) {
-      cmd = {
-        ...cmd,
-        unitId: playerUnit.id,
-        throttle: auto.throttle,
-        steer: auto.steer,
-        aimX: auto.aimX,
-        aimY: auto.aimY,
-        fire: auto.fire || cmd.fire,
-      };
-    } else {
-      cmd = { ...cmd, unitId: playerUnit.id };
-    }
-    applyUnitCommand(world, playerUnit, cmd);
-    if (cmd.fire) tryFire(world, playerUnit, cmd.aimX, cmd.aimY);
-  }
-
-  tickAi(world, rng, (u, c) => {
-    if (u.ghost) return;
-    if (u.freezeTimer > 0) return;
-    applyUnitCommand(world, u, c);
-  });
+  tickAi(
+    world,
+    rng,
+    (u, c) => {
+      if (u.ghost) return;
+      if (u.freezeTimer > 0) return;
+      applyUnitCommand(world, u, c);
+    },
+    skip,
+  );
 
   separateUnits(world);
   tickSupply(world);

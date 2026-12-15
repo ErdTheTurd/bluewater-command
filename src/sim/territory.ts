@@ -267,9 +267,10 @@ export function checkVictory(world: WorldState): void {
     }
     if (lands >= need) {
       world.winner = f.id;
-      world.phase = f.isPlayer ? 'victory' : 'defeat';
+      const localWin = f.id === world.playerFaction;
+      world.phase = localWin ? 'victory' : 'defeat';
       world.events.push({
-        type: f.isPlayer ? 'win' : 'lose',
+        type: localWin ? 'win' : 'lose',
         x: 0,
         y: 0,
         faction: f.id,
@@ -277,7 +278,7 @@ export function checkVictory(world: WorldState): void {
       });
       pushMessage(
         world,
-        f.isPlayer
+        localWin
           ? 'You control enough of the map to win.'
           : `${f.name} took control of the map.`,
       );
@@ -302,7 +303,7 @@ export function checkVictory(world: WorldState): void {
   if (living.length === 1) {
     const w = living[0]!;
     world.winner = w.id;
-    world.phase = w.isPlayer ? 'victory' : 'defeat';
+    world.phase = w.id === world.playerFaction ? 'victory' : 'defeat';
   }
 }
 

@@ -39,6 +39,8 @@ export interface HudApi {
   fireHeld: boolean;
   setChips(labels: string[]): void;
   setChallenges(rows: Array<{ text: string; done: boolean; progress: string }>): void;
+  /** Corner net badge: ping + direct/relay. Pass null to hide. */
+  setNet(info: { rttMs: number; path: 'direct' | 'relay' | 'none' } | null): void;
 }
 
 const BRANCH_MARK: Record<UnitState['branch'], string> = {
@@ -121,6 +123,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
+    <div id="net-badge" class="hidden" aria-live="polite"><span id="net-path">…</span><span id="net-rtt"></span></div>
     <button type="button" class="hud-cmd-btn" id="btn-cmd" aria-label="Command">/</button>
     <div id="touch" class="hidden">
       <div class="stick idle" id="stick"><div class="knob" id="knob"></div></div>
@@ -194,6 +197,9 @@ export function mountHud(parent: HTMLElement): HudApi {
     chips: $(root, '#power-chips'),
     chRows: $(root, '#ch-rows'),
     challenges: $(root, '#challenge-panel'),
+    netBadge: $(root, '#net-badge'),
+    netPath: $(root, '#net-path'),
+    netRtt: $(root, '#net-rtt'),
   };
 
   const groupSlots = Array.from(root.querySelectorAll('.g-slot')) as HTMLButtonElement[];
@@ -240,6 +246,15 @@ export function mountHud(parent: HTMLElement): HudApi {
             `<div class="ch-row${r.done ? ' done' : ''}"><span>${r.text}</span><b>${r.progress}</b></div>`,
         )
         .join('');
+    },
+    setNet(info) {
+      if (!info || info.path === 'none') {
+        el.netBadge.classList.add('hidden');
+        return;
+      }
+      el.netBadge.classList.remove('hidden');
+      el.netPath.textContent = info.path === 'direct' ? 'Direct' : 'Relay';
+      el.netRtt.textContent = info.rttMs > 0 ? `${Math.round(info.rttMs)} ms` : '';
     },
     update(world, cam, viewW, viewH, groups) {
       frameN++;

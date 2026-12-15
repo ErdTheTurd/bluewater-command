@@ -2,7 +2,7 @@
 
 Fight across a large wrapping ocean with sixty-one zones, long land strips, channels, and island chains. Ships, jets, and tanks share the theater. Take ports for supply, and hold thirty-seven zones to win.
 
-The map wraps like Asteroids: cross any edge and you continue onto the other side with no teleport flash. Online multiplayer (WebRTC + Supabase Realtime) is sketched under `src/net/` but not fully wired yet.
+The map wraps like Asteroids: cross any edge and you continue onto the other side with no teleport flash. Online play uses host-authoritative WebRTC with Supabase Realtime signaling (and a Realtime relay fallback). See `MULTIPLAYER.md`.
 
 ## Play
 
@@ -16,7 +16,7 @@ npm run dev
 - **1-9** jump to group · **Ctrl/Cmd+1-9** bind current unit
 - **/** or **Enter** local command bar · **Shift** boost (jets) · **M** map · **Esc** pause
 
-Local slash commands (`/help` for the list) cover god mode, shop coins, warp, fleet escorts, weather, mines, boss strike group, and more. World-changing commands go through the sim as deterministic `WorldCmd`s for a future host path. Online multiplayer is still planned separately.
+Local slash commands (`/help` for the list) cover god mode, shop coins, warp, fleet escorts, weather, mines, boss strike group, and more. In multiplayer, cheat-style slash commands stay off by default and host-only when enabled. The menu offers Play vs AI, Host, Join, and Quick match.
 
 ## Scripts
 

@@ -311,10 +311,16 @@ function resolveTarget(
 }
 
 /** Apply AI commands + optional fire for all non-controlled units of AI factions. */
-export function tickAi(world: WorldState, rng: Rng, applyCmd: (u: UnitState, c: UnitCommand) => void): void {
+export function tickAi(
+  world: WorldState,
+  rng: Rng,
+  applyCmd: (u: UnitState, c: UnitCommand) => void,
+  skipUnitIds?: ReadonlySet<number>,
+): void {
   for (const u of world.units) {
     if (!u.alive) continue;
     if (u.id === world.controlId) continue;
+    if (skipUnitIds?.has(u.id)) continue;
     const f = world.factions[u.faction];
     if (!f || !f.alive) continue;
     // Friendly AI for player's other units + rival AI

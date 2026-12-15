@@ -1,6 +1,7 @@
 import { createSfx } from './audio/sfx';
 import { createInputManager } from './input/inputManager';
-import { LocalTransport } from './net';
+import { LocalTransport, MatchSession } from './net';
+import type { SessionStatus } from './net/session';
 import { addShake, createCamera, strategicRot, strategicZoom, tacticalZoom, updateCamera } from './render/camera';
 import { createQuality, noteFps, setQualityLevel } from './render/quality';
 import { renderWorld, resizeRenderer, type RenderContext } from './render/renderer';
@@ -74,6 +75,9 @@ function main(): void {
   let demoPickT = 0;
   let running = false;
   let paused = false;
+  let online: MatchSession | null = null;
+  let onlineHost = false;
+  let lastNetStatus: SessionStatus | null = null;
   let acc = 0;
   let last = performance.now();
   let fpsFrames = 0;
@@ -94,7 +98,16 @@ function main(): void {
   const cmdBar = new CommandBar(uiRoot);
 
   const menu = mountMenu(uiRoot, quality.level, {
-    onStart: (diff) => startGame(diff),
+    onStartAi: (diff) => {
+      void closeOnline();
+      startGame(diff);
+    },
+    onHost: (diff, name) => void beginHost(diff, name),
+    onJoin: (code, name) => void beginJoin(code, name),
+    onQuick: (diff, name) => void beginQuick(diff, name),
+    onLobbyStart: () => online?.startMatch(),
+    onLobbyCancel: () => void closeOnline(),
+    onToggleCheats: (on) => online?.setCheats(on),
     onQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();
@@ -237,6 +250,10 @@ function main(): void {
     }
     if (action.kind === 'world') {
       if (!u) return { ok: false, message: 'You need a unit for that.' };
+      if (online && lastNetStatus?.phase === 'playing') {
+        const r = online.requestWorldCmd(u.id, action.cmd);
+        return { ok: r.ok, message: r.message || action.res.message };
+      }
       queueWorldCmd(u.id, action.cmd);
       return action.res;
     }
@@ -283,21 +300,21 @@ function main(): void {
     newDemo();
   });
 
-  function startGame(difficulty: DifficultyId): void {
-    if (!getTerrain()) return;
-    sfx.resume();
-    clearTrails();
-    const seed = (Math.random() * 0xffffffff) >>> 0;
-    world = createWorld(seed, difficulty);
+  function applyShopToWorld(w: WorldState): void {
     const coins = loadCoins();
-    world.shopHoming = coins.homing;
-    world.shopPathing = coins.pathing;
-    world.shopTankPlate = Math.max(0, Math.min(3, Math.floor(coins.upgrades?.tankPlate ?? 0)));
-    world.shopRockets = Math.max(0, Math.min(2, Math.floor(coins.upgrades?.rockets ?? 0)));
-    world.shopJetStock = Math.max(0, Math.min(4, Math.floor(coins.upgrades?.jetStock ?? 0)));
-    challengeList = makeChallengeProgress(world.challengeIds);
+    w.shopHoming = coins.homing;
+    w.shopPathing = coins.pathing;
+    w.shopTankPlate = Math.max(0, Math.min(3, Math.floor(coins.upgrades?.tankPlate ?? 0)));
+    w.shopRockets = Math.max(0, Math.min(2, Math.floor(coins.upgrades?.rockets ?? 0)));
+    w.shopJetStock = Math.max(0, Math.min(4, Math.floor(coins.upgrades?.jetStock ?? 0)));
+  }
+
+  function enterMatch(w: WorldState): void {
+    world = w;
+    applyShopToWorld(w);
+    challengeList = makeChallengeProgress(w.challengeIds);
     challengeTrack = emptyTrack();
-    groups = fillDefaultGroups(world);
+    groups = fillDefaultGroups(w);
     input.consumeGroupAssign();
     input.consumeGroupSelect();
     pendingGroupJump = 0;
@@ -309,10 +326,11 @@ function main(): void {
     paused = false;
     acc = 0;
     menu.setVisible(false);
+    menu.setNetStatus(null);
     hud.root.classList.remove('hidden');
     hud.setPaused(false);
     updateChallengeHud();
-    const u = getControlled(world);
+    const u = getControlled(w);
     const z = tacticalZoom(rc.w, rc.h);
     cam.zoom = cam.targetZoom = z;
     cam.rot = cam.targetRot = 0;
@@ -320,6 +338,114 @@ function main(): void {
       cam.x = cam.targetX = u.x;
       cam.y = cam.targetY = u.y;
     }
+  }
+
+  function startGame(difficulty: DifficultyId): void {
+    if (!getTerrain()) return;
+    sfx.resume();
+    clearTrails();
+    onlineHost = false;
+    hud.setNet(null);
+    const seed = (Math.random() * 0xffffffff) >>> 0;
+    enterMatch(createWorld(seed, difficulty));
+  }
+
+  function makeSession(): MatchSession {
+    return new MatchSession({
+      onStatus: (s) => {
+        lastNetStatus = s;
+        menu.setNetStatus(s.phase === 'lobby' ? s : null);
+        if (running && s.phase === 'playing') {
+          hud.setNet({ rttMs: s.rttMs, path: s.path });
+        }
+      },
+      onStart: (w) => {
+        sfx.resume();
+        clearTrails();
+        enterMatch(w);
+        menu.setBusy(false);
+        menu.setError(null);
+      },
+      onWorld: (w) => {
+        if (!onlineHost && running) world = w;
+      },
+      onError: (message) => {
+        menu.setBusy(false);
+        menu.setError(message);
+      },
+    });
+  }
+
+  async function beginHost(diff: DifficultyId, name: string): Promise<void> {
+    if (!getTerrain()) return;
+    menu.setError(null);
+    menu.setBusy(true, 'Opening lobby…');
+    try {
+      online = makeSession();
+      onlineHost = true;
+      await online.host(name, diff);
+      menu.setBusy(false);
+      menu.setNetStatus(online.status);
+    } catch (e) {
+      menu.setBusy(false);
+      menu.setError(e instanceof Error ? e.message : 'Could not host a lobby.');
+      await closeOnline();
+    }
+  }
+
+  async function beginJoin(code: string, name: string): Promise<void> {
+    if (!getTerrain()) return;
+    if (!code.trim()) {
+      menu.setError('Enter a room code first.');
+      return;
+    }
+    menu.setError(null);
+    menu.setBusy(true, 'Joining room…');
+    try {
+      online = makeSession();
+      onlineHost = false;
+      await online.join(code, name);
+      online.setReady(true);
+      menu.setBusy(false);
+      menu.setNetStatus(online.status);
+    } catch (e) {
+      menu.setBusy(false);
+      menu.setError(e instanceof Error ? e.message : 'Could not join that room.');
+      await closeOnline();
+    }
+  }
+
+  async function beginQuick(diff: DifficultyId, name: string): Promise<void> {
+    if (!getTerrain()) return;
+    menu.setError(null);
+    menu.setBusy(true, 'Looking for a match…');
+    try {
+      online = makeSession();
+      const room = await online.quickMatch(name, diff);
+      onlineHost = online.status.isHost;
+      if (!onlineHost) online.setReady(true);
+      menu.setBusy(false);
+      menu.setNetStatus(online.status);
+      if (onlineHost) {
+        /* lobby UI shows room */
+        void room;
+      }
+    } catch (e) {
+      menu.setBusy(false);
+      menu.setError(e instanceof Error ? e.message : 'Quick match failed.');
+      await closeOnline();
+    }
+  }
+
+  async function closeOnline(): Promise<void> {
+    const s = online;
+    online = null;
+    onlineHost = false;
+    lastNetStatus = null;
+    hud.setNet(null);
+    menu.setNetStatus(null);
+    menu.setBusy(false);
+    if (s) await s.close();
   }
 
   function endToMenu(): void {
@@ -331,10 +457,12 @@ function main(): void {
     document.body.classList.remove('map-open', 'sheet-open');
     hud.root.classList.add('hidden');
     hud.setPaused(false);
+    hud.setNet(null);
     cmdBar.close();
     help.close();
     tpChart.close();
     icbmChart.close();
+    void closeOnline();
     menu.setVisible(true);
     newDemo();
   }
@@ -555,7 +683,17 @@ function main(): void {
             if (target) cmd = { ...cmd, jumpId: target.id, jumpNext: false, jumpPrev: false };
             pendingGroupJump = 0;
           }
-          stepWorld(world, cmd);
+          if (online && lastNetStatus?.phase === 'playing') {
+            if (onlineHost) {
+              online.hostStep(cmd);
+              world = online.getWorld() ?? world;
+            } else {
+              online.sendInput(cmd);
+              world = online.getWorld() ?? world;
+            }
+          } else {
+            stepWorld(world, cmd);
+          }
           pruneControlGroups(groups, world);
           handleEvents(world);
           acc -= DT;
@@ -590,6 +728,9 @@ function main(): void {
       hud.update(world, cam, rc.w, rc.h, groups);
       hud.setStick(input.stick, rc.h);
       if (frameN % 15 === 0) updateChips();
+      if (frameN % 30 === 0 && online && lastNetStatus) {
+        hud.setNet({ rttMs: lastNetStatus.rttMs, path: lastNetStatus.path });
+      }
     } else if (getTerrain() && demo) {
       updateDemo(rawDt);
     } else {
