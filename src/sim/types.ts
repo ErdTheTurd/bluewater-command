@@ -1,5 +1,8 @@
 export type FactionId = 0 | 1 | 2 | 3 | 4 | 5;
 
+/** Territory owner: a navy, or -1 for unowned neutral land. */
+export type OwnerId = FactionId | -1;
+
 export type Branch = 'sea' | 'air' | 'land';
 
 export type UnitKind =
@@ -9,9 +12,21 @@ export type UnitKind =
   | 'carrier'
   | 'amphib'
   | 'fighter'
-  | 'tank';
+  | 'tank'
+  | 'soldier';
 
 export type TerritoryKind = 'land' | 'sea' | 'port' | 'airbase';
+
+/** Construction materials stocked for coastline work and new islands. */
+export type MaterialKind = 'sand' | 'rock' | 'metal' | 'concrete' | 'water';
+
+export interface MaterialStock {
+  sand: number;
+  rock: number;
+  metal: number;
+  concrete: number;
+  water: number;
+}
 
 export type DifficultyId = 'patrol' | 'fleet' | 'war';
 
@@ -41,6 +56,13 @@ export interface TerritoryDef {
   /** Runway / main axis heading for airbases, radians. */
   axis: number;
   bbox: { x0: number; y0: number; x1: number; y1: number };
+  /**
+   * World time when this coast was created or last grown (0 = original theater).
+   * Used so young fill can sprout trees over time.
+   */
+  bornAt: number;
+  /** How many times this coast has been extended in the match. */
+  growthCount: number;
 }
 
 export interface FactionState {
@@ -94,6 +116,11 @@ export interface UnitState {
   /** Soft stun after jump or landing. */
   controlLock: number;
   name: string;
+  /**
+   * Home land territory for garrison infantry (-1 = unbound).
+   * Soldiers stay on this island and defend it.
+   */
+  homeTerritory: number;
   /** Slash-command powers (local / host-applied). */
   godMode: boolean;
   angel: boolean;
@@ -284,7 +311,10 @@ export type WorldCmd =
   | { k: 'autodrive'; on: boolean }
   | { k: 'speed'; v: number }
   | { k: 'size'; v: number }
-  | { k: 'icbm'; targetId: number };
+  | { k: 'icbm'; targetId: number }
+  | { k: 'capture'; territoryId: number }
+  | { k: 'growLand'; territoryId: number; x: number; y: number }
+  | { k: 'newIsland'; x: number; y: number };
 
 export interface CaptureProgress {
   territoryId: number;
@@ -309,7 +339,9 @@ export interface SimEvent {
     | 'supply'
     | 'boss'
     | 'challenge'
-    | 'upgrade';
+    | 'upgrade'
+    | 'landgrow'
+    | 'landnew';
   x: number;
   y: number;
   unitId?: number;
@@ -353,8 +385,13 @@ export interface WorldState {
   nextId: number;
   factions: FactionState[];
   territories: TerritoryDef[];
-  ownership: FactionId[]; // index = territory id
+  /** Owner per territory id; -1 means neutral / unowned. */
+  ownership: OwnerId[];
   captures: CaptureProgress[];
+  /** Match materials stock (from shop + in-match purchases). */
+  materials: MaterialStock;
+  /** How many player-built islands exist this match (cap enforcement). */
+  builtIslands: number;
   units: UnitState[];
   projectiles: Projectile[];
   effects: Effect[];
@@ -397,4 +434,6 @@ export interface WorldState {
   builds: BuildOrder[];
   /** AA flak cooldown per territory id. */
   aaTimer: number[];
+  /** Territory id the player can capture right now, or -1. */
+  capturePromptId: number;
 }

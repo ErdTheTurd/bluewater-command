@@ -24,6 +24,18 @@ const HARMONICS: ReadonlyArray<readonly [number, number]> = [
  * For long strips (aspect > ~2.4), pinch the short axis and add bay/cape
  * modulation so coasts feel hand-placed rather than noisy blobs.
  */
+/** Public island outline builder for runtime-created cays. */
+export function makeIslandPoly(
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  seed: number,
+  rot = 0,
+): Vec2[] {
+  return island(cx, cy, w, h, seed, rot);
+}
+
 function island(cx: number, cy: number, w: number, h: number, seed: number, rot = 0): Vec2[] {
   const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h));
   const strip = aspect > 2.35;
@@ -298,6 +310,8 @@ export function buildTheater(): TerritoryDef[] {
         dockAngle: 0,
         axis: 0,
         bbox,
+        bornAt: 0,
+        growthCount: 0,
       };
     }
 
@@ -356,6 +370,8 @@ export function buildTheater(): TerritoryDef[] {
       dockAngle: bestAng,
       axis,
       bbox,
+      bornAt: 0,
+      growthCount: 0,
     };
   });
 
@@ -452,6 +468,15 @@ export function landNear(
 
 export function isLandKind(kind: TerritoryDef['kind']): boolean {
   return kind === 'land' || kind === 'port' || kind === 'airbase';
+}
+
+/** Refresh bbox (and keep depot on land) after a runtime poly edit. */
+export function recomputeTerritoryGeom(t: TerritoryDef): void {
+  t.bbox = bboxOf(t.poly);
+  const c = centroid(t.poly);
+  if (!pointInPoly(t.depot.x, t.depot.y, t.poly)) {
+    t.depot = { x: c.x, y: c.y };
+  }
 }
 
 /** Wrap onto the torus — replaces the old hard border clamp. */

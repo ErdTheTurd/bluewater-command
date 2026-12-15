@@ -34,6 +34,8 @@ import {
   WIND_HEADINGS,
   type WindChoice,
 } from './parse';
+import { applyCapture } from '../capture';
+import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
 
 export interface CommandOutcome {
@@ -93,11 +95,17 @@ export function encodeCommand(c: WorldCmd): string {
       return 'sz:' + c.v;
     case 'icbm':
       return 'ic:' + (c.targetId | 0);
+    case 'capture':
+      return 'cp:' + (c.territoryId | 0);
+    case 'growLand':
+      return 'gl:' + (c.territoryId | 0) + ',' + Math.round(c.x) + ',' + Math.round(c.y);
+    case 'newIsland':
+      return 'ni:' + Math.round(c.x) + ',' + Math.round(c.y);
   }
 }
 
 export function decodeCommand(raw: unknown): WorldCmd | null {
-  if (typeof raw !== 'string' || raw.length > 80) return null;
+  if (typeof raw !== 'string' || raw.length > 120) return null;
   const cut = raw.indexOf(':');
   const head = cut < 0 ? raw : raw.slice(0, cut);
   const arg = cut < 0 ? '' : raw.slice(cut + 1);
@@ -160,6 +168,36 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
     const id = Number(arg);
     if (!Number.isInteger(id) || id < 1) return null;
     return { k: 'icbm', targetId: id };
+  }
+  if (head === 'cp') {
+    const id = Number(arg);
+    if (!Number.isInteger(id) || id < 0) return null;
+    return { k: 'capture', territoryId: id };
+  }
+  if (head === 'gl') {
+    const [ts, xs, ys] = arg.split(',');
+    const territoryId = Number(ts);
+    const x = Number(xs);
+    const y = Number(ys);
+    if (!Number.isInteger(territoryId) || territoryId < 0) return null;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return {
+      k: 'growLand',
+      territoryId,
+      x: ((x % MAP_W) + MAP_W) % MAP_W,
+      y: ((y % MAP_H) + MAP_H) % MAP_H,
+    };
+  }
+  if (head === 'ni') {
+    const [xs, ys] = arg.split(',');
+    const x = Number(xs);
+    const y = Number(ys);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return {
+      k: 'newIsland',
+      x: ((x % MAP_W) + MAP_W) % MAP_W,
+      y: ((y % MAP_H) + MAP_H) % MAP_H,
+    };
   }
   return null;
 }
@@ -744,6 +782,36 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         faction: ship.faction,
       });
       return { ok: true, message: 'ICBM launched.' };
+    }
+    case 'capture': {
+      if (!afloat) return { ok: false, message: 'You need a unit nearby to claim land.' };
+      const ok = applyCapture(world, rng, cmd.territoryId, ship.faction);
+      if (!ok) {
+        return {
+          ok: false,
+          message:
+            'That island is not ready to claim yet. Clear every enemy soldier and keep a unit on or next to it.',
+        };
+      }
+      return { ok: true, message: world.message || 'Territory claimed.' };
+    }
+    case 'growLand': {
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
+      const res = applyGrowLand(world, ship.faction, cmd.territoryId, cmd.x, cmd.y);
+      if (res.ok && res.message) {
+        world.message = res.message;
+        world.messageT = 3.5;
+      }
+      return res;
+    }
+    case 'newIsland': {
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
+      const res = applyNewIsland(world, rng, ship.faction, cmd.x, cmd.y);
+      if (res.ok && res.message) {
+        world.message = res.message;
+        world.messageT = 3.5;
+      }
+      return { ok: res.ok, message: res.message };
     }
   }
 }

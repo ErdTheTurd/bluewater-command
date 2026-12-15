@@ -1,5 +1,6 @@
-import { MAP_H, MAP_W, TANK_SINK_TIME, UNIT_STATS } from '../sim/constants';
+import { MAP_H, MAP_W, NEUTRAL_COLOR, TANK_SINK_TIME, UNIT_STATS } from '../sim/constants';
 import { clamp } from '../sim/math';
+import { isNeutralDefender } from '../sim/powers/spare';
 import { GOD_AURA_RADIUS } from '../sim/powers/stats';
 import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from './camera';
@@ -121,9 +122,11 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
     for (const a of terrain.islands) {
       const offs = islandDrawOffsets(a, view);
       if (!offs.length) continue;
-      const owner = world.factions[world.ownership[a.t.id]!]!;
+      const ownerId = world.ownership[a.t.id]!;
+      const ownerColor =
+        ownerId === -1 ? NEUTRAL_COLOR : world.factions[ownerId]?.color ?? NEUTRAL_COLOR;
       for (const { ox, oy } of offs) {
-        drawLand(ctx, a, owner.color, time, zoom, mix, ox, oy);
+        drawLand(ctx, a, ownerColor, time, zoom, mix, ox, oy);
         if (!drawFacilities) continue;
         ctx.save();
         ctx.translate(ox, oy);
@@ -131,9 +134,9 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(a.facilities, a.x0, a.y0, a.w, a.h);
-          drawOwnerFlag(ctx, a.t, owner.color, zoom);
+          drawOwnerFlag(ctx, a.t, ownerColor, zoom);
         } else {
-          drawFacility(ctx, a.t, owner.color, time, zoom);
+          drawFacility(ctx, a.t, ownerColor, time, zoom);
         }
         ctx.restore();
       }
@@ -305,9 +308,12 @@ function drawGroundUnits(
     for (const o of unitVisible(u, view, 80)) list.push({ u, ox: o.ox, oy: o.oy });
   }
   const off = SHADOW_OFF[branch];
+  const accentFor = (u: UnitState): string => {
+    if (isNeutralDefender(world, u)) return NEUTRAL_COLOR;
+    return world.factions[u.faction]?.color ?? NEUTRAL_COLOR;
+  };
   for (const { u, ox, oy } of list) {
-    const f = world.factions[u.faction]!;
-    const sp = getSprite(u.kind, f.color);
+    const sp = getSprite(u.kind, accentFor(u));
     const sink = sinkProgress(u);
     ctx.save();
     ctx.translate(u.x + ox + off[0], u.y + oy + off[1]);
@@ -324,8 +330,7 @@ function drawGroundUnits(
     ctx.restore();
   }
   for (const { u, ox, oy } of list) {
-    const f = world.factions[u.faction]!;
-    const sp = getSprite(u.kind, f.color);
+    const sp = getSprite(u.kind, accentFor(u));
     const speed = Math.hypot(u.vx, u.vy);
     const sink = sinkProgress(u);
     ctx.save();

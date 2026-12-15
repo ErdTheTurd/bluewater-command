@@ -19,6 +19,8 @@ export interface InputManager {
   consumeGroupSelect(): number;
   /** True once after J — jump to a random owned jet. */
   consumeJetJump(): boolean;
+  /** True once after Shift+C (or Shift+Ctrl/Cmd+C) — claim a cleared island. */
+  consumeCapture(): boolean;
 }
 
 export function createInputManager(canvas: HTMLCanvasElement): InputManager {
@@ -35,6 +37,7 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   let groupAssign = 0;
   let groupSelect = 0;
   let jetJump = false;
+  let capturePressed = false;
 
   let stickId = -1;
   let stickOrigin = { x: 0, y: 0 };
@@ -53,6 +56,12 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     return 0;
   };
 
+  const typingTarget = (t: EventTarget | null): boolean => {
+    if (!(t instanceof HTMLElement)) return false;
+    const tag = t.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || t.isContentEditable;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
     keys.add(e.code);
@@ -66,6 +75,12 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     if (e.code === 'KeyJ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       jetJump = true;
+    }
+    // Shift+C claims land. Also catch Shift+Ctrl/Cmd+C with preventDefault where allowed.
+    if (e.code === 'KeyC' && e.shiftKey && !typingTarget(e.target)) {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+      else e.preventDefault();
+      capturePressed = true;
     }
     const slot = digitSlot(e.code);
     if (slot) {
@@ -224,6 +239,11 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     consumeJetJump() {
       const v = jetJump;
       jetJump = false;
+      return v;
+    },
+    consumeCapture() {
+      const v = capturePressed;
+      capturePressed = false;
       return v;
     },
   };

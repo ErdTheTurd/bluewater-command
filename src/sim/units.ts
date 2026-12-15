@@ -12,8 +12,9 @@ import { getSpatialHash } from './spatial';
 import { wrapBearing, wrapDelta, wrapPos } from './wrap';
 import type { FactionId, TerritoryDef, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
+import { constrainSoldier } from './garrison';
 import { fireEscortVolley } from './powers/escorts';
-import { sparedByOwner } from './powers/spare';
+import { isNeutralDefender, sparedByOwner } from './powers/spare';
 import { effectiveStats } from './powers/stats';
 
 /** Scratch lists reused across terrain / spatial queries (sim is single-threaded). */
@@ -52,7 +53,7 @@ export function createUnit(
     cargo: kind === 'amphib' ? AMPHIB_CARGO : kind === 'carrier' ? 2 : 0,
     aiTimer: rng.range(0.2, 1.2),
     aiTarget: 0,
-    aiMode: 'patrol',
+    aiMode: kind === 'soldier' ? 'hold' : 'patrol',
     fuel: kind === 'fighter' ? MAX_FUEL : 0,
     ammo: stats.maxAmmo,
     maxAmmo: stats.maxAmmo,
@@ -62,6 +63,7 @@ export function createUnit(
     alive: true,
     controlLock: 0,
     name,
+    homeTerritory: -1,
     godMode: false,
     angel: false,
     ghost: false,
@@ -312,6 +314,7 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
   u.y = c.y;
 
   applyTerrainConstraints(world, u);
+  if (u.kind === 'soldier') constrainSoldier(world, u);
 
   if (u.reload > 0) u.reload -= DT;
 }
@@ -431,7 +434,10 @@ export function tryFire(
 }
 
 export function friendlyUnits(world: WorldState, faction: FactionId): UnitState[] {
-  return world.units.filter((u) => u.alive && u.faction === faction);
+  // Infantry garrisons are not cycled as the player's helm.
+  return world.units.filter(
+    (u) => u.alive && u.faction === faction && u.kind !== 'soldier',
+  );
 }
 
 /** Alive friendly jets. Used by the J hotkey. */
@@ -480,7 +486,11 @@ export function nearestEnemy(
   let best: UnitState | null = null;
   let bestD = maxRange;
   for (const o of world.units) {
-    if (!o.alive || o.id === u.id || o.faction === u.faction || o.ghost || o.isEscort) continue;
+    if (!o.alive || o.id === u.id || o.ghost || o.isEscort) continue;
+    const neutral = isNeutralDefender(world, o);
+    if (o.faction === u.faction && !neutral) continue;
+    // Neutral defenders do not target each other.
+    if (u.kind === 'soldier' && neutral && o.kind === 'soldier') continue;
     const d = dist(u.x, u.y, o.x, o.y);
     if (d < bestD) {
       bestD = d;

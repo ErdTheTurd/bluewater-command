@@ -6,6 +6,7 @@ import { emptyCommand } from './commands';
 import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
 import type { Rng } from './rng';
 import { wrapBearing } from './wrap';
+import { isNeutralDefender } from './powers/spare';
 
 /** Drive a non-player unit through the shared command interface. */
 export function aiCommand(
@@ -17,6 +18,10 @@ export function aiCommand(
   if (u.sinkTimer > 0) {
     cmd.throttle = 0;
     return cmd;
+  }
+  // Garrison infantry — including neutral island defenders — hold and shoot.
+  if (u.kind === 'soldier' || isNeutralDefender(world, u)) {
+    return soldierCommand(world, u, rng);
   }
   const diff = DIFFICULTIES[world.config.difficulty];
 
@@ -142,6 +147,38 @@ function avoidTerrain(world: WorldState, u: UnitState, cmd: UnitCommand): void {
   }
 }
 
+/** Hold the home island and fire on anything hostile that comes close. */
+function soldierCommand(world: WorldState, u: UnitState, rng: Rng): UnitCommand {
+  const cmd = emptyCommand(u.id);
+  const home = u.homeTerritory >= 0 ? world.territories[u.homeTerritory] : null;
+  const enemy = nearestEnemy(world, u, UNIT_STATS.soldier.fireRange * 1.35);
+  if (enemy) {
+    const ax = enemy.x + enemy.vx * 0.1;
+    const ay = enemy.y + enemy.vy * 0.1;
+    cmd.aimX = ax;
+    cmd.aimY = ay;
+    const desired = wrapBearing(u.x, u.y, ax, ay);
+    const ad = angleDiff(u.angle, desired);
+    cmd.steer = clamp(ad * 2.2, -1, 1);
+    const d = dist(u.x, u.y, enemy.x, enemy.y);
+    cmd.throttle = d > 70 ? 0.55 : 0.05;
+    const facing = Math.abs(angleDiff(u.turret, desired));
+    if (d < UNIT_STATS.soldier.fireRange && facing < 0.5) {
+      cmd.fire = rng.chance(0.7);
+    }
+  } else if (home) {
+    const desired = wrapBearing(u.x, u.y, home.depot.x, home.depot.y);
+    const ad = angleDiff(u.angle, desired);
+    cmd.steer = clamp(ad * 1.4, -1, 1);
+    const d = dist(u.x, u.y, home.depot.x, home.depot.y);
+    cmd.throttle = d > 36 ? 0.35 : 0;
+    cmd.aimX = u.x + Math.cos(u.angle) * 80;
+    cmd.aimY = u.y + Math.sin(u.angle) * 80;
+  }
+  avoidTerrain(world, u, cmd);
+  return cmd;
+}
+
 function pickMode(
   world: WorldState,
   u: UnitState,
@@ -150,7 +187,9 @@ function pickMode(
 ): void {
   const owned = world.territories.filter((t) => world.ownership[t.id] === u.faction);
   const enemyLand = world.territories.filter(
-    (t) => isLandKind(t.kind) && world.ownership[t.id] !== u.faction,
+    (t) =>
+      isLandKind(t.kind) &&
+      world.ownership[t.id] !== u.faction,
   );
   const enemy = nearestEnemy(world, u, 900);
 
@@ -188,7 +227,7 @@ function pickMode(
 
   if (u.kind === 'tank') {
     const here = landAt(world.territories, u.x, u.y);
-    // Only chase armor that shares dry ground — never drive into the drink for a ship.
+    // Prefer clearing garrison infantry / armor on the same island.
     const landFoe =
       enemy &&
       enemy.branch === 'land' &&
@@ -197,26 +236,29 @@ function pickMode(
     if (
       landFoe &&
       dist(u.x, u.y, enemy!.x, enemy!.y) < 520 &&
-      rng.chance(0.65 + aggro * 0.15)
+      rng.chance(0.7 + aggro * 0.15)
     ) {
       u.aiMode = 'attack';
       u.aiTarget = enemy!.id;
       return;
     }
-    // Push to enemy depot on this island, or the nearest contested land tile we're on.
+    // Push onto enemy or neutral land so the shared capture rules can fire.
     if (here && world.ownership[here.id] !== u.faction) {
       u.aiMode = 'capture';
       u.aiTarget = here.id;
       return;
     }
-    // Hold the depot for repair / AA cover. Cross-island moves are amphib work.
     if (here) {
       u.aiTarget = here.id;
       u.aiMode = 'patrol';
-      // Drive inland to the depot so armor clusters on the objective.
       if (dist(u.x, u.y, here.depot.x, here.depot.y) > 90 && rng.chance(0.55)) {
         u.aiMode = 'capture';
       }
+    } else if (enemyLand.length && rng.chance(0.25 + aggro * 0.15)) {
+      // Idle tanks may be stranded; amphib work usually brings them ashore.
+      const tip = rng.pick(enemyLand);
+      u.aiMode = 'capture';
+      u.aiTarget = tip.id;
     }
     return;
   }

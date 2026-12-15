@@ -21,7 +21,10 @@ export function queueRebuild(
   nearY: number,
 ): void {
   const airN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'air').length;
-  const landN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'land').length;
+  // Infantry garrisons do not consume the armor soft-cap.
+  const landN = world.units.filter(
+    (u) => u.alive && u.faction === faction && u.branch === 'land' && u.kind !== 'soldier',
+  ).length;
   const pendingAir = world.builds.filter((b) => b.faction === faction && b.kind === 'fighter').length;
   const pendingLand = world.builds.filter((b) => b.faction === faction && b.kind === 'tank').length;
   if (kind === 'fighter' && airN + pendingAir >= AIR_SOFT_CAP) return;
@@ -274,6 +277,7 @@ export function tickAa(world: WorldState, rng: Rng): void {
   for (const t of world.territories) {
     if (!isLandKind(t.kind)) continue;
     const owner = world.ownership[t.id]!;
+    if (owner === -1) continue;
     if (world.aaTimer[t.id] === undefined) world.aaTimer[t.id] = 0;
     world.aaTimer[t.id]! -= DT;
     if (world.aaTimer[t.id]! > 0) continue;

@@ -1,4 +1,4 @@
-import type { DifficultyId, UnitKind } from './types';
+import type { DifficultyId, MaterialKind, MaterialStock, UnitKind } from './types';
 
 export const TICK_HZ = 60;
 export const DT = 1 / TICK_HZ;
@@ -27,6 +27,75 @@ export const REBUILD_DELAY = 14;
 
 /** How long a tank stays afloat while sinking after driving into water. */
 export const TANK_SINK_TIME = 1.15;
+
+/** Unowned land marker in ownership[]. */
+export const NEUTRAL_OWNER = -1 as const;
+
+/** Soft sand-grey wash for neutral islands on the chart and map. */
+export const NEUTRAL_COLOR = '#c4b89a';
+export const NEUTRAL_INK = '#7a6e58';
+
+/** How close a unit must be to claim a cleared island (on land or just offshore). */
+export const CAPTURE_RANGE = 110;
+
+/** Neutral islands seeded at match start (inclusive range). */
+export const NEUTRAL_ISLAND_MIN = 8;
+export const NEUTRAL_ISLAND_MAX = 12;
+
+/** Garrison infantry caps. */
+export const GARRISON_CAP = 12;
+export const GARRISON_START_OWNED = 5;
+export const GARRISON_START_NEUTRAL = 3;
+export const GARRISON_AFTER_CAPTURE = 4;
+/** Seconds between friendly garrison growth ticks on an owned island. */
+export const GARRISON_GROW_INTERVAL = 18;
+
+/** Built-island spacing and match caps so nobody walls the map. */
+export const NEW_ISLAND_MIN_GAP = 420;
+export const NEW_ISLAND_MAX_PER_MATCH = 6;
+export const GROW_MAX_PER_ISLAND = 8;
+export const GROW_BULGE = 95;
+
+/** Coin shop pack sizes for materials. */
+export const MATERIAL_PACK: Record<MaterialKind, number> = {
+  sand: 4,
+  rock: 3,
+  metal: 2,
+  concrete: 2,
+  water: 3,
+};
+
+export const MATERIAL_PACK_COST: Record<MaterialKind, number> = {
+  sand: 80_000,
+  rock: 120_000,
+  metal: 200_000,
+  concrete: 160_000,
+  water: 90_000,
+};
+
+/** Match-treasury cost if AI (or a player) buys a one-shot fill without shop stock. */
+export const GROW_TREASURY_COST = 140;
+export const NEW_ISLAND_TREASURY_COST = 320;
+
+export const GROW_MATERIALS: MaterialStock = {
+  sand: 2,
+  rock: 1,
+  metal: 0,
+  concrete: 1,
+  water: 1,
+};
+
+export const NEW_ISLAND_MATERIALS: MaterialStock = {
+  sand: 3,
+  rock: 2,
+  metal: 1,
+  concrete: 2,
+  water: 2,
+};
+
+export function emptyMaterials(): MaterialStock {
+  return { sand: 0, rock: 0, metal: 0, concrete: 0, water: 0 };
+}
 
 /**
  * Six navies. Each sticks to one naming habit for hulls:
@@ -227,6 +296,26 @@ export const UNIT_STATS: Record<UnitKind, UnitStats> = {
     cost: 100,
     label: 'Tank',
   },
+  soldier: {
+    kind: 'soldier',
+    branch: 'land',
+    maxHp: 32,
+    accel: 55,
+    maxSpeed: 48,
+    turnRate: 2.4,
+    drag: 0.978,
+    fireRange: 118,
+    fireDamage: 9,
+    fireCooldown: 0.62,
+    projectileSpeed: 340,
+    projectileLife: 0.55,
+    radius: 5.5,
+    length: 11,
+    maxAmmo: 24,
+    ammoRegen: 1.8,
+    cost: 28,
+    label: 'Soldier',
+  },
 };
 
 export interface DifficultyTuning {
@@ -288,36 +377,49 @@ export const UNIT_NAMES: readonly NamePool[] = [
   {
     sea: ['Hastings', 'Belfast', 'Dover', 'Plymouth', 'Harwich', 'Whitby', 'Falmouth', 'Scarborough', 'Yarmouth', 'Portsmouth'],
     air: ['Brighton', 'Ramsgate', 'Newhaven', 'Shoreham', 'Folkestone', 'Deal', 'Margate', 'Lowestoft'],
-    land: ['Cornwall', 'Devon', 'Kent', 'Sussex', 'Norfolk', 'Dorset', 'Essex', 'Suffolk'],
+    land: [
+      'Cornwall',
+      'Devon',
+      'Kent',
+      'Sussex',
+      'Norfolk',
+      'Dorset',
+      'Essex',
+      'Suffolk',
+      'Wight',
+      'Humber',
+      'Mersey',
+      'Tyne',
+    ],
   },
   // Halifax — seabirds
   {
     sea: ['Kestrel', 'Osprey', 'Tern', 'Petrel', 'Gannet', 'Puffin', 'Auk', 'Skua', 'Fulmar', 'Shearwater'],
     air: ['Kestrel', 'Tern', 'Petrel', 'Gannet', 'Puffin', 'Skua', 'Fulmar', 'Auk'],
-    land: ['Osprey', 'Gannet', 'Tern', 'Petrel', 'Puffin', 'Auk', 'Skua', 'Fulmar'],
+    land: ['Osprey', 'Gannet', 'Tern', 'Petrel', 'Puffin', 'Auk', 'Skua', 'Fulmar', 'Murre', 'Gull', 'Loon', 'Dove'],
   },
   // Murmansk — Arctic animals
   {
     sea: ['Beluga', 'Narwhal', 'Walrus', 'Seal', 'Orca', 'Minke', 'Bowhead', 'Ringed', 'Bearded', 'Harp'],
     air: ['Beluga', 'Narwhal', 'Walrus', 'Seal', 'Orca', 'Minke', 'Bowhead', 'Harp'],
-    land: ['Walrus', 'Seal', 'Beluga', 'Narwhal', 'Orca', 'Minke', 'Ringed', 'Bearded'],
+    land: ['Walrus', 'Seal', 'Beluga', 'Narwhal', 'Orca', 'Minke', 'Ringed', 'Bearded', 'Fox', 'Hare', 'Lynx', 'Otter'],
   },
   // Busan — Korean ports and coasts
   {
     sea: ['Busan', 'Incheon', 'Mokpo', 'Gunsan', 'Ulsan', 'Pohang', 'Jeju', 'Yeosu', 'Tongyeong', 'Sokcho'],
     air: ['Busan', 'Incheon', 'Mokpo', 'Ulsan', 'Jeju', 'Yeosu', 'Pohang', 'Sokcho'],
-    land: ['Busan', 'Incheon', 'Mokpo', 'Gunsan', 'Ulsan', 'Jeju', 'Yeosu', 'Pohang'],
+    land: ['Busan', 'Incheon', 'Mokpo', 'Gunsan', 'Ulsan', 'Jeju', 'Yeosu', 'Pohang', 'Gimhae', 'Jinhae', 'Geoje', 'Namhae'],
   },
   // Toulon — Mediterranean towns
   {
     sea: ['Toulon', 'Nice', 'Ajaccio', 'Bastia', 'Livorno', 'Genoa', 'Palermo', 'Bari', 'Split', 'Dubrovnik'],
     air: ['Toulon', 'Nice', 'Ajaccio', 'Livorno', 'Genoa', 'Palermo', 'Split', 'Bari'],
-    land: ['Provence', 'Corsica', 'Liguria', 'Calabria', 'Dalmatia', 'Sicily', 'Apulia', 'Var'],
+    land: ['Provence', 'Corsica', 'Liguria', 'Calabria', 'Dalmatia', 'Sicily', 'Apulia', 'Var', 'Alpes', 'Latium', 'Abruzzo', 'Marche'],
   },
   // Aden — Gulf / Red Sea ports
   {
     sea: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Berbera', 'Mukalla', 'Hodeidah'],
     air: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Berbera'],
-    land: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Mukalla'],
+    land: ['Aden', 'Jeddah', 'Aqaba', 'Suez', 'Muscat', 'Salalah', 'Djibouti', 'Mukalla', 'Yanbu', 'Jizan', 'Fujairah', 'Sur'],
   },
 ];

@@ -529,6 +529,30 @@ button {
   cursor: default;
 }
 
+/* Subtle capture cue when an island is clear to claim. */
+#capture-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  max-width: min(420px, 86vw);
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: rgba(12, 18, 24, 0.72);
+  border: 1px solid rgba(238, 248, 244, 0.14);
+  color: rgba(236, 244, 240, 0.92);
+  font: 500 14px/1.35 "Barlow", system-ui, sans-serif;
+  letter-spacing: 0.01em;
+  text-align: center;
+  pointer-events: none;
+  z-index: 6;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+#capture-prompt.hidden {
+  display: none;
+}
+
 /* Key hints */
 #hints {
   left: var(--pad);
