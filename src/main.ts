@@ -144,7 +144,7 @@ function main(): void {
     if (!u) return;
     queueWorldCmd(u.id, { k: 'tp', x, y });
     if (world) {
-      world.message = 'Warping';
+      world.message = 'Warping to that spot.';
       world.messageT = 1.4;
     }
   };
@@ -159,7 +159,7 @@ function main(): void {
     if (!u || !world) return;
     if (!u.godMode) {
       if (!consumeIcbmUse()) {
-        world.message = 'No ICBM uses';
+        world.message = "You're out of ICBM launches.";
         world.messageT = 1.8;
         return;
       }
@@ -179,31 +179,34 @@ function main(): void {
   cmdBar.onHelp = () => help.open();
   cmdBar.onDeposit = (text) => {
     const amount = parseCoinAmount(text);
-    if (amount === null) return { ok: false, message: 'Bad amount' };
+    if (amount === null) return { ok: false, message: "That coin amount isn't valid." };
     grantCoins(amount);
-    return { ok: true, message: 'Coins +' + amount };
+    return { ok: true, message: 'Added ' + amount + ' coins.' };
   };
   cmdBar.onMultiplier = (kind, text) => {
     const p = parseMultiplierText(text, kind);
-    if (p.kind !== 'value') return { ok: false, message: 'Bad value' };
+    if (p.kind !== 'value') return { ok: false, message: "That value isn't valid." };
     const u = world && getControlled(world);
-    if (!u) return { ok: false, message: 'No unit' };
+    if (!u) return { ok: false, message: 'You need a unit for that.' };
     queueWorldCmd(u.id, kind === 'speed' ? { k: 'speed', v: p.value } : { k: 'size', v: p.value });
-    return { ok: true, message: kind === 'speed' ? 'Speed set' : 'Size set' };
+    return { ok: true, message: kind === 'speed' ? 'Speed updated.' : 'Size updated.' };
   };
   cmdBar.onPromptSubmit = (mode, text) => {
     const u = world && getControlled(world);
-    if (!u) return { ok: false, message: 'No unit' };
+    if (!u) return { ok: false, message: 'You need a unit for that.' };
     if (mode === 'guns') {
       const n = parseGunsCount(text);
-      if (n === null) return { ok: false, message: '1-20 or reset' };
+      if (n === null) return { ok: false, message: 'Use a number from 1 to 20, or reset.' };
       queueWorldCmd(u.id, { k: 'guns', n });
-      return { ok: true, message: n ? n + ' guns' : 'Guns reset' };
+      return {
+        ok: true,
+        message: n ? 'Firing ' + n + ' rounds per salvo.' : 'Guns are back to the default salvo.',
+      };
     }
     const w = parseWeather(text);
-    if (!w) return { ok: false, message: 'calm, storm, or whirlpool' };
+    if (!w) return { ok: false, message: 'Use calm, storm, or whirlpool.' };
     queueWorldCmd(u.id, { k: 'weather', kind: w });
-    return { ok: true, message: 'Weather set' };
+    return { ok: true, message: 'Weather updated.' };
   };
   cmdBar.onCommand = (cmd, args) => {
     const u = world && getControlled(world);
@@ -220,19 +223,19 @@ function main(): void {
     if (action.kind === 'help') return { ok: true, message: '', prompt: 'help' };
     if (action.kind === 'prompt') return action.res;
     if (action.kind === 'openTp') {
-      if (!world) return { ok: false, message: 'No match' };
+      if (!world) return { ok: false, message: 'Start a match first.' };
       tpChart.open(world);
-      return { ok: true, message: 'Chart open' };
+      return { ok: true, message: 'Opened the warp map.' };
     }
     if (action.kind === 'openIcbm') {
-      if (!world || !u) return { ok: false, message: 'No match' };
+      if (!world || !u) return { ok: false, message: 'Start a match first.' };
       const save = loadCoins();
-      if (!u.godMode && save.icbmUses < 1) return { ok: false, message: 'Buy ICBMs in shop' };
+      if (!u.godMode && save.icbmUses < 1) return { ok: false, message: 'Buy ICBM packs in the shop first.' };
       icbmChart.open(world, save.icbmUses, !!u.godMode);
-      return { ok: true, message: 'Strike chart' };
+      return { ok: true, message: 'Opened the strike map.' };
     }
     if (action.kind === 'world') {
-      if (!u) return { ok: false, message: 'No unit' };
+      if (!u) return { ok: false, message: 'You need a unit for that.' };
       queueWorldCmd(u.id, action.cmd);
       return action.res;
     }
@@ -375,13 +378,13 @@ function main(): void {
       const u = getControlled(world);
       if (!u) return;
       assignGroup(groups, slot, u.id);
-      world.message = `Bound ${slot}: ${u.name}.`;
+      world.message = `Group ${slot} is now ${u.name}.`;
       world.messageT = 1.6;
       return;
     }
     const u = groupUnit(groups, slot, world);
     if (!u) {
-      world.message = `Group ${slot} empty.`;
+      world.message = `Group ${slot} is empty.`;
       world.messageT = 1.2;
       return;
     }
@@ -450,7 +453,7 @@ function main(): void {
         if (c && !c.paid) {
           c.paid = true;
           const coins = payChallenge(id);
-          w.message = 'Goal done +' + coins;
+          w.message = 'Goal complete. You earned ' + coins + ' coins.';
           w.messageT = 2.5;
         }
       }

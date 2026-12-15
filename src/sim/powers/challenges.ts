@@ -26,14 +26,14 @@ export interface ChallengeDef {
 }
 
 export const CHALLENGE_POOL: ChallengeDef[] = [
-  { id: 'gun3', kind: 'gunKills', text: 'Kill 3 units with guns', target: 3, coins: 250 },
-  { id: 'mis3', kind: 'missileKills', text: 'Kill 3 units with missiles', target: 3, coins: 250 },
+  { id: 'gun3', kind: 'gunKills', text: 'Destroy 3 units with guns', target: 3, coins: 250 },
+  { id: 'mis3', kind: 'missileKills', text: 'Destroy 3 units with missiles', target: 3, coins: 250 },
   { id: 'sup8', kind: 'supply', text: 'Pick up 8 supply drops', target: 8, coins: 150 },
-  { id: 'streak3', kind: 'streak', text: 'Reach a 3-kill streak', target: 3, coins: 250 },
-  { id: 'bossHurt', kind: 'bossDamage', text: 'Deal 200 damage to the boss', target: 200, coins: 300 },
-  { id: 'bossKill', kind: 'bossKill', text: 'Destroy the boss group', target: 1, coins: 400 },
+  { id: 'streak3', kind: 'streak', text: 'Get a 3-kill streak', target: 3, coins: 250 },
+  { id: 'bossHurt', kind: 'bossDamage', text: 'Deal 200 damage to the boss group', target: 200, coins: 300 },
+  { id: 'bossKill', kind: 'bossKill', text: 'Take out the boss group', target: 1, coins: 400 },
   { id: 'survive120', kind: 'survive', text: 'Stay in the fight for 2 minutes', target: 120, coins: 150, seconds: true },
-  { id: 'cap2', kind: 'capture', text: 'Take 2 islands', target: 2, coins: 200 },
+  { id: 'cap2', kind: 'capture', text: 'Capture 2 islands', target: 2, coins: 200 },
 ];
 
 const BY_ID = new Map(CHALLENGE_POOL.map((c) => [c.id, c]));

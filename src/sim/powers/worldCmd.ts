@@ -494,20 +494,20 @@ export function spawnBoss(world: WorldState, rng: Rng, near: UnitState): void {
   }
   world.boss = { unitIds: ids, alive: true, autoSpawned: world.boss?.autoSpawned ?? false };
   world.events.push({ type: 'boss', x: flag.x, y: flag.y, unitId: flag.id, faction: foe });
-  world.message = 'Hostile strike group on scope.';
+  world.message = 'A heavy strike group just entered the area.';
   world.messageT = 3.5;
 }
 
 export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, rng: Rng): CommandOutcome {
   const ship = world.units.find((u) => u.id === unitId && u.alive);
-  if (!ship) return { ok: false, message: 'No unit' };
+  if (!ship) return { ok: false, message: 'You need a unit for that.' };
   const afloat = ship.alive;
 
   switch (cmd.k) {
     case 'god':
       ship.godMode = cmd.on;
       if (cmd.on) ship.angel = false;
-      return { ok: true, message: cmd.on ? 'God mode on' : 'God mode off' };
+      return { ok: true, message: cmd.on ? 'God mode is on.' : 'God mode is off.' };
     case 'angel':
       ship.angel = cmd.on;
       if (cmd.on) {
@@ -520,7 +520,7 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         ship.maxHp = st.maxHp;
         ship.hp = Math.min(ship.hp, ship.maxHp);
       }
-      return { ok: true, message: cmd.on ? 'Angel on' : 'Angel off' };
+      return { ok: true, message: cmd.on ? 'Angel mode is on.' : 'Angel mode is off.' };
     case 'ghost':
       ship.ghost = cmd.on;
       // Leaving ghost while inland must re-seat the hull in open water.
@@ -531,16 +531,19 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         ship.x = spot.x;
         ship.y = spot.y;
       }
-      return { ok: true, message: cmd.on ? 'Ghost on' : 'Ghost off' };
+      return { ok: true, message: cmd.on ? 'Ghost mode is on.' : 'Ghost mode is off.' };
     case 'friendly':
       ship.friendly = cmd.on;
-      return { ok: true, message: cmd.on ? 'Friendly fire off' : 'Friendly fire on' };
+      return {
+        ok: true,
+        message: cmd.on ? 'Friendly fire is off.' : 'Friendly fire is on.',
+      };
     case 'autodrive':
       ship.autoDrive = cmd.on;
-      return { ok: true, message: cmd.on ? 'Autodrive on' : 'Autodrive off' };
+      return { ok: true, message: cmd.on ? 'Autodrive is on.' : 'Autodrive is off.' };
     case 'speed':
       ship.cmdSpeed = cmd.v;
-      return { ok: true, message: 'Speed ' + cmd.v + 'x' };
+      return { ok: true, message: 'Speed set to ' + cmd.v + 'x.' };
     case 'size': {
       ship.cmdSize = cmd.v;
       // Growing the hull can put the bow on the beach — re-seat in open water.
@@ -551,43 +554,43 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         ship.x = spot.x;
         ship.y = spot.y;
       }
-      return { ok: true, message: 'Size ' + cmd.v + 'x' };
+      return { ok: true, message: 'Size set to ' + cmd.v + 'x.' };
     }
     case 'tp': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       teleportUnit(world, ship, cmd.x, cmd.y);
-      return { ok: true, message: 'Warped' };
+      return { ok: true, message: 'Warped to that spot.' };
     }
     case 'tpLeader': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const lead = findLeaderFlagship(world, ship.id);
-      if (!lead) return { ok: false, message: 'No leader' };
-      if (lead.id === ship.id) return { ok: false, message: 'You hold the lead' };
+      if (!lead) return { ok: false, message: "Couldn't find a leader to warp near." };
+      if (lead.id === ship.id) return { ok: false, message: "You're already in the lead." };
       const a = lead.angle + Math.PI;
       teleportUnit(world, ship, lead.x + Math.cos(a) * 200, lead.y + Math.sin(a) * 200);
-      return { ok: true, message: 'Warped near ' + lead.name };
+      return { ok: true, message: 'Warped near ' + lead.name + '.' };
     }
     case 'tpHere': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const targets = world.units.filter((u) => u.id !== ship.id && u.alive && !u.isEscort);
-      if (!targets.length) return { ok: false, message: 'No units to pull' };
+      if (!targets.length) return { ok: false, message: 'There are no units to pull over.' };
       const spots = ringSpots(world, ship, targets);
       for (let i = 0; i < targets.length; i++) teleportUnit(world, targets[i]!, spots[i]!.x, spots[i]!.y);
-      return { ok: true, message: 'Pulled ' + targets.length + ' units' };
+      return { ok: true, message: 'Pulled ' + targets.length + ' units to you.' };
     }
     case 'tpHereNamed': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const target = findNamedUnit(world, ship.id, cmd.name);
-      if (!target) return { ok: false, message: 'No unit named ' + cmd.name };
+      if (!target) return { ok: false, message: "Couldn't find a unit named " + cmd.name + '.' };
       const spots = ringSpots(world, ship, [target]);
       teleportUnit(world, target, spots[0]!.x, spots[0]!.y);
-      return { ok: true, message: 'Pulled ' + target.name };
+      return { ok: true, message: 'Pulled ' + target.name + ' over to you.' };
     }
     case 'magnet':
       ship.cmdMagnet = cmd.on;
-      return { ok: true, message: cmd.on ? 'Magnet on' : 'Magnet off' };
+      return { ok: true, message: cmd.on ? 'Supply magnet is on.' : 'Supply magnet is off.' };
     case 'freeze': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       let n = 0;
       for (const u of world.units) {
         if (!u.alive || u.isEscort) continue;
@@ -596,52 +599,63 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         u.freezeTimer = FREEZE_SECONDS;
         n++;
       }
-      return { ok: true, message: n > 0 ? 'Freeze 10 s' : 'No enemies' };
+      return {
+        ok: true,
+        message: n > 0 ? 'Enemies are frozen for 10 seconds.' : 'No enemies to freeze.',
+      };
     }
     case 'fleet':
       ship.fleetOn = cmd.on;
       if (!cmd.on) world.escorts = world.escorts.filter((e) => e.ownerId !== ship.id);
-      return { ok: true, message: cmd.on ? 'Fleet on' : 'Fleet off' };
+      return { ok: true, message: cmd.on ? 'Your escort fleet is on.' : 'Your escort fleet is off.' };
     case 'weather': {
       world.weather = cmd.kind;
       world.whirlpools = cmd.kind === 'whirlpool' ? spawnWhirlpools(world, ship) : [];
       return {
         ok: true,
-        message: cmd.kind === 'calm' ? 'Seas calm' : cmd.kind === 'storm' ? 'Storm set' : 'Whirlpools up',
+        message:
+          cmd.kind === 'calm'
+            ? 'The seas are calm.'
+            : cmd.kind === 'storm'
+              ? 'A storm is rolling in.'
+              : 'Whirlpools are up.',
       };
     }
     case 'nuke': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const left = Math.max(0, ship.nukeReadyAt - world.time);
-      if (left > 0) return { ok: false, message: 'Nuke wait ' + Math.ceil(left) + 's' };
+      if (left > 0) return { ok: false, message: 'Nuke is ready in ' + Math.ceil(left) + 's.' };
       const n = launchNukeAll(world, ship);
-      if (!n) return { ok: false, message: 'No enemies' };
-      return { ok: true, message: 'Nuke out: ' + n };
+      if (!n) return { ok: false, message: 'No enemies in range.' };
+      return { ok: true, message: 'Nuke hit ' + n + ' targets.' };
     }
     case 'mines': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const left = Math.max(0, ship.mineReadyAt - world.time);
-      if (left > 0) return { ok: false, message: 'Mines wait ' + Math.ceil(left) + 's' };
+      if (left > 0) return { ok: false, message: 'Mines are ready in ' + Math.ceil(left) + 's.' };
       if (ship.branch !== 'sea' && ship.branch !== 'air') {
         /* tanks can still drop at feet */
       }
       const n = dropMines(world, ship, cmd.n);
-      return { ok: true, message: n ? 'Mines laid: ' + n : 'No clear water' };
+      return {
+        ok: true,
+        message: n ? 'Laid ' + n + ' mines.' : "Couldn't find clear water for mines.",
+      };
     }
     case 'minesClear': {
       const before = world.mines.length;
       world.mines = world.mines.filter((m) => m.ownerId !== ship.id);
       const n = before - world.mines.length;
-      return { ok: true, message: n ? 'Cleared ' + n : 'No mines' };
+      return { ok: true, message: n ? 'Cleared ' + n + ' mines.' : 'No mines to clear.' };
     }
     case 'swap':
     case 'swapNamed': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const left = Math.max(0, ship.swapReadyAt - world.time);
-      if (left > 0) return { ok: false, message: 'Swap wait ' + Math.ceil(left) + 's' };
+      if (left > 0) return { ok: false, message: 'Swap is ready in ' + Math.ceil(left) + 's.' };
       const target =
         cmd.k === 'swapNamed' ? findNamedUnit(world, ship.id, cmd.name) : findSwapTarget(world, ship);
-      if (!target) return { ok: false, message: 'No unit to swap' };
+      if (!target) return { ok: false, message: 'No unit nearby to swap with.' };
       const ax = ship.x;
       const ay = ship.y;
       const bx = target.x;
@@ -649,10 +663,10 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
       teleportUnit(world, ship, bx, by, true);
       teleportUnit(world, target, ax, ay, true);
       ship.swapReadyAt = world.time + SWAP_COOLDOWN;
-      return { ok: true, message: 'Swapped with ' + target.name };
+      return { ok: true, message: 'Swapped places with ' + target.name + '.' };
     }
     case 'wind': {
-      if (!WIND_CHOICES.includes(cmd.w as WindChoice)) return { ok: false, message: 'Unknown wind' };
+      if (!WIND_CHOICES.includes(cmd.w as WindChoice)) return { ok: false, message: "That wind setting isn't valid." };
       const w = world.wind;
       const choice = cmd.w as WindChoice;
       if (choice === 'flip') {
@@ -669,32 +683,32 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         w.fast = 6;
       }
       if (choice !== 'calm' && choice !== 'gale') w.shiftTimer = 75;
-      return { ok: true, message: 'Wind set' };
+      return { ok: true, message: 'Wind updated.' };
     }
     case 'guns': {
       if (cmd.n <= 0) {
         ship.gunsOverride = 0;
-        return { ok: true, message: 'Guns reset' };
+        return { ok: true, message: 'Guns are back to the default salvo.' };
       }
       ship.gunsOverride = Math.max(1, Math.min(20, cmd.n));
-      return { ok: true, message: ship.gunsOverride + ' per salvo' };
+      return { ok: true, message: 'Firing ' + ship.gunsOverride + ' rounds per salvo.' };
     }
     case 'boss': {
       if (!cmd.on) {
         return dismissBoss(world)
-          ? { ok: true, message: 'Boss clear' }
-          : { ok: false, message: 'No boss' };
+          ? { ok: true, message: 'Boss group cleared.' }
+          : { ok: false, message: 'There is no boss group out.' };
       }
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       spawnBoss(world, rng, ship);
-      return { ok: true, message: 'Boss inbound' };
+      return { ok: true, message: 'Boss group is on the way.' };
     }
     case 'icbm': {
-      if (!afloat) return { ok: false, message: 'No unit' };
+      if (!afloat) return { ok: false, message: 'You need a unit for that.' };
       const target = world.units.find((u) => u.id === cmd.targetId && u.alive);
-      if (!target) return { ok: false, message: 'No lock' };
-      if (sparedByOwner(world, ship.id, target)) return { ok: false, message: 'Target spared' };
-      if (target.faction === ship.faction && ship.friendly) return { ok: false, message: 'Friendly' };
+      if (!target) return { ok: false, message: 'No valid lock.' };
+      if (sparedByOwner(world, ship.id, target)) return { ok: false, message: 'That target is spared.' };
+      if (target.faction === ship.faction && ship.friendly) return { ok: false, message: "That's a friendly." };
       world.projectiles.push({
         id: world.nextId++,
         ownerId: ship.id,
@@ -724,7 +738,7 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         scale: 1,
         faction: ship.faction,
       });
-      return { ok: true, message: 'ICBM away' };
+      return { ok: true, message: 'ICBM launched.' };
     }
   }
 }

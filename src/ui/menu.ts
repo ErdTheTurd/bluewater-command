@@ -27,7 +27,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       <div class="m-title">
         <h1>Bluewater<span>Command</span></h1>
         <div class="m-rule"></div>
-        <p class="m-lede">22 islands. Ships, jets, tanks. Hold 14.</p>
+        <p class="m-lede">Twenty-two islands, with ships, jets, and tanks in the mix. Hold fourteen to win.</p>
       </div>
       <div class="m-specs">
         <div><b>22</b><small>Islands</small></div>
@@ -46,7 +46,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
           )
           .join('')}
       </div>
-      <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Plotting chart</span><i class="prog" id="start-prog"></i></button>
+      <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Loading map</span><i class="prog" id="start-prog"></i></button>
       <div class="m-tools">
         <button type="button" class="btn" id="btn-shop">Shop</button>
         <button type="button" class="btn menu-cmd-btn" id="btn-menu-cmd">/</button>
@@ -101,12 +101,12 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       if (f >= 1) {
         ready = true;
         start.disabled = false;
-        label.textContent = 'Cast off';
+        label.textContent = 'Start match';
         prog.style.width = '0';
       } else {
         ready = false;
         start.disabled = true;
-        label.textContent = `Plotting chart ${Math.round(f * 100)}%`;
+        label.textContent = `Loading map ${Math.round(f * 100)}%`;
         prog.style.width = `${f * 100}%`;
       }
     },
