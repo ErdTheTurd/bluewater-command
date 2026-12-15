@@ -1,10 +1,38 @@
 import { CAPTURE_RANGE, NEUTRAL_OWNER } from './constants';
-import { enemySoldiersOnTerritory, reseatGarrison } from './garrison';
+import { reseatGarrison } from './garrison';
 import { isLandKind, nearestShore, pointInTerritory } from './map';
 import { polyCentroid } from './math';
 import type { Rng } from './rng';
-import type { FactionId, WorldState } from './types';
+import type { FactionId, UnitState, WorldState } from './types';
 import { wrapDist } from './wrap';
+
+/** One-pass map of living soldiers keyed by homeTerritory. */
+function soldiersByHome(world: WorldState): Map<number, UnitState[]> {
+  const map = new Map<number, UnitState[]>();
+  for (const u of world.units) {
+    if (!u.alive || u.kind !== 'soldier' || u.homeTerritory < 0) continue;
+    let list = map.get(u.homeTerritory);
+    if (!list) {
+      list = [];
+      map.set(u.homeTerritory, list);
+    }
+    list.push(u);
+  }
+  return map;
+}
+
+function hasEnemySoldier(
+  byHome: Map<number, UnitState[]>,
+  tid: number,
+  faction: FactionId,
+): boolean {
+  const list = byHome.get(tid);
+  if (!list) return false;
+  for (const u of list) {
+    if (u.faction !== faction) return true;
+  }
+  return false;
+}
 
 /** True when a living unit of `faction` is on the island or just off its shore. */
 export function factionNearTerritory(
@@ -38,12 +66,21 @@ export function canCaptureTerritory(
   world: WorldState,
   tid: number,
   faction: FactionId,
+  byHome?: Map<number, UnitState[]>,
 ): boolean {
   const t = world.territories[tid];
   if (!t || !isLandKind(t.kind)) return false;
   const owner = world.ownership[tid]!;
   if (owner === faction) return false;
-  if (enemySoldiersOnTerritory(world, tid, faction).length > 0) return false;
+  if (byHome) {
+    if (hasEnemySoldier(byHome, tid, faction)) return false;
+  } else {
+    for (const u of world.units) {
+      if (!u.alive || u.kind !== 'soldier') continue;
+      if (u.homeTerritory !== tid) continue;
+      if (u.faction !== faction) return false;
+    }
+  }
   return factionNearTerritory(world, tid, faction);
 }
 
@@ -53,17 +90,31 @@ export function findCaptureTarget(
   faction: FactionId,
   preferX?: number,
   preferY?: number,
+  byHome?: Map<number, UnitState[]>,
 ): number {
+  const index = byHome ?? soldiersByHome(world);
+  // Candidate islands: only those near a living non-soldier of this faction.
+  const near = new Set<number>();
+  for (const u of world.units) {
+    if (!u.alive || u.faction !== faction || u.kind === 'soldier') continue;
+    for (const t of world.territories) {
+      if (!isLandKind(t.kind)) continue;
+      if (world.ownership[t.id] === faction) continue;
+      if (wrapDist(u.x, u.y, t.depot.x, t.depot.y) > CAPTURE_RANGE * 3.5) continue;
+      near.add(t.id);
+    }
+  }
   let best = -1;
   let bestD = Infinity;
-  for (const t of world.territories) {
-    if (!canCaptureTerritory(world, t.id, faction)) continue;
-    if (preferX === undefined || preferY === undefined) return t.id;
+  for (const tid of near) {
+    if (!canCaptureTerritory(world, tid, faction, index)) continue;
+    if (preferX === undefined || preferY === undefined) return tid;
+    const t = world.territories[tid]!;
     const c = polyCentroid(t.poly);
     const d = wrapDist(preferX, preferY, c.x, c.y);
     if (d < bestD) {
       bestD = d;
-      best = t.id;
+      best = tid;
     }
   }
   return best;
@@ -112,7 +163,35 @@ export function applyCapture(
 
 /** Refresh the on-screen capture prompt for the local player. */
 export function updateCapturePrompt(world: WorldState): void {
+  // UI only needs ~10 Hz; still revalidate a live prompt every tick.
+  if (world.tick % 6 !== 0 && world.capturePromptId >= 0) {
+    if (canCaptureTerritory(world, world.capturePromptId, world.playerFaction)) return;
+    world.capturePromptId = -1;
+  }
+  if (world.tick % 6 !== 0) return;
   const u = world.units.find((x) => x.id === world.controlId && x.alive);
-  const tid = findCaptureTarget(world, world.playerFaction, u?.x, u?.y);
-  world.capturePromptId = tid;
+  // Only consider islands near the controlled unit instead of every land zone.
+  if (u) {
+    const byHome = soldiersByHome(world);
+    let best = -1;
+    let bestD = Infinity;
+    for (const t of world.territories) {
+      if (!isLandKind(t.kind)) continue;
+      const d = wrapDist(u.x, u.y, t.depot.x, t.depot.y);
+      if (d > CAPTURE_RANGE * 4) continue;
+      if (!canCaptureTerritory(world, t.id, world.playerFaction, byHome)) continue;
+      if (d < bestD) {
+        bestD = d;
+        best = t.id;
+      }
+    }
+    world.capturePromptId = best;
+    return;
+  }
+  world.capturePromptId = findCaptureTarget(world, world.playerFaction);
+}
+
+/** Shared soldier index for territory tick (AI capture + prompt). */
+export function buildSoldierHomeIndex(world: WorldState): Map<number, UnitState[]> {
+  return soldiersByHome(world);
 }

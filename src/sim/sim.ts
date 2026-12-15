@@ -175,7 +175,7 @@ export function createWorld(
     winner: null,
     incomeTimer: INCOME_INTERVAL * 0.5,
     message:
-      'The match has started. Clear the soldiers on an island, then hold Shift+C to claim it.',
+      'The match has started. Clear the soldiers on an island, then press Shift+C to claim it.',
     messageT: 4.5,
     weather: 'calm',
     wind: {
@@ -607,6 +607,9 @@ export function stepWorld(
       skip.add(remote.controlId);
     }
   }
+
+  // Rebuild before AI so nearestEnemy / soldier scans use the hash, not O(n²).
+  getSpatialHash().rebuild(world.units);
 
   tickAi(
     world,

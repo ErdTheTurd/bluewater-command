@@ -5,7 +5,12 @@ import {
   NEUTRAL_OWNER,
   UNIT_STATS,
 } from './constants';
-import { findCaptureTarget, updateCapturePrompt } from './capture';
+import {
+  applyCapture,
+  buildSoldierHomeIndex,
+  findCaptureTarget,
+  updateCapturePrompt,
+} from './capture';
 import { tickGarrisonGrowth } from './garrison';
 import { maybeAiLandworks } from './landworks';
 import { dist, polyCentroid } from './math';
@@ -13,57 +18,64 @@ import { isLandKind, pointInTerritory } from './map';
 import type { FactionId, OwnerId, UnitKind, WorldState } from './types';
 import { createUnit, findSpawn } from './units';
 import type { Rng } from './rng';
-import { applyCapture } from './capture';
 
 export function tickTerritory(world: WorldState, rng: Rng): void {
   // Land conquest is now garrison-clear + explicit capture (player key / AI).
-  // Keep soft sea-zone control by ship presence.
-  for (const t of world.territories) {
-    if (t.kind !== 'sea') continue;
-    const counts = new Map<FactionId, number>();
-    for (const u of world.units) {
-      if (!u.alive || u.branch !== 'sea') continue;
-      if (!pointInTerritory(t, u.x, u.y)) continue;
-      counts.set(u.faction, (counts.get(u.faction) ?? 0) + 1);
-    }
-    let best: FactionId | null = null;
-    let bestN = 0;
-    for (const [f, n] of counts) {
-      if (n > bestN) {
-        bestN = n;
-        best = f;
+  // Soft sea-zone control by ship presence — run at ~7.5 Hz, scaled progress.
+  if (world.tick % 8 === 0) {
+    const seaStep = DT * 8;
+    for (const t of world.territories) {
+      if (t.kind !== 'sea') continue;
+      const counts = new Map<FactionId, number>();
+      for (const u of world.units) {
+        if (!u.alive || u.branch !== 'sea') continue;
+        if (!pointInTerritory(t, u.x, u.y)) continue;
+        counts.set(u.faction, (counts.get(u.faction) ?? 0) + 1);
       }
-    }
-    if (best !== null && bestN >= 1 && best !== world.ownership[t.id]) {
-      let cap = world.captures.find((c) => c.territoryId === t.id);
-      if (!cap) {
-        cap = { territoryId: t.id, byFaction: best, progress: 0 };
-        world.captures.push(cap);
+      let best: FactionId | null = null;
+      let bestN = 0;
+      for (const [f, n] of counts) {
+        if (n > bestN) {
+          bestN = n;
+          best = f;
+        }
       }
-      if (cap.byFaction !== best) {
-        cap.byFaction = best;
-        cap.progress = 0;
-      }
-      cap.progress += DT * 0.35 * bestN;
-      if (cap.progress >= 1) {
-        world.ownership[t.id] = best;
-        cap.progress = 0;
-        world.events.push({
-          type: 'capture',
-          x: t.depot.x,
-          y: t.depot.y,
-          faction: best,
-          territoryId: t.id,
-        });
+      if (best !== null && bestN >= 1 && best !== world.ownership[t.id]) {
+        let cap = world.captures.find((c) => c.territoryId === t.id);
+        if (!cap) {
+          cap = { territoryId: t.id, byFaction: best, progress: 0 };
+          world.captures.push(cap);
+        }
+        if (cap.byFaction !== best) {
+          cap.byFaction = best;
+          cap.progress = 0;
+        }
+        cap.progress += seaStep * 0.35 * bestN;
+        if (cap.progress >= 1) {
+          world.ownership[t.id] = best;
+          cap.progress = 0;
+          world.events.push({
+            type: 'capture',
+            x: t.depot.x,
+            y: t.depot.y,
+            faction: best,
+            territoryId: t.id,
+          });
+        }
       }
     }
   }
 
-  // AI auto-captures when the same rules as the player are met.
+  // One soldier index for AI capture checks this tick.
+  const byHome = buildSoldierHomeIndex(world);
+  // Stagger AI capture evaluation across ticks so five factions are not all
+  // walking every land territory every frame.
   for (const f of world.factions) {
     if (!f.alive || f.isPlayer) continue;
-    const tid = findCaptureTarget(world, f.id);
-    if (tid >= 0) applyCapture(world, rng, tid, f.id);
+    if ((world.tick + f.id) % 4 === 0) {
+      const tid = findCaptureTarget(world, f.id, undefined, undefined, byHome);
+      if (tid >= 0) applyCapture(world, rng, tid, f.id);
+    }
     maybeAiLandworks(world, rng, f.id);
   }
 

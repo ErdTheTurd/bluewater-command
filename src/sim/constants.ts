@@ -43,10 +43,10 @@ export const NEUTRAL_ISLAND_MIN = 8;
 export const NEUTRAL_ISLAND_MAX = 12;
 
 /** Garrison infantry caps. */
-export const GARRISON_CAP = 12;
-export const GARRISON_START_OWNED = 5;
-export const GARRISON_START_NEUTRAL = 3;
-export const GARRISON_AFTER_CAPTURE = 4;
+export const GARRISON_CAP = 10;
+export const GARRISON_START_OWNED = 3;
+export const GARRISON_START_NEUTRAL = 2;
+export const GARRISON_AFTER_CAPTURE = 3;
 /** Seconds between friendly garrison growth ticks on an owned island. */
 export const GARRISON_GROW_INTERVAL = 18;
 
