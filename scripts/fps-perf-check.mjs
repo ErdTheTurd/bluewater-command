@@ -33,7 +33,13 @@ await new Promise((resolve, reject) => {
   const t = setTimeout(() => reject(new Error('preview timeout')), 60000);
   const onData = (d) => {
     const s = d.toString();
-    if (s.includes('Local:') || s.includes(String(PORT))) {
+    if (/Port .+ is already in use/i.test(s) || /EADDRINUSE/i.test(s)) {
+      clearTimeout(t);
+      reject(new Error(s.trim()));
+      return;
+    }
+    // Vite prints "Local: http://127.0.0.1:PORT/" on successful bind.
+    if (s.includes('Local:')) {
       clearTimeout(t);
       resolve();
     }

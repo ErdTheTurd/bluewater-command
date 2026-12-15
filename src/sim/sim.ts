@@ -597,6 +597,9 @@ export function stepWorld(
     applyWorldCmd(world, c.unitId, c.cmd, rng);
   }
 
+  // Rebuild after world cmds and before human fire so tryFire / nearestEnemy see new units.
+  getSpatialHash().rebuild(world.units);
+
   const skip = new Set<number>();
   world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd);
   skip.add(world.controlId);
@@ -607,9 +610,6 @@ export function stepWorld(
       skip.add(remote.controlId);
     }
   }
-
-  // Rebuild before AI so nearestEnemy / soldier scans use the hash, not O(n²).
-  getSpatialHash().rebuild(world.units);
 
   tickAi(
     world,

@@ -1,10 +1,15 @@
 import { CAPTURE_RANGE, NEUTRAL_OWNER } from './constants';
 import { reseatGarrison } from './garrison';
-import { isLandKind, nearestShore, pointInTerritory } from './map';
+import { isLandKind, nearestShore, nearLandBBox, pointInTerritory } from './map';
 import { polyCentroid } from './math';
 import type { Rng } from './rng';
-import type { FactionId, UnitState, WorldState } from './types';
+import type { FactionId, TerritoryDef, UnitState, WorldState } from './types';
 import { wrapDist } from './wrap';
+
+/** Conservative prefilter: keep every unit that factionNearTerritory could accept. */
+function nearCaptureIsland(t: TerritoryDef, x: number, y: number): boolean {
+  return nearLandBBox(t, x, y, CAPTURE_RANGE * 1.35);
+}
 
 /** One-pass map of living soldiers keyed by homeTerritory. */
 function soldiersByHome(world: WorldState): Map<number, UnitState[]> {
@@ -93,14 +98,14 @@ export function findCaptureTarget(
   byHome?: Map<number, UnitState[]>,
 ): number {
   const index = byHome ?? soldiersByHome(world);
-  // Candidate islands: only those near a living non-soldier of this faction.
+  // Candidate islands: any land a friendly non-soldier could be claiming (bbox, not depot).
   const near = new Set<number>();
   for (const u of world.units) {
     if (!u.alive || u.faction !== faction || u.kind === 'soldier') continue;
     for (const t of world.territories) {
       if (!isLandKind(t.kind)) continue;
       if (world.ownership[t.id] === faction) continue;
-      if (wrapDist(u.x, u.y, t.depot.x, t.depot.y) > CAPTURE_RANGE * 3.5) continue;
+      if (!nearCaptureIsland(t, u.x, u.y)) continue;
       near.add(t.id);
     }
   }
@@ -170,25 +175,13 @@ export function updateCapturePrompt(world: WorldState): void {
   }
   if (world.tick % 6 !== 0) return;
   const u = world.units.find((x) => x.id === world.controlId && x.alive);
-  // Only consider islands near the controlled unit instead of every land zone.
-  if (u) {
-    const byHome = soldiersByHome(world);
-    let best = -1;
-    let bestD = Infinity;
-    for (const t of world.territories) {
-      if (!isLandKind(t.kind)) continue;
-      const d = wrapDist(u.x, u.y, t.depot.x, t.depot.y);
-      if (d > CAPTURE_RANGE * 4) continue;
-      if (!canCaptureTerritory(world, t.id, world.playerFaction, byHome)) continue;
-      if (d < bestD) {
-        bestD = d;
-        best = t.id;
-      }
-    }
-    world.capturePromptId = best;
-    return;
-  }
-  world.capturePromptId = findCaptureTarget(world, world.playerFaction);
+  // Controlled unit ranks eligible islands; other friendlies still establish candidates.
+  world.capturePromptId = findCaptureTarget(
+    world,
+    world.playerFaction,
+    u?.x,
+    u?.y,
+  );
 }
 
 /** Shared soldier index for territory tick (AI capture + prompt). */

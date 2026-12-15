@@ -341,11 +341,14 @@ export function applyNewIsland(
 export function maybeAiLandworks(world: WorldState, rng: Rng, faction: FactionId): void {
   const f = world.factions[faction];
   if (!f || !f.alive || f.isPlayer) return;
-  // Once every ~12s per faction (staggered), then a modest chance — not 8%/tick.
-  const beat = Math.floor(world.time / 12);
-  const prev = Math.floor((world.time - DT) / 12);
+  // Once every ~12s per faction, phase-staggered so they do not all fire together.
+  const period = 12;
+  const nF = Math.max(1, world.factions.length);
+  const phase = ((faction % nF) * period) / nF;
+  const t0 = world.time - phase;
+  const beat = Math.floor(t0 / period);
+  const prev = Math.floor((t0 - DT) / period);
   if (beat === prev) return;
-  if ((faction + beat) % Math.max(2, world.factions.length) !== 0) return;
   if (!rng.chance(0.22)) return;
   if (f.treasury < GROW_TREASURY_COST + 40) return;
 

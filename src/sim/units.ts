@@ -359,7 +359,10 @@ export function tryFire(
     let best: UnitState | null = null;
     const lockRange = (stats.homingRange || stats.fireRange) * (jetSeek && !shopSeek ? 1.15 : 1);
     let bestD = lockRange;
-    getSpatialHash().queryRadius(u.x, u.y, lockRange, enemyScratch);
+    // Jet prefer weights go as low as 0.75 for ships — widen the raw query so
+    // weighted acceptance still sees those candidates.
+    const queryR = jetSeek && !shopSeek ? lockRange / 0.75 : lockRange;
+    getSpatialHash().queryRadius(u.x, u.y, queryR, enemyScratch);
     for (const o of enemyScratch) {
       if (!o.alive || o.isEscort) continue;
       if (sparedByOwner(world, u.id, o)) continue;

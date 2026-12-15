@@ -416,10 +416,13 @@ export function tickAi(
     if (skipUnitIds?.has(u.id)) continue;
     const f = world.factions[u.faction];
     if (!f || !f.alive) continue;
-    // Garrison infantry: full AI+move on a staggered cadence; damp on off ticks.
+    // Stagger target acquisition for garrison infantry; still apply motion/reload every tick.
     if (u.kind === 'soldier' && (world.tick + u.id) % 6 !== 0) {
-      u.vx *= 0.82;
-      u.vy *= 0.82;
+      const coast = emptyCommand(u.id);
+      coast.aimX = u.x + Math.cos(u.turret) * 60;
+      coast.aimY = u.y + Math.sin(u.turret) * 60;
+      coast.throttle = Math.hypot(u.vx, u.vy) > 8 ? 0.15 : 0;
+      applyCmd(u, coast);
       continue;
     }
     // Friendly AI for player's other units + rival AI

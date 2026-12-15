@@ -202,7 +202,7 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   }
 
   if (!icons) drawHealthBars(ctx, world, view, zoom, controlled);
-  if (opts.chrome && controlled && !icons && controlled.kind !== 'soldier') {
+  if (opts.chrome && controlled && !icons) {
     drawSelection(ctx, controlled, opts.aim ?? null, zoom, time);
   }
 
