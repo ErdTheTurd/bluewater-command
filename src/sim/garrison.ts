@@ -99,7 +99,7 @@ export function seedStartingGarrisons(world: WorldState, rng: Rng): void {
       owner === NEUTRAL_OWNER
         ? GARRISON_START_NEUTRAL
         : GARRISON_START_OWNED + (t.kind === 'port' || t.kind === 'airbase' ? 1 : 0);
-    const jitter = rng.int(0, 2);
+    const jitter = rng.int(0, 1);
     spawnGarrison(world, rng, t.id, owner, base + jitter);
   }
 }
@@ -126,6 +126,14 @@ export function tickGarrisonGrowth(world: WorldState, rng: Rng): void {
   const prev = Math.floor((world.time - DT) / GARRISON_GROW_INTERVAL);
   if (slot === prev) return;
 
+  // One pass over friendly soldiers for counts (keyed by homeTerritory).
+  const counts = new Map<number, number>();
+  for (const u of world.units) {
+    if (!u.alive || u.kind !== 'soldier' || u.homeTerritory < 0) continue;
+    const owner = world.ownership[u.homeTerritory];
+    if (owner === undefined || owner === NEUTRAL_OWNER || u.faction !== owner) continue;
+    counts.set(u.homeTerritory, (counts.get(u.homeTerritory) ?? 0) + 1);
+  }
   for (const t of world.territories) {
     if (!isLandKind(t.kind)) continue;
     const owner = world.ownership[t.id]!;
@@ -134,7 +142,7 @@ export function tickGarrisonGrowth(world: WorldState, rng: Rng): void {
     if ((t.id + slot) % Math.max(3, Math.min(9, world.territories.length % 11 || 3)) !== 0) {
       continue;
     }
-    const n = soldiersOnTerritory(world, t.id).filter((u) => u.faction === owner).length;
+    const n = counts.get(t.id) ?? 0;
     if (n >= GARRISON_CAP) continue;
     // Skip growth while enemies occupy the island.
     const hostiles = world.units.some(
