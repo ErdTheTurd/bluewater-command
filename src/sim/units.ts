@@ -7,14 +7,18 @@ import {
   UNIT_STATS,
 } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
-import { clampToMap, landAt, nearestShore } from './map';
+import { clampToMap, landAt, landNear, nearestShore } from './map';
 import { getSpatialHash } from './spatial';
 import { wrapBearing, wrapDelta, wrapPos } from './wrap';
-import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
+import type { FactionId, TerritoryDef, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
 import { fireEscortVolley } from './powers/escorts';
 import { sparedByOwner } from './powers/spare';
 import { effectiveStats } from './powers/stats';
+
+/** Scratch lists reused across terrain / spatial queries (sim is single-threaded). */
+const landScratch: TerritoryDef[] = [];
+const unitScratch: UnitState[] = [];
 
 export function createUnit(
   world: WorldState,
@@ -109,6 +113,8 @@ function resolveSeaUnit(world: WorldState, u: UnitState, margin: number): void {
   const sa = Math.sin(u.angle);
   // Center + bow/stern so long hulls cannot pivot onto the beach.
   const span = stats.length * scale * 0.38;
+  // Only test islands whose bbox reaches the hull (+ iteration slack).
+  const pad = margin + span + 24;
 
   for (let iter = 0; iter < 5; iter++) {
     const pts = [
@@ -122,8 +128,8 @@ function resolveSeaUnit(world: WorldState, u: UnitState, margin: number): void {
     let ny = 0;
     let hits = 0;
     for (const p of pts) {
-      for (const t of world.territories) {
-        if (t.kind === 'sea') continue;
+      const near = landNear(world.territories, p.x, p.y, pad, landScratch);
+      for (const t of near) {
         const shore = nearestShore(t.poly, p.x, p.y);
         const need = shore.inside ? shore.depth + margin : margin - shore.depth;
         if (need <= 0.05) continue;
@@ -469,10 +475,12 @@ export function nearestEnemy(
   u: UnitState,
   maxRange = 800,
 ): UnitState | null {
+  // Linear scan keeps AI target order deterministic across hosts; unit counts
+  // stay modest (~100) so this is cheap next to terrain work.
   let best: UnitState | null = null;
   let bestD = maxRange;
   for (const o of world.units) {
-    if (!o.alive || o.faction === u.faction || o.ghost || o.isEscort) continue;
+    if (!o.alive || o.id === u.id || o.faction === u.faction || o.ghost || o.isEscort) continue;
     const d = dist(u.x, u.y, o.x, o.y);
     if (d < bestD) {
       bestD = d;
@@ -486,8 +494,9 @@ export function nearestEnemy(
 /** Distance to the nearest shoreline; negative when the point is inland. */
 export function shoreClearance(world: WorldState, x: number, y: number): number {
   let best = Infinity;
-  for (const t of world.territories) {
-    if (t.kind === 'sea') continue;
+  // Progressive bbox cull: once we have a candidate, skip farther islands.
+  const near = landNear(world.territories, x, y, 2400, landScratch);
+  for (const t of near) {
     const shore = nearestShore(t.poly, x, y);
     if (shore.inside) return -shore.depth;
     if (shore.depth < best) best = shore.depth;
@@ -544,15 +553,15 @@ export function findSpawn(
 export function separateUnits(world: WorldState): void {
   const hash = getSpatialHash();
   hash.rebuild(world.units);
-  const seen = new Set<string>();
-  const nearby: UnitState[] = [];
+  // Pair keys as a*N+b — ids stay well below 1e5 in a match.
+  const seen = new Set<number>();
   for (const a of world.units) {
     if (!a.alive || a.ghost || a.sinkTimer > 0) continue;
     const ra = UNIT_STATS[a.kind].radius * (a.cmdSize || 1);
-    hash.queryRadius(a.x, a.y, ra * 3 + 40, nearby);
-    for (const b of nearby) {
+    hash.queryRadius(a.x, a.y, ra * 3 + 40, unitScratch);
+    for (const b of unitScratch) {
       if (b.id <= a.id || b.ghost || b.sinkTimer > 0 || b.branch !== a.branch) continue;
-      const pair = a.id + ':' + b.id;
+      const pair = a.id * 100000 + b.id;
       if (seen.has(pair)) continue;
       seen.add(pair);
       const minD = (ra + UNIT_STATS[b.kind].radius * (b.cmdSize || 1)) * (a.branch === 'air' ? 0.9 : 0.82);

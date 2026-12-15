@@ -1,6 +1,6 @@
 import { MAP_H, MAP_W } from '../sim/constants';
 import type { TerritoryDef, Vec2 } from '../sim/types';
-import { clearings } from './facilities';
+import { bakeFacilities, clearings } from './facilities';
 import { edt, fbm, hash2, pnoise, smoothstep } from './noise';
 
 export interface IslandArt {
@@ -12,6 +12,8 @@ export interface IslandArt {
   w: number;
   h: number;
   canvas: HTMLCanvasElement;
+  /** Pre-baked port / airbase / depot art (no flag); world-aligned with `canvas`. */
+  facilities: HTMLCanvasElement | null;
 }
 
 export interface Terrain {
@@ -164,7 +166,8 @@ function mixc(a: RGB, b: RGB, t: number, out: RGB): void {
 }
 
 function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
-  const pad = 8;
+  // Pad past pier tips / runway ends so facility bakes aren't clipped at the AABB.
+  const pad = 56;
   const x0 = Math.floor(t.bbox.x0) - pad;
   const y0 = Math.floor(t.bbox.y0) - pad;
   const w = Math.ceil(t.bbox.x1 - x0) + pad;
@@ -258,10 +261,18 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
       mixc(col, SAND_WET, wet * 0.7, col);
 
       const o = i * 4;
-      px[o] = col[0] * shade;
-      px[o + 1] = col[1] * shade;
-      px[o + 2] = col[2] * shade;
-      px[o + 3] = 255;
+      if (outside[i]) {
+        // Transparent outside the coast — blits must never show the AABB as sand.
+        px[o] = 0;
+        px[o + 1] = 0;
+        px[o + 2] = 0;
+        px[o + 3] = 0;
+      } else {
+        px[o] = col[0] * shade;
+        px[o + 1] = col[1] * shade;
+        px[o + 2] = col[2] * shade;
+        px[o + 3] = 255;
+      }
     }
   }
   cx.putImageData(img, 0, 0);
@@ -317,7 +328,9 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
     cx.fill();
   }
 
-  return { t, path, x0, y0, w, h, canvas: c };
+  const art: IslandArt = { t, path, x0, y0, w, h, canvas: c, facilities: null };
+  art.facilities = bakeFacilities(art, RES);
+  return art;
 }
 
 /* --------------------------------------------------------------- waves ---- */

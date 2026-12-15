@@ -381,6 +381,36 @@ function drawDepot(ctx: CanvasRenderingContext2D, t: TerritoryDef): void {
   drawAaNest(ctx, t.depot.x + 50, t.depot.y + 30, 0.9);
 }
 
+/** Bake static facility geometry into an island-aligned canvas (no flag). */
+export function bakeFacilities(
+  a: { t: TerritoryDef; x0: number; y0: number; w: number; h: number; canvas: HTMLCanvasElement },
+  res: number,
+): HTMLCanvasElement | null {
+  if (a.t.kind === 'sea') return null;
+  const c = document.createElement('canvas');
+  c.width = a.canvas.width;
+  c.height = a.canvas.height;
+  const ctx = c.getContext('2d')!;
+  ctx.setTransform(res, 0, 0, res, -a.x0 * res, -a.y0 * res);
+  if (a.t.kind === 'port') drawPort(ctx, a.t, 0);
+  else if (a.t.kind === 'airbase') drawAirbase(ctx, a.t);
+  else if (a.t.kind === 'land') drawDepot(ctx, a.t);
+  return c;
+}
+
+export function drawOwnerFlag(
+  ctx: CanvasRenderingContext2D,
+  t: TerritoryDef,
+  owner: string,
+  zoom: number,
+): void {
+  if (t.kind === 'sea') return;
+  const flagScale = Math.max(1, 0.55 / Math.max(zoom, 0.12));
+  const fx = t.kind === 'airbase' ? t.depot.x + Math.cos(t.axis + Math.PI / 2) * 26 : t.depot.x;
+  const fy = t.kind === 'airbase' ? t.depot.y + Math.sin(t.axis + Math.PI / 2) * 26 : t.depot.y;
+  drawFlag(ctx, fx, fy, owner, Math.min(flagScale, 3.4));
+}
+
 export function drawFacility(
   ctx: CanvasRenderingContext2D,
   t: TerritoryDef,
@@ -391,9 +421,5 @@ export function drawFacility(
   if (t.kind === 'port') drawPort(ctx, t, time);
   else if (t.kind === 'airbase') drawAirbase(ctx, t);
   else if (t.kind === 'land') drawDepot(ctx, t);
-  if (t.kind === 'sea') return;
-  const flagScale = Math.max(1, 0.55 / Math.max(zoom, 0.12));
-  const fx = t.kind === 'airbase' ? t.depot.x + Math.cos(t.axis + Math.PI / 2) * 26 : t.depot.x;
-  const fy = t.kind === 'airbase' ? t.depot.y + Math.sin(t.axis + Math.PI / 2) * 26 : t.depot.y;
-  drawFlag(ctx, fx, fy, owner, Math.min(flagScale, 3.4));
+  drawOwnerFlag(ctx, t, owner, zoom);
 }

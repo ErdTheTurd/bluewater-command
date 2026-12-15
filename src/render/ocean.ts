@@ -1,5 +1,5 @@
 import { MAP_H, MAP_W } from '../sim/constants';
-import { wrapDrawOffsets } from '../sim/wrap';
+import { WRAP_IMAGE_OFFSETS, wrapDrawOffsets } from '../sim/wrap';
 import { hash2 } from './noise';
 import type { IslandArt, Terrain } from './terrain';
 
@@ -35,18 +35,7 @@ export function drawOcean(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  const tiles: Array<readonly [number, number]> = [
-    [0, 0],
-    [MAP_W, 0],
-    [-MAP_W, 0],
-    [0, MAP_H],
-    [0, -MAP_H],
-    [MAP_W, MAP_H],
-    [MAP_W, -MAP_H],
-    [-MAP_W, MAP_H],
-    [-MAP_W, -MAP_H],
-  ];
-  for (const [ox, oy] of tiles) {
+  for (const [ox, oy] of WRAP_IMAGE_OFFSETS) {
     if (ox + MAP_W < view.x0 || ox > view.x1 || oy + MAP_H < view.y0 || oy > view.y1) continue;
     ctx.drawImage(terrain.sea, ox, oy, MAP_W, MAP_H);
   }
@@ -84,14 +73,15 @@ function drawGlints(ctx: CanvasRenderingContext2D, view: View, time: number, zoo
   const gy0 = Math.floor(view.y0 / cell) - 1;
   const gx1 = Math.ceil(view.x1 / cell) + 1;
   const gy1 = Math.ceil(view.y1 / cell) + 1;
+  const cols = Math.ceil(MAP_W / cell);
+  const rows = Math.ceil(MAP_H / cell);
   ctx.lineCap = 'round';
   const w = 1.5 / zoom;
   ctx.lineWidth = w;
   for (let gy = gy0; gy < gy1; gy++) {
     for (let gx = gx0; gx < gx1; gx++) {
-      // Hash by wrapped cell so glints match across the seam.
-      const hx = ((gx % Math.ceil(MAP_W / cell)) + Math.ceil(MAP_W / cell)) % Math.ceil(MAP_W / cell);
-      const hy = ((gy % Math.ceil(MAP_H / cell)) + Math.ceil(MAP_H / cell)) % Math.ceil(MAP_H / cell);
+      const hx = ((gx % cols) + cols) % cols;
+      const hy = ((gy % rows) + rows) % rows;
       const h1 = hash2(hx, hy, 71);
       if (h1 > 0.55) continue;
       const phase = hash2(hx, hy, 72) * 40;
@@ -130,15 +120,27 @@ export function drawSurf(
   ctx.save();
   ctx.translate(ox, oy);
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = `rgba(214,244,238,${0.1 + pulse * 0.05})`;
-  ctx.lineWidth = (18 + pulse * 6) * Math.min(s, 2.2);
-  ctx.stroke(a.path);
-  ctx.strokeStyle = `rgba(226,248,242,${0.16 + pulse * 0.06})`;
-  ctx.lineWidth = (9 + pulse * 3) * Math.min(s, 2.2);
-  ctx.stroke(a.path);
+  if (zoom < 0.22) {
+    // One thin halo at theater zoom — same color language, far less stroke work.
+    ctx.strokeStyle = `rgba(214,244,238,${0.14 + pulse * 0.04})`;
+    ctx.lineWidth = 10 * Math.min(s, 2.2);
+    ctx.stroke(a.path);
+  } else {
+    ctx.strokeStyle = `rgba(214,244,238,${0.1 + pulse * 0.05})`;
+    ctx.lineWidth = (18 + pulse * 6) * Math.min(s, 2.2);
+    ctx.stroke(a.path);
+    ctx.strokeStyle = `rgba(226,248,242,${0.16 + pulse * 0.06})`;
+    ctx.lineWidth = (9 + pulse * 3) * Math.min(s, 2.2);
+    ctx.stroke(a.path);
+  }
   ctx.restore();
 }
 
+/**
+ * Draw land as before the perf PR: coast-clipped raster + owner tint + rims.
+ * Canvases are transparent outside the path, so far/strategic draws can skip the
+ * clip (and the dash pass, which is invisible at theater zoom) without sand AABBs.
+ */
 export function drawLand(
   ctx: CanvasRenderingContext2D,
   a: IslandArt,
@@ -149,27 +151,39 @@ export function drawLand(
   ox = 0,
   oy = 0,
 ): void {
+  // Dash + multi-stroke coasts are unpaid work below ~0.22 — pixels are sub-hairline.
+  const far = zoom < 0.22 || strategicMix > 0.6;
   ctx.save();
   ctx.translate(ox, oy);
-  ctx.clip(a.path);
+  if (!far) ctx.clip(a.path);
   ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(a.canvas, a.x0, a.y0, a.w, a.h);
-  const tint = 0.1 + strategicMix * 0.42;
+  // Subtle ownership wash — chart-like rim, not a flat faction blob.
+  const tint = far ? 0.12 + strategicMix * 0.12 : 0.1 + strategicMix * 0.42;
   ctx.globalAlpha = tint;
   ctx.fillStyle = owner;
-  ctx.fillRect(a.x0, a.y0, a.w, a.h);
+  if (far) {
+    ctx.fill(a.path);
+  } else {
+    ctx.fillRect(a.x0, a.y0, a.w, a.h);
+  }
   ctx.globalAlpha = 1;
-  const rim = (3.4 + strategicMix * 7) * Math.max(1, 0.7 / Math.max(zoom, 0.14)) ** 0.7;
+  const rim = (3.4 + strategicMix * (far ? 3 : 7)) * Math.max(1, 0.7 / Math.max(zoom, 0.14)) ** 0.7;
   ctx.lineJoin = 'round';
   ctx.strokeStyle = owner;
-  ctx.globalAlpha = 0.5 + strategicMix * 0.35;
-  ctx.lineWidth = rim * 2;
+  ctx.globalAlpha = far ? 0.45 + strategicMix * 0.2 : 0.5 + strategicMix * 0.35;
+  ctx.lineWidth = far ? Math.min(rim * 1.4, 10) : rim * 2;
   ctx.stroke(a.path);
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = 'rgba(20,34,28,0.28)';
-  ctx.lineWidth = 4;
-  ctx.stroke(a.path);
+  if (!far) {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(20,34,28,0.28)';
+    ctx.lineWidth = 4;
+    ctx.stroke(a.path);
+  }
   ctx.restore();
+
+  if (far) return;
 
   ctx.save();
   ctx.translate(ox, oy);
@@ -194,12 +208,13 @@ export function inView(a: IslandArt, v: View, margin = 40): boolean {
   return wrapDrawOffsets(cx, cy, hx, hy, v).length > 0;
 }
 
-/** Draw offsets for an island that may sit across a seam. */
+/** Draw offsets for an island that may sit across a seam. Pad for surf glow. */
 export function islandDrawOffsets(a: IslandArt, v: View, margin = 40): Array<{ ox: number; oy: number }> {
+  const surfPad = 28;
   const cx = (a.t.bbox.x0 + a.t.bbox.x1) * 0.5;
   const cy = (a.t.bbox.y0 + a.t.bbox.y1) * 0.5;
-  const hx = (a.t.bbox.x1 - a.t.bbox.x0) * 0.5 + margin;
-  const hy = (a.t.bbox.y1 - a.t.bbox.y0) * 0.5 + margin;
+  const hx = (a.t.bbox.x1 - a.t.bbox.x0) * 0.5 + margin + surfPad;
+  const hy = (a.t.bbox.y1 - a.t.bbox.y0) * 0.5 + margin + surfPad;
   return wrapDrawOffsets(cx, cy, hx, hy, v);
 }
 

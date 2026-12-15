@@ -398,7 +398,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         sized = key;
         sizeMinimap(el.mini);
       }
-      if (frameN % 2 === 0) drawMinimap(el.mini, world, { cam, w: viewW, h: viewH });
+      if (frameN % 3 === 0) drawMinimap(el.mini, world, { cam, w: viewW, h: viewH });
       document.body.classList.toggle('map-open', world.strategicView);
 
       if (groups) {

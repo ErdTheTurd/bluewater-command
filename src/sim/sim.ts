@@ -28,6 +28,7 @@ import {
   tickSupply,
   tryFire,
 } from './units';
+import { getSpatialHash } from './spatial';
 import {
   noteLosses,
   tickAa,
@@ -42,10 +43,13 @@ import type {
   FactionId,
   UnitCommand,
   UnitKind,
+  UnitState,
   WorldCmd,
   WorldConfig,
   WorldState,
 } from './types';
+
+const projectileHitScratch: UnitState[] = [];
 import { damageUnit } from './powers/damage';
 import { loadCoins } from './powers/coins';
 import { loadNextChallengeIds } from './powers/challenges';
@@ -514,9 +518,11 @@ export function stepWorld(
     skip,
   );
 
-  separateUnits(world);
+  separateUnits(world); // rebuilds spatial hash after movement
   tickSupply(world);
   tickLandings(world, rng);
+  // Landed tanks must be in the hash before projectile queries this tick.
+  getSpatialHash().rebuild(world.units);
   const aliveBefore = world.units.filter((u) => u.alive && (u.kind === 'fighter' || u.kind === 'tank'));
   tickAa(world, rng);
   tickProjectiles(world, rng);
@@ -603,7 +609,10 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
       continue;
     }
 
-    for (const u of world.units) {
+    // Carrier 55 × /size 3 + hit pad 6 ≈ 171; keep headroom for shop growth.
+    getSpatialHash().queryRadius(p.x, p.y, 200, projectileHitScratch);
+    projectileHitScratch.sort((a, b) => a.id - b.id);
+    for (const u of projectileHitScratch) {
       if (projectileSkipsUnit(p, u)) continue;
       const st = effectiveStats(u, world.shopHoming, world.shopPathing);
       const r = st.radius + 6;

@@ -5,7 +5,7 @@ import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from './camera';
 import { worldToScreen } from './camera';
 import { drawDamage, drawEffect, drawGroundEffect, drawProjectile } from './effects';
-import { drawFacility } from './facilities';
+import { drawFacility, drawOwnerFlag } from './facilities';
 import { drawLand, drawOcean, drawSurf, islandDrawOffsets, type View } from './ocean';
 import { wrapBearing, wrapDist, wrapDrawOffsets } from '../sim/wrap';
 import { C } from './palette';
@@ -17,6 +17,7 @@ import {
   drawUnitIcon,
   type Rect,
 } from './strategic';
+import { ensureTheaterChart } from './theaterChart';
 import { getTerrain } from './terrain';
 import { drawContrails, drawWakes, updateTrails } from './trails';
 import { getSprite, setSpriteResolution, shadeUnit, type Sprite } from './unitArt';
@@ -91,39 +92,61 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   ctx.scale(zoom, zoom);
   ctx.translate(-camX, -camY);
 
-  drawOcean(ctx, terrain, view, time, zoom, fancy);
-  if (mix > 0.02) {
-    // Soft strategic wash over every visible sea tile.
+  // Full theater: one cached chart blit (sea + islands + ownership + fronts).
+  // Rebuilds only when ownership changes — keeps zoom-out under a 12ms render budget.
+  const useChart = mix > 0.7;
+  if (useChart) {
+    const chart = ensureTheaterChart(terrain, world);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     for (const { ox, oy } of wrapDrawOffsets(MAP_W / 2, MAP_H / 2, MAP_W / 2, MAP_H / 2, view)) {
-      ctx.fillStyle = `rgba(4,16,30,${0.42 * mix})`;
-      ctx.fillRect(ox, oy, MAP_W, MAP_H);
+      ctx.drawImage(chart, ox, oy, MAP_W, MAP_H);
+    }
+  } else {
+    drawOcean(ctx, terrain, view, time, zoom, fancy);
+    if (mix > 0.02) {
+      // Soft uniform wash — never per-zone rectangles.
+      for (const { ox, oy } of wrapDrawOffsets(MAP_W / 2, MAP_H / 2, MAP_W / 2, MAP_H / 2, view)) {
+        ctx.fillStyle = `rgba(4,16,30,${0.28 * mix})`;
+        ctx.fillRect(ox, oy, MAP_W, MAP_H);
+      }
+    }
+
+    for (const a of terrain.islands) {
+      const offs = islandDrawOffsets(a, view);
+      if (!offs.length) continue;
+      for (const { ox, oy } of offs) drawSurf(ctx, a, time, zoom, ox, oy);
+    }
+    const drawFacilities = zoom >= 0.32;
+    for (const a of terrain.islands) {
+      const offs = islandDrawOffsets(a, view);
+      if (!offs.length) continue;
+      const owner = world.factions[world.ownership[a.t.id]!]!;
+      for (const { ox, oy } of offs) {
+        drawLand(ctx, a, owner.color, time, zoom, mix, ox, oy);
+        if (!drawFacilities) continue;
+        ctx.save();
+        ctx.translate(ox, oy);
+        if (a.facilities) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(a.facilities, a.x0, a.y0, a.w, a.h);
+          drawOwnerFlag(ctx, a.t, owner.color, zoom);
+        } else {
+          drawFacility(ctx, a.t, owner.color, time, zoom);
+        }
+        ctx.restore();
+      }
     }
   }
 
-  for (const a of terrain.islands) {
-    const offs = islandDrawOffsets(a, view);
-    if (!offs.length) continue;
-    for (const { ox, oy } of offs) drawSurf(ctx, a, time, zoom, ox, oy);
-  }
-  for (const a of terrain.islands) {
-    const offs = islandDrawOffsets(a, view);
-    if (!offs.length) continue;
-    const owner = world.factions[world.ownership[a.t.id]!]!;
-    for (const { ox, oy } of offs) {
-      drawLand(ctx, a, owner.color, time, zoom, mix, ox, oy);
-      ctx.save();
-      ctx.translate(ox, oy);
-      drawFacility(ctx, a.t, owner.color, time, zoom);
-      ctx.restore();
-    }
-  }
-
-  drawTheaterOverlay(ctx, world, zoom, mix, time);
+  drawTheaterOverlay(ctx, world, zoom, mix, time, { charted: useChart });
   if (mix < 0.5) drawCaptureDials(ctx, world, zoom);
 
   for (const e of world.effects) if (e.kind === 'scorch') drawGroundEffect(ctx, e);
 
-  drawPowerOverlays(ctx, world, view, time);
+  // Mines / supplies / escorts stay tactical — clutter the chart at theater zoom.
+  if (!useChart) drawPowerOverlays(ctx, world, view, time);
 
   const controlled = world.units.find((u) => u.id === world.controlId && u.alive) ?? null;
   const icons = iconMode(zoom);
