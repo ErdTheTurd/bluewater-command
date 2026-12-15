@@ -455,13 +455,14 @@ function main(): void {
     }
   }
 
-  function startGame(difficulty: DifficultyId): void {
+  function startGame(difficulty: DifficultyId, seedOverride?: number): void {
     if (!getTerrain()) return;
     sfx.resume();
     clearTrails();
     onlineHost = false;
     hud.setNet(null);
-    const seed = (Math.random() * 0xffffffff) >>> 0;
+    const seed =
+      seedOverride !== undefined ? seedOverride >>> 0 : (Math.random() * 0xffffffff) >>> 0;
     enterMatch(createWorld(seed, difficulty));
   }
 
@@ -653,7 +654,7 @@ function main(): void {
 
   window.__BWC = {
     world: () => (running ? world : demo),
-    start: (d = 'fleet') => startGame(d),
+    start: (d = 'fleet', seed) => startGame(d, seed),
     setQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();
@@ -672,6 +673,14 @@ function main(): void {
       const text = raw.trim().replace(/^\/+/, '');
       const [c = '', ...a] = text.toLowerCase().split(/\s+/);
       return cmdBar.onCommand?.(c, a);
+    },
+    /** Queue a WorldCmd on the controlled unit (local / screenshot helpers). */
+    queue: (cmd) => {
+      if (!world || world.phase !== 'playing') return { ok: false, message: 'No match.' };
+      const u = getControlled(world);
+      if (!u) return { ok: false, message: 'No unit.' };
+      queueWorldCmd(u.id, cmd);
+      return { ok: true, message: '' };
     },
     openCmd: () => openCommand('/'),
     openShop: () => shop.open(),
