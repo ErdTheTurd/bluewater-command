@@ -6,7 +6,8 @@ import type { Camera } from './camera';
 import { worldToScreen } from './camera';
 import { drawDamage, drawEffect, drawGroundEffect, drawProjectile } from './effects';
 import { drawFacility } from './facilities';
-import { drawLand, drawOcean, drawSurf, inView, type View } from './ocean';
+import { drawLand, drawOcean, drawSurf, islandDrawOffsets, type View } from './ocean';
+import { wrapBearing, wrapDist, wrapDrawOffsets } from '../sim/wrap';
 import { C } from './palette';
 import type { QualityState } from './quality';
 import {
@@ -92,16 +93,29 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
 
   drawOcean(ctx, terrain, view, time, zoom, fancy);
   if (mix > 0.02) {
-    ctx.fillStyle = `rgba(4,16,30,${0.42 * mix})`;
-    ctx.fillRect(0, 0, MAP_W, MAP_H);
+    // Soft strategic wash over every visible sea tile.
+    for (const { ox, oy } of wrapDrawOffsets(MAP_W / 2, MAP_H / 2, MAP_W / 2, MAP_H / 2, view)) {
+      ctx.fillStyle = `rgba(4,16,30,${0.42 * mix})`;
+      ctx.fillRect(ox, oy, MAP_W, MAP_H);
+    }
   }
 
-  const visibleIslands = terrain.islands.filter((a) => inView(a, view));
-  for (const a of visibleIslands) drawSurf(ctx, a, time, zoom);
-  for (const a of visibleIslands) {
+  for (const a of terrain.islands) {
+    const offs = islandDrawOffsets(a, view);
+    if (!offs.length) continue;
+    for (const { ox, oy } of offs) drawSurf(ctx, a, time, zoom, ox, oy);
+  }
+  for (const a of terrain.islands) {
+    const offs = islandDrawOffsets(a, view);
+    if (!offs.length) continue;
     const owner = world.factions[world.ownership[a.t.id]!]!;
-    drawLand(ctx, a, owner.color, time, zoom, mix);
-    drawFacility(ctx, a.t, owner.color, time, zoom);
+    for (const { ox, oy } of offs) {
+      drawLand(ctx, a, owner.color, time, zoom, mix, ox, oy);
+      ctx.save();
+      ctx.translate(ox, oy);
+      drawFacility(ctx, a.t, owner.color, time, zoom);
+      ctx.restore();
+    }
   }
 
   drawTheaterOverlay(ctx, world, zoom, mix, time);
@@ -123,23 +137,41 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
     for (const u of world.units) {
       if (!u.alive) continue;
       const f = world.factions[u.faction]!;
-      drawUnitIcon(ctx, u, f.color, zoom, controlled?.id === u.id);
+      for (const { ox, oy } of unitVisible(u, view, 60)) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        drawUnitIcon(ctx, u, f.color, zoom, controlled?.id === u.id);
+        ctx.restore();
+      }
     }
   }
 
   for (const p of world.projectiles) {
-    if (p.x < view.x0 || p.x > view.x1 || p.y < view.y0 || p.y > view.y1) continue;
-    drawProjectile(ctx, p);
+    for (const { ox, oy } of wrapDrawOffsets(p.x, p.y, 20, 20, view)) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      drawProjectile(ctx, p);
+      ctx.restore();
+    }
   }
   for (const e of world.effects) {
     if (e.kind === 'scorch') continue;
-    if (e.x < view.x0 - 60 || e.x > view.x1 + 60 || e.y < view.y0 - 60 || e.y > view.y1 + 60) continue;
-    drawEffect(ctx, e);
+    for (const { ox, oy } of wrapDrawOffsets(e.x, e.y, 80, 80, view)) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      drawEffect(ctx, e);
+      ctx.restore();
+    }
   }
   if (!icons && quality.effects) {
     for (const u of world.units) {
-      if (!u.alive || u.x < view.x0 || u.x > view.x1 || u.y < view.y0 || u.y > view.y1) continue;
-      drawDamage(ctx, u, time, UNIT_STATS[u.kind].radius);
+      if (!u.alive) continue;
+      for (const { ox, oy } of wrapDrawOffsets(u.x, u.y, 40, 40, view)) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        drawDamage(ctx, u, time, UNIT_STATS[u.kind].radius);
+        ctx.restore();
+      }
     }
   }
 
@@ -171,26 +203,30 @@ function drawPowerOverlays(
 ): void {
   for (const s of world.supplies) {
     if (!s.alive) continue;
-    if (s.x < view.x0 || s.x > view.x1 || s.y < view.y0 || s.y > view.y1) continue;
-    ctx.fillStyle = s.kind === 'coins' ? '#f5a524' : s.kind === 'repair' ? '#3aa57f' : '#8ec1d8';
-    ctx.beginPath();
-    ctx.rect(s.x - 5, s.y - 5, 10, 10);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(230,235,239,0.5)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    for (const { ox, oy } of wrapDrawOffsets(s.x, s.y, 12, 12, view)) {
+      ctx.fillStyle = s.kind === 'coins' ? '#f5a524' : s.kind === 'repair' ? '#3aa57f' : '#8ec1d8';
+      ctx.beginPath();
+      ctx.rect(s.x + ox - 5, s.y + oy - 5, 10, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(230,235,239,0.5)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
   }
   for (const m of world.mines) {
-    if (m.x < view.x0 || m.x > view.x1 || m.y < view.y0 || m.y > view.y1) continue;
-    ctx.fillStyle = m.armed ? '#e0533f' : '#8795a1';
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, 5, 0, Math.PI * 2);
-    ctx.fill();
+    for (const { ox, oy } of wrapDrawOffsets(m.x, m.y, 10, 10, view)) {
+      ctx.fillStyle = m.armed ? '#e0533f' : '#8795a1';
+      ctx.beginPath();
+      ctx.arc(m.x + ox, m.y + oy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   for (const e of world.escorts) {
-    if (e.x < view.x0 - 40 || e.x > view.x1 + 40 || e.y < view.y0 - 40 || e.y > view.y1 + 40) continue;
+    const offs = wrapDrawOffsets(e.x, e.y, 40, 40, view);
+    if (!offs.length) continue;
+    for (const { ox, oy } of offs) {
     ctx.save();
-    ctx.translate(e.x, e.y);
+    ctx.translate(e.x + ox, e.y + oy);
     ctx.rotate(e.angle);
     ctx.fillStyle = 'rgba(62,134,212,0.85)';
     ctx.beginPath();
@@ -201,26 +237,35 @@ function drawPowerOverlays(
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+    }
   }
   for (const w of world.whirlpools) {
-    ctx.strokeStyle = 'rgba(142,193,216,0.35)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(w.x, w.y, w.radius * (0.7 + 0.08 * Math.sin(time * 2 + w.id)), 0, Math.PI * 2);
-    ctx.stroke();
+    for (const { ox, oy } of wrapDrawOffsets(w.x, w.y, w.radius + 20, w.radius + 20, view)) {
+      ctx.strokeStyle = 'rgba(142,193,216,0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(w.x + ox, w.y + oy, w.radius * (0.7 + 0.08 * Math.sin(time * 2 + w.id)), 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
   for (const u of world.units) {
     if (!u.godMode || !u.alive) continue;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(245,165,36,0.55)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 8]);
-    ctx.beginPath();
-    ctx.arc(u.x, u.y, GOD_AURA_RADIUS, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
+    for (const { ox, oy } of wrapDrawOffsets(u.x, u.y, GOD_AURA_RADIUS + 10, GOD_AURA_RADIUS + 10, view)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(245,165,36,0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 8]);
+      ctx.beginPath();
+      ctx.arc(u.x + ox, u.y + oy, GOD_AURA_RADIUS, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
   }
+}
+
+function unitVisible(u: UnitState, view: View, pad: number): Array<{ ox: number; oy: number }> {
+  return wrapDrawOffsets(u.x, u.y, pad, pad, view);
 }
 
 function drawGroundUnits(
@@ -231,18 +276,17 @@ function drawGroundUnits(
   fancy: boolean,
 ): void {
   const { ctx } = rc;
-  const list: UnitState[] = [];
+  const list: Array<{ u: UnitState; ox: number; oy: number }> = [];
   for (const u of world.units) {
     if (!u.alive || u.branch !== branch) continue;
-    if (u.x < view.x0 - 80 || u.x > view.x1 + 80 || u.y < view.y0 - 80 || u.y > view.y1 + 80) continue;
-    list.push(u);
+    for (const o of unitVisible(u, view, 80)) list.push({ u, ox: o.ox, oy: o.oy });
   }
   const off = SHADOW_OFF[branch];
-  for (const u of list) {
+  for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
     ctx.save();
-    ctx.translate(u.x + off[0], u.y + off[1]);
+    ctx.translate(u.x + ox + off[0], u.y + oy + off[1]);
     ctx.rotate(u.angle);
     const sw = sp.shadow.width / sp.R;
     const sh = sp.shadow.height / sp.R;
@@ -250,12 +294,12 @@ function drawGroundUnits(
     ctx.drawImage(sp.shadow, -sw / 2, -sh / 2, sw, sh);
     ctx.restore();
   }
-  for (const u of list) {
+  for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
     const speed = Math.hypot(u.vx, u.vy);
     ctx.save();
-    ctx.translate(u.x, u.y);
+    ctx.translate(u.x + ox, u.y + oy);
     ctx.rotate(u.angle);
     if (branch === 'sea' && speed > 14) drawBowWave(ctx, u, speed);
     drawBody(ctx, sp, u, fancy);
@@ -304,18 +348,17 @@ function drawBowWave(ctx: CanvasRenderingContext2D, u: UnitState, speed: number)
 
 function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: number): void {
   const { ctx } = rc;
-  const list: UnitState[] = [];
+  const list: Array<{ u: UnitState; ox: number; oy: number }> = [];
   for (const u of world.units) {
     if (!u.alive || u.branch !== 'air') continue;
-    if (u.x < view.x0 - 120 || u.x > view.x1 + 120 || u.y < view.y0 - 120 || u.y > view.y1 + 120) continue;
-    list.push(u);
+    for (const o of unitVisible(u, view, 120)) list.push({ u, ox: o.ox, oy: o.oy });
   }
   const off = SHADOW_OFF.air;
-  for (const u of list) {
+  for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
     ctx.save();
-    ctx.translate(u.x + off[0], u.y + off[1]);
+    ctx.translate(u.x + ox + off[0], u.y + oy + off[1]);
     ctx.rotate(u.angle);
     ctx.scale(0.92, 0.92);
     const sw = sp.shadow.width / sp.R;
@@ -326,13 +369,13 @@ function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: nu
   }
   drawContrails(ctx, time);
   const fancy = rc.quality.effective === 'high' && !rc.quality.reducedMotion;
-  for (const u of list) {
+  for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
     const stats = UNIT_STATS[u.kind];
     const speed = Math.hypot(u.vx, u.vy);
     ctx.save();
-    ctx.translate(u.x, u.y);
+    ctx.translate(u.x + ox, u.y + oy);
     ctx.rotate(u.angle);
     if (speed > stats.maxSpeed * 1.05) {
       const flick = 0.75 + 0.25 * Math.sin(time * 60 + u.id);
@@ -365,20 +408,21 @@ function drawHealthBars(
     if (!u.alive) continue;
     const mine = u.faction === world.playerFaction;
     if (u.hp >= u.maxHp && !(controlled && u.id === controlled.id)) continue;
-    if (u.x < view.x0 || u.x > view.x1 || u.y < view.y0 || u.y > view.y1) continue;
-    const f = world.factions[u.faction]!;
-    const stats = UNIT_STATS[u.kind];
-    const bw = Math.max(28, stats.length * 0.55) * k;
-    const bh = 3.4 * k;
-    const x = u.x - bw / 2;
-    const y = u.y - stats.radius - 14 * k - (u.branch === 'air' ? 22 : 0);
-    ctx.fillStyle = 'rgba(8,14,18,0.82)';
-    ctx.fillRect(x - 1, y - 1, bw + 2, bh + 2);
-    const frac = clamp(u.hp / u.maxHp, 0, 1);
-    ctx.fillStyle = frac < 0.3 ? '#e0533f' : mine ? '#e6ebef' : f.color;
-    ctx.fillRect(x, y, bw * frac, bh);
-    ctx.fillStyle = 'rgba(8,14,18,0.8)';
-    for (let i = 1; i < 5; i++) ctx.fillRect(x + (bw * i) / 5 - 0.4, y, 0.8, bh);
+    for (const { ox, oy } of unitVisible(u, view, 40)) {
+      const f = world.factions[u.faction]!;
+      const stats = UNIT_STATS[u.kind];
+      const bw = Math.max(28, stats.length * 0.55) * k;
+      const bh = 3.4 * k;
+      const x = u.x + ox - bw / 2;
+      const y = u.y + oy - stats.radius - 14 * k - (u.branch === 'air' ? 22 : 0);
+      ctx.fillStyle = 'rgba(8,14,18,0.82)';
+      ctx.fillRect(x - 1, y - 1, bw + 2, bh + 2);
+      const frac = clamp(u.hp / u.maxHp, 0, 1);
+      ctx.fillStyle = frac < 0.3 ? '#e0533f' : mine ? '#e6ebef' : f.color;
+      ctx.fillRect(x, y, bw * frac, bh);
+      ctx.fillStyle = 'rgba(8,14,18,0.8)';
+      for (let i = 1; i < 5; i++) ctx.fillRect(x + (bw * i) / 5 - 0.4, y, 0.8, bh);
+    }
   }
 }
 
@@ -427,7 +471,10 @@ function drawSelection(
   ctx.restore();
 
   if (aim && u.branch !== 'air') {
-    const d = Math.hypot(aim.x - u.x, aim.y - u.y);
+    const d = wrapDist(u.x, u.y, aim.x, aim.y);
+    const bearing = wrapBearing(u.x, u.y, aim.x, aim.y);
+    const ax = u.x + Math.cos(bearing) * d;
+    const ay = u.y + Math.sin(bearing) * d;
     const inRange = d <= stats.fireRange * 1.05;
     const a = inRange ? 0.95 : 0.5;
     ctx.save();
@@ -436,22 +483,22 @@ function drawSelection(
     ctx.setLineDash([3 * px, 6 * px]);
     ctx.beginPath();
     ctx.moveTo(u.x, u.y);
-    ctx.lineTo(aim.x, aim.y);
+    ctx.lineTo(ax, ay);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = `rgba(245,165,36,${a})`;
     ctx.lineWidth = 1.8 * px;
     const cr = 9 * px;
     ctx.beginPath();
-    ctx.arc(aim.x, aim.y, cr, 0, Math.PI * 2);
-    ctx.moveTo(aim.x - cr * 1.7, aim.y);
-    ctx.lineTo(aim.x - cr * 0.55, aim.y);
-    ctx.moveTo(aim.x + cr * 0.55, aim.y);
-    ctx.lineTo(aim.x + cr * 1.7, aim.y);
-    ctx.moveTo(aim.x, aim.y - cr * 1.7);
-    ctx.lineTo(aim.x, aim.y - cr * 0.55);
-    ctx.moveTo(aim.x, aim.y + cr * 0.55);
-    ctx.lineTo(aim.x, aim.y + cr * 1.7);
+    ctx.arc(ax, ay, cr, 0, Math.PI * 2);
+    ctx.moveTo(ax - cr * 1.7, ay);
+    ctx.lineTo(ax - cr * 0.55, ay);
+    ctx.moveTo(ax + cr * 0.55, ay);
+    ctx.lineTo(ax + cr * 1.7, ay);
+    ctx.moveTo(ax, ay - cr * 1.7);
+    ctx.lineTo(ax, ay - cr * 0.55);
+    ctx.moveTo(ax, ay + cr * 0.55);
+    ctx.lineTo(ax, ay + cr * 1.7);
     ctx.stroke();
     ctx.restore();
   }

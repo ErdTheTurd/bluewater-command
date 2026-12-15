@@ -1,13 +1,11 @@
 /**
- * Transport-agnostic seam for future online play.
+ * Transport-agnostic seam for online play.
  *
- * Planned stack (later PR, not this one):
- * - Preferred: peer-to-peer WebRTC data channels
- * - Signaling: Supabase Realtime on the owner's shared project
+ * - Preferred: peer-to-peer WebRTC data channels (P2PTransport)
+ * - Signaling: Supabase Realtime on the shared erd-games project
  * - Fallback: Supabase Realtime relay when ICE/direct path fails
  *
- * Both WebRtcTransport and RelayTransport will implement NetTransport.
- * This PR ships only the interface + a local stub — no Supabase/WebRTC deps.
+ * LocalTransport covers solo vs AI.
  */
 
 import type { NetMessage, PeerRole } from './protocol';

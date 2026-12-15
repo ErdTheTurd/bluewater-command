@@ -1,5 +1,6 @@
 /** Continuous power effects: aura, mines, weather, magnet, escorts, supplies, boss, regen. */
 import { DT, MAP_H, MAP_W, UNIT_STATS } from '../constants';
+import { wrapBearing, wrapDelta } from '../wrap';
 import { dist } from '../math';
 import { landAt } from '../map';
 import type { Rng } from '../rng';
@@ -61,8 +62,9 @@ export function stepPowers(world: WorldState, rng: Rng): void {
   for (const w of world.whirlpools) {
     for (const u of world.units) {
       if (!u.alive || u.ghost) continue;
-      const dx = w.x - u.x;
-      const dy = w.y - u.y;
+      const dlt = wrapDelta(u.x, u.y, w.x, w.y);
+      const dx = dlt.x;
+      const dy = dlt.y;
       const d = Math.hypot(dx, dy);
       if (d >= w.radius || d < 6) continue;
       const t = 1 - d / w.radius;
@@ -75,8 +77,9 @@ export function stepPowers(world: WorldState, rng: Rng): void {
       u.vy += (ty * swirl + ny * 80 * t * t) * DT;
     }
     for (const p of world.projectiles) {
-      const dx = w.x - p.x;
-      const dy = w.y - p.y;
+      const dlt = wrapDelta(p.x, p.y, w.x, w.y);
+      const dx = dlt.x;
+      const dy = dlt.y;
       const d = Math.hypot(dx, dy);
       if (d >= w.radius || d < 4) continue;
       const t = 1 - d / w.radius;
@@ -207,8 +210,8 @@ function stepSupplies(world: WorldState, rng: Rng): void {
   world.supplyTimer = 8 + rng.range(0, 6);
   if (world.supplies.length > 18) return;
   for (let tries = 0; tries < 12; tries++) {
-    const x = rng.range(120, MAP_W - 120);
-    const y = rng.range(120, MAP_H - 120);
+    const x = rng.range(0, MAP_W);
+    const y = rng.range(0, MAP_H);
     if (landAt(world.territories, x, y)) continue;
     const roll = rng.range(0, 1);
     const kind = roll < 0.45 ? 'ammo' : roll < 0.8 ? 'repair' : 'coins';
@@ -334,7 +337,7 @@ export function autodriveCommand(
       }
     }
   }
-  const want = Math.atan2(ty - u.y, tx - u.x);
+  const want = wrapBearing(u.x, u.y, tx, ty);
   let da = want - u.angle;
   while (da > Math.PI) da -= Math.PI * 2;
   while (da < -Math.PI) da += Math.PI * 2;

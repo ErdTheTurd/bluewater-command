@@ -5,6 +5,7 @@ import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
 import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
 import type { Rng } from './rng';
+import { wrapBearing } from './wrap';
 
 /** Drive a non-player unit through the shared command interface. */
 export function aiCommand(
@@ -25,7 +26,7 @@ export function aiCommand(
   const enemy = nearestEnemy(world, u, u.branch === 'air' ? 780 : 520);
 
   if (targetPos) {
-    const desired = Math.atan2(targetPos.y - u.y, targetPos.x - u.x);
+    const desired = wrapBearing(u.x, u.y, targetPos.x, targetPos.y);
     const ad = angleDiff(u.angle, desired);
     cmd.steer = clamp(ad * 1.8, -1, 1);
     const d = dist(u.x, u.y, targetPos.x, targetPos.y);
@@ -54,15 +55,15 @@ export function aiCommand(
     const d = dist(u.x, u.y, enemy.x, enemy.y);
     const facing =
       u.branch === 'land'
-        ? Math.abs(angleDiff(u.turret, Math.atan2(ay - u.y, ax - u.x)))
-        : Math.abs(angleDiff(u.angle, Math.atan2(ay - u.y, ax - u.x)));
+        ? Math.abs(angleDiff(u.turret, wrapBearing(u.x, u.y, ax, ay)))
+        : Math.abs(angleDiff(u.angle, wrapBearing(u.x, u.y, ax, ay)));
     if (d < range && facing < (u.branch === 'sea' ? 1.4 : 0.55)) {
       cmd.fire = rng.chance(0.55 + diff.aiAggro * 0.25);
     }
     // Engage overrides soft patrol
     if (u.aiMode === 'patrol' || u.aiMode === 'hold' || u.aiMode === 'cover') {
       if (d < range * 1.3) {
-        const desired = Math.atan2(enemy.y - u.y, enemy.x - u.x);
+        const desired = wrapBearing(u.x, u.y, enemy.x, enemy.y);
         const ad = angleDiff(u.angle, desired);
         if (u.branch === 'sea') {
           const side = desired + (ad > 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -310,10 +311,16 @@ function resolveTarget(
 }
 
 /** Apply AI commands + optional fire for all non-controlled units of AI factions. */
-export function tickAi(world: WorldState, rng: Rng, applyCmd: (u: UnitState, c: UnitCommand) => void): void {
+export function tickAi(
+  world: WorldState,
+  rng: Rng,
+  applyCmd: (u: UnitState, c: UnitCommand) => void,
+  skipUnitIds?: ReadonlySet<number>,
+): void {
   for (const u of world.units) {
     if (!u.alive) continue;
     if (u.id === world.controlId) continue;
+    if (skipUnitIds?.has(u.id)) continue;
     const f = world.factions[u.faction];
     if (!f || !f.alive) continue;
     // Friendly AI for player's other units + rival AI
@@ -326,7 +333,7 @@ export function tickAi(world: WorldState, rng: Rng, applyCmd: (u: UnitState, c: 
 }
 
 export function steerToward(u: UnitState, x: number, y: number): number {
-  const desired = Math.atan2(y - u.y, x - u.x);
+  const desired = wrapBearing(u.x, u.y, x, y);
   return clamp(angleDiff(u.angle, desired) * 2, -1, 1);
 }
 

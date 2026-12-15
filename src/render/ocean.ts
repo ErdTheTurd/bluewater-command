@@ -1,4 +1,5 @@
 import { MAP_H, MAP_W } from '../sim/constants';
+import { wrapDrawOffsets } from '../sim/wrap';
 import { hash2 } from './noise';
 import type { IslandArt, Terrain } from './terrain';
 
@@ -22,6 +23,7 @@ function getPatterns(ctx: CanvasRenderingContext2D, terrain: Terrain): CanvasPat
   return list;
 }
 
+/** Draw the cached sea, tiling across the view so wrap seams stay continuous. */
 export function drawOcean(
   ctx: CanvasRenderingContext2D,
   terrain: Terrain,
@@ -32,15 +34,24 @@ export function drawOcean(
 ): void {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(terrain.sea, 0, 0, MAP_W, MAP_H);
+
+  const tiles: Array<readonly [number, number]> = [
+    [0, 0],
+    [MAP_W, 0],
+    [-MAP_W, 0],
+    [0, MAP_H],
+    [0, -MAP_H],
+    [MAP_W, MAP_H],
+    [MAP_W, -MAP_H],
+    [-MAP_W, MAP_H],
+    [-MAP_W, -MAP_H],
+  ];
+  for (const [ox, oy] of tiles) {
+    if (ox + MAP_W < view.x0 || ox > view.x1 || oy + MAP_H < view.y0 || oy > view.y1) continue;
+    ctx.drawImage(terrain.sea, ox, oy, MAP_W, MAP_H);
+  }
 
   const pats = getPatterns(ctx, terrain);
-  const vx0 = Math.max(0, view.x0);
-  const vy0 = Math.max(0, view.y0);
-  const vx1 = Math.min(MAP_W, view.x1);
-  const vy1 = Math.min(MAP_H, view.y1);
-  if (vx1 <= vx0 || vy1 <= vy0) return;
-
   const fade = Math.min(1, Math.max(0, (zoom - 0.3) / 0.6)) * 0.9 + 0.1;
   const layers = fancy
     ? [
@@ -56,10 +67,10 @@ export function drawOcean(
     ctx.scale(L.k, L.k);
     ctx.fillStyle = pats[i]!;
     ctx.fillRect(
-      (vx0 - L.vx * time) / L.k,
-      (vy0 - L.vy * time) / L.k,
-      (vx1 - vx0) / L.k,
-      (vy1 - vy0) / L.k,
+      (view.x0 - L.vx * time) / L.k,
+      (view.y0 - L.vy * time) / L.k,
+      (view.x1 - view.x0) / L.k,
+      (view.y1 - view.y0) / L.k,
     );
     ctx.restore();
   }
@@ -69,25 +80,28 @@ export function drawOcean(
 
 function drawGlints(ctx: CanvasRenderingContext2D, view: View, time: number, zoom: number): void {
   const cell = 64;
-  const gx0 = Math.floor(Math.max(0, view.x0) / cell);
-  const gy0 = Math.floor(Math.max(0, view.y0) / cell);
-  const gx1 = Math.ceil(Math.min(MAP_W, view.x1) / cell);
-  const gy1 = Math.ceil(Math.min(MAP_H, view.y1) / cell);
+  const gx0 = Math.floor(view.x0 / cell) - 1;
+  const gy0 = Math.floor(view.y0 / cell) - 1;
+  const gx1 = Math.ceil(view.x1 / cell) + 1;
+  const gy1 = Math.ceil(view.y1 / cell) + 1;
   ctx.lineCap = 'round';
   const w = 1.5 / zoom;
   ctx.lineWidth = w;
   for (let gy = gy0; gy < gy1; gy++) {
     for (let gx = gx0; gx < gx1; gx++) {
-      const h1 = hash2(gx, gy, 71);
+      // Hash by wrapped cell so glints match across the seam.
+      const hx = ((gx % Math.ceil(MAP_W / cell)) + Math.ceil(MAP_W / cell)) % Math.ceil(MAP_W / cell);
+      const hy = ((gy % Math.ceil(MAP_H / cell)) + Math.ceil(MAP_H / cell)) % Math.ceil(MAP_H / cell);
+      const h1 = hash2(hx, hy, 71);
       if (h1 > 0.55) continue;
-      const phase = hash2(gx, gy, 72) * 40;
-      const speed = 0.7 + hash2(gx, gy, 73) * 1.1;
+      const phase = hash2(hx, hy, 72) * 40;
+      const speed = 0.7 + hash2(hx, hy, 73) * 1.1;
       const s = Math.sin(time * speed + phase);
       if (s < 0.82) continue;
       const a = ((s - 0.82) / 0.18) ** 1.5 * 0.85;
-      const x = (gx + hash2(gx, gy, 74)) * cell;
-      const y = (gy + hash2(gx, gy, 75)) * cell;
-      const len = 3 + hash2(gx, gy, 76) * 4;
+      const x = (gx + hash2(hx, hy, 74)) * cell;
+      const y = (gy + hash2(hx, hy, 75)) * cell;
+      const len = 3 + hash2(hx, hy, 76) * 4;
       ctx.strokeStyle = `rgba(255,255,248,${a})`;
       ctx.beginPath();
       ctx.moveTo(x - len, y + 0.6);
@@ -103,10 +117,18 @@ function drawGlints(ctx: CanvasRenderingContext2D, view: View, time: number, zoo
 }
 
 /** Soft surf under the land edge. Call before drawing the island raster. */
-export function drawSurf(ctx: CanvasRenderingContext2D, a: IslandArt, time: number, zoom: number): void {
+export function drawSurf(
+  ctx: CanvasRenderingContext2D,
+  a: IslandArt,
+  time: number,
+  zoom: number,
+  ox = 0,
+  oy = 0,
+): void {
   const pulse = 0.5 + 0.5 * Math.sin(time * 0.9 + a.t.id * 1.3);
   const s = 1 / Math.max(zoom, 0.2);
   ctx.save();
+  ctx.translate(ox, oy);
   ctx.lineJoin = 'round';
   ctx.strokeStyle = `rgba(214,244,238,${0.1 + pulse * 0.05})`;
   ctx.lineWidth = (18 + pulse * 6) * Math.min(s, 2.2);
@@ -124,8 +146,11 @@ export function drawLand(
   time: number,
   zoom: number,
   strategicMix: number,
+  ox = 0,
+  oy = 0,
 ): void {
   ctx.save();
+  ctx.translate(ox, oy);
   ctx.clip(a.path);
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(a.canvas, a.x0, a.y0, a.w, a.h);
@@ -134,7 +159,6 @@ export function drawLand(
   ctx.fillStyle = owner;
   ctx.fillRect(a.x0, a.y0, a.w, a.h);
   ctx.globalAlpha = 1;
-  // Territory rim in the owner's color, hugging the shore on the land side.
   const rim = (3.4 + strategicMix * 7) * Math.max(1, 0.7 / Math.max(zoom, 0.14)) ** 0.7;
   ctx.lineJoin = 'round';
   ctx.strokeStyle = owner;
@@ -147,8 +171,8 @@ export function drawLand(
   ctx.stroke(a.path);
   ctx.restore();
 
-  // Wet shoreline and breaking foam on the water edge.
   ctx.save();
+  ctx.translate(ox, oy);
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(238,248,244,0.85)';
   ctx.lineWidth = 1.7;
@@ -161,13 +185,22 @@ export function drawLand(
   ctx.restore();
 }
 
+/** True when any wrap image of the island bbox intersects the view. */
 export function inView(a: IslandArt, v: View, margin = 40): boolean {
-  return !(
-    a.t.bbox.x1 + margin < v.x0 ||
-    a.t.bbox.x0 - margin > v.x1 ||
-    a.t.bbox.y1 + margin < v.y0 ||
-    a.t.bbox.y0 - margin > v.y1
-  );
+  const cx = (a.t.bbox.x0 + a.t.bbox.x1) * 0.5;
+  const cy = (a.t.bbox.y0 + a.t.bbox.y1) * 0.5;
+  const hx = (a.t.bbox.x1 - a.t.bbox.x0) * 0.5 + margin;
+  const hy = (a.t.bbox.y1 - a.t.bbox.y0) * 0.5 + margin;
+  return wrapDrawOffsets(cx, cy, hx, hy, v).length > 0;
+}
+
+/** Draw offsets for an island that may sit across a seam. */
+export function islandDrawOffsets(a: IslandArt, v: View, margin = 40): Array<{ ox: number; oy: number }> {
+  const cx = (a.t.bbox.x0 + a.t.bbox.x1) * 0.5;
+  const cy = (a.t.bbox.y0 + a.t.bbox.y1) * 0.5;
+  const hx = (a.t.bbox.x1 - a.t.bbox.x0) * 0.5 + margin;
+  const hy = (a.t.bbox.y1 - a.t.bbox.y0) * 0.5 + margin;
+  return wrapDrawOffsets(cx, cy, hx, hy, v);
 }
 
 export { MAP_H, MAP_W };

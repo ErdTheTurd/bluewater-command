@@ -3,9 +3,11 @@ import type { DifficultyId, UnitKind } from './types';
 export const TICK_HZ = 60;
 export const DT = 1 / TICK_HZ;
 
-export const MAP_W = 4800;
-export const MAP_H = 3200;
+/** Theater size — roughly 3.5× the original 4800×3200 board. */
+export const MAP_W = 16800;
+export const MAP_H = 11200;
 
+/** Hold this fraction of all territories to win (scaled with island count). */
 export const WIN_SHARE = 0.6;
 
 export const INCOME_INTERVAL = 12; // seconds between payouts
@@ -17,8 +19,8 @@ export const MAX_FUEL = 60;
 export const AMPHIB_CARGO = 3;
 
 /** Soft caps per faction before auto-rebuild pauses. */
-export const AIR_SOFT_CAP = 6;
-export const LAND_SOFT_CAP = 8;
+export const AIR_SOFT_CAP = 10;
+export const LAND_SOFT_CAP = 12;
 
 /** Seconds until a lost jet/tank rebuilds at a friendly base. */
 export const REBUILD_DELAY = 14;

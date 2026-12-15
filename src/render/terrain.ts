@@ -69,7 +69,8 @@ export async function buildTerrain(
 
 /* ---------------------------------------------------------------- sea ---- */
 
-const SEA_SCALE = 6;
+/** Coarser cache on the bigger theater keeps sea build and GPU blit cheap. */
+const SEA_SCALE = 8;
 const SEA_STOPS: ReadonlyArray<readonly [number, number, number, number]> = [
   [0.0, 92, 202, 190],
   [0.07, 62, 186, 188],
@@ -127,12 +128,8 @@ function buildSea(_land: TerritoryDef[], paths: Path2D[]): HTMLCanvasElement {
       depth += bank * 0.42;
       depth -= shoal * 0.32 * smoothstep(0, 220, d) * (1 - smoothstep(380, 760, d));
       depth = Math.max(0, Math.min(1, depth));
-      let [r, g, b] = rampSea(depth);
-      const edge = Math.min(wx, wy, MAP_W - wx, MAP_H - wy);
-      const vig = 0.78 + 0.22 * smoothstep(0, 360, edge);
-      r *= vig;
-      g *= vig;
-      b *= vig;
+      // No edge vignette — the map wraps, so every shore is open ocean.
+      const [r, g, b] = rampSea(depth);
       const o = i * 4;
       px[o] = r;
       px[o + 1] = g;

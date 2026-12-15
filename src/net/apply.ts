@@ -1,0 +1,180 @@
+/**
+ * Apply host snapshots/deltas onto a client world (no local sim step).
+ */
+
+import { commandFromTuple, type CommandTuple } from '../sim/commands';
+import { createWorld } from '../sim/sim';
+import type { FactionId, Projectile, UnitState, WorldState } from '../sim/types';
+import {
+  unitKindFromCode,
+  type DeltaMsg,
+  type ProjectileTuple,
+  type SnapshotMsg,
+  type UnitTuple,
+} from './protocol';
+
+const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb', 'homing', 'icbm'] as const;
+
+function projKindFromCode(c: number): (typeof PROJ_KINDS)[number] {
+  return PROJ_KINDS[c | 0] ?? 'shell';
+}
+
+function blankUnit(t: UnitTuple): UnitState {
+  const kind = unitKindFromCode(t[2]);
+  return {
+    id: t[0],
+    faction: t[1] as FactionId,
+    kind,
+    branch: kind === 'fighter' ? 'air' : kind === 'tank' ? 'land' : 'sea',
+    name: `U${t[0]}`,
+    x: t[3],
+    y: t[4],
+    vx: t[5],
+    vy: t[6],
+    angle: t[7] / 100,
+    turret: t[8] / 100,
+    hp: t[9],
+    maxHp: t[10],
+    reload: t[11] / 100,
+    cargo: 0,
+    aiTimer: 0,
+    aiTarget: 0,
+    aiMode: 'patrol',
+    fuel: t[12] / 100,
+    ammo: 0,
+    maxAmmo: 0,
+    resupply: 'none',
+    bingoTimer: 0,
+    alive: (t[13] & 1) !== 0,
+    controlLock: 0,
+    godMode: false,
+    angel: false,
+    ghost: false,
+    friendly: false,
+    cmdMagnet: false,
+    fleetOn: false,
+    autoDrive: false,
+    cmdSpeed: 1,
+    cmdSize: 1,
+    gunsOverride: 0,
+    freezeTimer: 0,
+    invuln: 0,
+    nukeReadyAt: 0,
+    mineReadyAt: 0,
+    swapReadyAt: 0,
+    sinceHit: 99,
+    isBoss: false,
+    isEscort: false,
+  };
+}
+
+function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
+  const base = prev ? { ...prev } : blankUnit(t);
+  const kind = unitKindFromCode(t[2]);
+  base.id = t[0];
+  base.faction = t[1] as FactionId;
+  base.kind = kind;
+  base.branch = kind === 'fighter' ? 'air' : kind === 'tank' ? 'land' : 'sea';
+  base.x = t[3];
+  base.y = t[4];
+  base.vx = t[5];
+  base.vy = t[6];
+  base.angle = t[7] / 100;
+  base.turret = t[8] / 100;
+  base.hp = t[9];
+  base.maxHp = t[10];
+  base.reload = t[11] / 100;
+  base.fuel = t[12] / 100;
+  base.alive = (t[13] & 1) !== 0;
+  return base;
+}
+
+function projectileFromTuple(t: ProjectileTuple): Projectile {
+  const kind = projKindFromCode(t[9]);
+  return {
+    id: t[0],
+    ownerId: t[1],
+    faction: t[2] as FactionId,
+    x: t[3],
+    y: t[4],
+    vx: t[5],
+    vy: t[6],
+    life: t[7] / 100,
+    damage: t[8],
+    kind,
+    homing: kind === 'homing' || kind === 'icbm',
+    pathing: false,
+    turnRate: 2.2,
+    targetId: 0,
+    blast: kind === 'icbm' ? 90 : 0,
+    ownerBranch: 'sea',
+  };
+}
+
+/** Build a fresh world from a full join snapshot (keeps theater layout from seed). */
+export function worldFromSnapshot(snap: SnapshotMsg, localFaction: FactionId): WorldState {
+  const world = createWorld(snap.seed, snap.difficulty);
+  applySnapshot(world, snap, localFaction);
+  return world;
+}
+
+export function applySnapshot(world: WorldState, snap: SnapshotMsg, localFaction: FactionId): void {
+  world.tick = snap.tick;
+  world.time = snap.timeCenti / 100;
+  world.phase = snap.phase;
+  world.nextId = snap.nextId;
+  world.incomeTimer = snap.incomeCenti / 100;
+  world.winner = snap.winner < 0 ? null : (snap.winner as FactionId);
+  world.playerFaction = localFaction;
+  for (let i = 0; i < snap.ownership.length && i < world.ownership.length; i++) {
+    world.ownership[i] = snap.ownership[i]! as FactionId;
+  }
+  for (const ft of snap.factions) {
+    const f = world.factions[ft[0]];
+    if (!f) continue;
+    f.treasury = ft[1];
+    f.alive = !!ft[2];
+    f.isPlayer = !!ft[3];
+  }
+  const prev = new Map(world.units.map((u) => [u.id, u]));
+  world.units = snap.units.map((t) => unitFromTuple(t, prev.get(t[0])));
+  world.projectiles = snap.projectiles.map(projectileFromTuple);
+  if (snap.controlIds.length) {
+    const idx = Math.max(
+      0,
+      snap.factions.findIndex((f) => f[0] === localFaction),
+    );
+    const cid = snap.controlIds[idx] ?? snap.controlId;
+    if (cid != null) world.controlId = cid;
+  } else if (snap.controlId) {
+    world.controlId = snap.controlId;
+  }
+}
+
+export function applyDelta(world: WorldState, delta: DeltaMsg): void {
+  if (delta.tick < world.tick) return;
+  world.tick = delta.tick;
+  world.time = delta.timeCenti / 100;
+  const prev = new Map(world.units.map((u) => [u.id, u]));
+  if (delta.removedUnits?.length) {
+    for (const id of delta.removedUnits) prev.delete(id);
+  }
+  for (const t of delta.units) {
+    prev.set(t[0], unitFromTuple(t, prev.get(t[0])));
+  }
+  world.units = [...prev.values()];
+  if (delta.removedProjectiles?.length) {
+    const kill = new Set(delta.removedProjectiles);
+    world.projectiles = world.projectiles.filter((p) => !kill.has(p.id));
+  }
+  const pmap = new Map(world.projectiles.map((p) => [p.id, p]));
+  for (const t of delta.projectiles) {
+    pmap.set(t[0], projectileFromTuple(t));
+  }
+  world.projectiles = [...pmap.values()];
+  if (delta.controlId != null) world.controlId = delta.controlId;
+}
+
+export function parseInputCmd(tuple: CommandTuple) {
+  return commandFromTuple(tuple);
+}

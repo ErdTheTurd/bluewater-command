@@ -1,4 +1,5 @@
-import { UNIT_STATS } from '../sim/constants';
+import { MAP_H, MAP_W, UNIT_STATS } from '../sim/constants';
+import { wrapDist } from '../sim/wrap';
 import type { WorldState } from '../sim/types';
 
 interface Pt {
@@ -52,7 +53,11 @@ export function updateTrails(world: WorldState): void {
     const y = u.y - Math.sin(u.angle) * back;
     const last = tr.pts[tr.pts.length - 1];
     const moving = u.branch === 'air' ? sp > 30 : sp > 10;
-    if (moving && (!last || Math.hypot(x - last.x, y - last.y) > 6)) tr.pts.push({ x, y, t: now });
+    if (moving && last && wrapDist(last.x, last.y, x, y) > Math.min(MAP_W, MAP_H) * 0.25) {
+      // Seam wrap would draw a ribbon across the whole map — start a fresh trail.
+      tr.pts.length = 0;
+    }
+    if (moving && (!last || wrapDist(last.x, last.y, x, y) > 6)) tr.pts.push({ x, y, t: now });
   }
   for (const [id, tr] of trails) {
     const life = tr.air ? AIR_LIFE : SEA_LIFE;
@@ -79,6 +84,8 @@ function ribbon(
     const p = pts[i]!;
     const a = pts[Math.max(0, i - 1)]!;
     const b = pts[Math.min(pts.length - 1, i + 1)]!;
+    // Skip drawing across a wrap gap (should already be cleared on update).
+    if (wrapDist(a.x, a.y, b.x, b.y) > Math.min(MAP_W, MAP_H) * 0.2) continue;
     let dx = b.x - a.x;
     let dy = b.y - a.y;
     const l = Math.hypot(dx, dy) || 1;
