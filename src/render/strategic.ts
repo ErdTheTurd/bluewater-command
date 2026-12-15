@@ -12,68 +12,49 @@ export interface Rect {
 
 const TAU = Math.PI * 2;
 
-/** World-space overlay: hostile fronts, sector brackets and capture dials. */
+/**
+ * Live theater chrome only — no rectangular sea-zone fills.
+ * Fronts / ownership rims live in the cached chart at full strategic zoom;
+ * mid-zoom still draws light hostile threads here.
+ */
 export function drawTheaterOverlay(
   ctx: CanvasRenderingContext2D,
   world: WorldState,
   zoom: number,
   mix: number,
   time: number,
+  opts: { charted?: boolean } = {},
 ): void {
   if (mix <= 0.02) return;
   const px = 1 / zoom;
   ctx.save();
-  ctx.globalAlpha = mix;
 
-  // Sector brackets for sea zones, tinted by controlling faction.
-  for (const t of world.territories) {
-    if (t.kind !== 'sea') continue;
-    const owner = world.factions[world.ownership[t.id]!]!;
-    const b = t.bbox;
-    const arm = 46;
-    ctx.strokeStyle = owner.color;
-    ctx.globalAlpha = mix * 0.65;
-    ctx.lineWidth = 2.2 * px;
-    ctx.lineCap = 'butt';
-    for (const [x, y, sx, sy] of [
-      [b.x0, b.y0, 1, 1],
-      [b.x1, b.y0, -1, 1],
-      [b.x1, b.y1, -1, -1],
-      [b.x0, b.y1, 1, -1],
-    ] as const) {
-      ctx.beginPath();
-      ctx.moveTo(x + sx * arm * Math.max(1, px * 0.6), y);
-      ctx.lineTo(x, y);
-      ctx.lineTo(x, y + sy * arm * Math.max(1, px * 0.6));
-      ctx.stroke();
+  // Mid-zoom only: soft hostile threads (chart already has them when charted).
+  if (!opts.charted) {
+    ctx.globalAlpha = mix * 0.45;
+    ctx.setLineDash([12 * px, 10 * px]);
+    ctx.lineDashOffset = -time * 8 * px;
+    ctx.lineWidth = 1.4 * px;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineCap = 'round';
+    for (const t of world.territories) {
+      if (t.kind === 'sea') continue;
+      for (const n of t.neighbors) {
+        if (n < t.id) continue;
+        const o = world.territories[n]!;
+        if (o.kind === 'sea') continue;
+        if (world.ownership[n] === world.ownership[t.id]) continue;
+        ctx.beginPath();
+        ctx.moveTo(t.depot.x, t.depot.y);
+        ctx.lineTo(o.depot.x, o.depot.y);
+        ctx.stroke();
+      }
     }
-    ctx.globalAlpha = mix * 0.035;
-    ctx.fillStyle = owner.color;
-    ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    ctx.setLineDash([]);
   }
+
+  // Capture dials (always live — progress changes every tick).
   ctx.globalAlpha = mix;
-
-  // Fronts between hostile neighbouring islands.
-  ctx.setLineDash([10 * px, 7 * px]);
-  ctx.lineDashOffset = -time * 14 * px;
-  ctx.lineWidth = 2 * px;
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-  for (const t of world.territories) {
-    if (t.kind === 'sea') continue;
-    for (const n of t.neighbors) {
-      if (n < t.id) continue;
-      const o = world.territories[n]!;
-      if (o.kind === 'sea') continue;
-      if (world.ownership[n] === world.ownership[t.id]) continue;
-      ctx.beginPath();
-      ctx.moveTo(t.depot.x, t.depot.y);
-      ctx.lineTo(o.depot.x, o.depot.y);
-      ctx.stroke();
-    }
-  }
-  ctx.setLineDash([]);
-
-  // Capture dials.
   for (const c of world.captures) {
     if (c.progress < 0.04) continue;
     const t = world.territories[c.territoryId];
@@ -126,13 +107,13 @@ export function drawUnitIcon(
   controlled: boolean,
 ): void {
   const stats = UNIT_STATS[u.kind];
-  const base = u.kind === 'carrier' ? 13 : u.kind === 'amphib' ? 11 : u.branch === 'sea' ? 9 : 8;
-  const s = Math.max(base / zoom, stats.length * 0.5);
+  const base = u.kind === 'carrier' ? 11 : u.kind === 'amphib' ? 9 : u.branch === 'sea' ? 7.5 : 7;
+  const s = Math.max(base / zoom, stats.length * 0.42);
   ctx.save();
   ctx.translate(u.x, u.y);
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 1.6 / zoom;
-  ctx.strokeStyle = 'rgba(8,14,18,0.95)';
+  ctx.lineWidth = 1.35 / zoom;
+  ctx.strokeStyle = 'rgba(8,14,18,0.9)';
   ctx.fillStyle = color;
   if (u.branch === 'sea') {
     ctx.rotate(u.angle);
@@ -160,7 +141,8 @@ export function drawUnitIcon(
   if (controlled) {
     ctx.rotate(u.branch === 'land' ? 0 : -u.angle);
     ctx.strokeStyle = C.amber;
-    ctx.lineWidth = 2 / zoom;
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 1.6 / zoom;
     ctx.beginPath();
     ctx.arc(0, 0, s * 0.95, 0, TAU);
     ctx.stroke();
@@ -170,6 +152,10 @@ export function drawUnitIcon(
 
 const PRIORITY: Record<string, number> = { port: 0, airbase: 1, land: 2, sea: 3 };
 
+/**
+ * Hand-chart labels: fewer, non-overlapping, zoom-scaled.
+ * At full theater, ports + airbases only (sea names and minor fields stay off).
+ */
 export function drawLabels(
   ctx: CanvasRenderingContext2D,
   world: WorldState,
@@ -180,42 +166,103 @@ export function drawLabels(
   avoid: Rect[],
 ): void {
   if (mix <= 0.05) return;
-  const compact = viewW < 640;
-  const fontPx = compact ? 10 : 11.5;
+  const theater = mix > 0.75;
+  const compact = viewW < 640 || theater;
+  const fontPx = theater ? 10 : compact ? 10 : 11.5;
   ctx.save();
-  ctx.globalAlpha = Math.min(1, mix * 1.4);
+  ctx.globalAlpha = theater ? Math.min(0.92, mix * 0.95) : Math.min(1, mix * 1.4);
   ctx.textBaseline = 'middle';
   ctx.font = `600 ${fontPx}px "Barlow Condensed", "Arial Narrow", sans-serif`;
   const placed: Rect[] = [...avoid];
-  const order = [...world.territories].sort((a, b) => PRIORITY[a.kind]! - PRIORITY[b.kind]!);
+  const gap = theater ? 8 : 3;
+  const maxLabels = theater ? 12 : 48;
+  let placedN = 0;
+  const order = [...world.territories].sort((a, b) => {
+    const pd = PRIORITY[a.kind]! - PRIORITY[b.kind]!;
+    if (pd !== 0) return pd;
+    return b.income - a.income;
+  });
   for (const t of order) {
-    if (compact && t.kind === 'sea') continue;
+    if (placedN >= maxLabels) break;
+    if (t.kind === 'sea') continue;
+    // Theater chart: ports only — airfields/depots stay unnamed to cut clutter.
+    if (theater && t.kind !== 'port') continue;
     const owner = world.factions[world.ownership[t.id]!]!;
-    const anchor = t.kind === 'sea' ? t.depot : { x: (t.bbox.x0 + t.bbox.x1) / 2, y: t.bbox.y0 + (t.bbox.y1 - t.bbox.y0) * 0.1 };
+    const anchor = {
+      x: (t.bbox.x0 + t.bbox.x1) / 2,
+      y: t.bbox.y0 + (t.bbox.y1 - t.bbox.y0) * 0.12,
+    };
     const sp = toScreen(anchor.x, anchor.y);
-    let name = t.name.toUpperCase();
-    const income = t.kind === 'sea' ? '' : `+${t.income}`;
+    const name = t.name.toUpperCase();
+    const income = theater ? '' : `+${t.income}`;
     const tw = ctx.measureText(name).width;
     const iw = income ? ctx.measureText(income).width + 7 : 0;
-    const h = compact ? 15 : 18;
+    const h = compact ? 14 : 18;
     const w = 8 + tw + iw + 6;
     const r: Rect = { x: sp.x - w / 2, y: sp.y - h / 2 - 4, w, h };
     if (r.x < 4 || r.y < 4 || r.x + r.w > viewW - 4 || r.y + r.h > viewH - 4) continue;
-    if (placed.some((p) => r.x < p.x + p.w + 3 && r.x + r.w + 3 > p.x && r.y < p.y + p.h + 3 && r.y + r.h + 3 > p.y)) continue;
+    if (
+      placed.some(
+        (p) =>
+          r.x < p.x + p.w + gap &&
+          r.x + r.w + gap > p.x &&
+          r.y < p.y + p.h + gap &&
+          r.y + r.h + gap > p.y,
+      )
+    ) {
+      continue;
+    }
     placed.push(r);
-    ctx.fillStyle = 'rgba(14,19,23,0.9)';
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.fillStyle = owner.color;
-    ctx.fillRect(r.x, r.y, 3, r.h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-    ctx.fillStyle = t.kind === 'sea' ? C.muted : C.ink;
-    ctx.fillText(name, r.x + 8, r.y + h / 2 + 0.5);
-    if (income) {
-      ctx.fillStyle = C.muted;
-      ctx.fillText(income, r.x + 8 + tw + 7, r.y + h / 2 + 0.5);
+    placedN++;
+
+    if (theater) {
+      // Soft ink plate — chart card, not HUD brick.
+      ctx.fillStyle = 'rgba(10,16,22,0.55)';
+      ctx.beginPath();
+      const rr = 3;
+      roundRect(ctx, r.x, r.y, r.w, r.h, rr);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = owner.color;
+      ctx.globalAlpha = (theater ? 0.92 : 1) * 0.85;
+      ctx.fillRect(r.x + 2, r.y + 3, 2, r.h - 6);
+      ctx.globalAlpha = theater ? Math.min(0.92, mix * 0.95) : Math.min(1, mix * 1.4);
+      ctx.fillStyle = C.ink;
+      ctx.fillText(name, r.x + 8, r.y + h / 2 + 0.5);
+    } else {
+      ctx.fillStyle = 'rgba(14,19,23,0.9)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = owner.color;
+      ctx.fillRect(r.x, r.y, 3, r.h);
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.fillStyle = C.ink;
+      ctx.fillText(name, r.x + 8, r.y + h / 2 + 0.5);
+      if (income) {
+        ctx.fillStyle = C.muted;
+        ctx.fillText(income, r.x + 8 + tw + 7, r.y + h / 2 + 0.5);
+      }
     }
   }
   ctx.restore();
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
 }

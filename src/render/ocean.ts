@@ -159,7 +159,8 @@ export function drawLand(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(a.canvas, a.x0, a.y0, a.w, a.h);
-  const tint = 0.1 + strategicMix * 0.42;
+  // Subtle ownership wash — chart-like rim, not a flat faction blob.
+  const tint = far ? 0.12 + strategicMix * 0.12 : 0.1 + strategicMix * 0.42;
   ctx.globalAlpha = tint;
   ctx.fillStyle = owner;
   if (far) {
@@ -168,11 +169,11 @@ export function drawLand(
     ctx.fillRect(a.x0, a.y0, a.w, a.h);
   }
   ctx.globalAlpha = 1;
-  const rim = (3.4 + strategicMix * 7) * Math.max(1, 0.7 / Math.max(zoom, 0.14)) ** 0.7;
+  const rim = (3.4 + strategicMix * (far ? 3 : 7)) * Math.max(1, 0.7 / Math.max(zoom, 0.14)) ** 0.7;
   ctx.lineJoin = 'round';
   ctx.strokeStyle = owner;
-  ctx.globalAlpha = 0.5 + strategicMix * 0.35;
-  ctx.lineWidth = far ? Math.min(rim * 2, 14) : rim * 2;
+  ctx.globalAlpha = far ? 0.45 + strategicMix * 0.2 : 0.5 + strategicMix * 0.35;
+  ctx.lineWidth = far ? Math.min(rim * 1.4, 10) : rim * 2;
   ctx.stroke(a.path);
   if (!far) {
     ctx.globalAlpha = 1;
