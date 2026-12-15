@@ -348,6 +348,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         if (world.phase === 'victory' || world.phase === 'defeat') {
           if (end.classList.contains('hidden')) {
             end.classList.remove('hidden');
+            document.body.classList.add('sheet-open');
             const won = world.phase === 'victory';
             const kills = api.kills;
             const foe = rows.find((r) => r.id === world.winner)?.name ?? 'Them';
@@ -364,8 +365,11 @@ export function mountHud(parent: HTMLElement): HudApi {
             $(root, '#e-units').textContent = String(me.units);
             $(root, '#e-time').textContent = clock(world.time);
           }
-        } else {
+        } else if (!end.classList.contains('hidden')) {
           end.classList.add('hidden');
+          if ($(root, '#pause-sheet').classList.contains('hidden')) {
+            document.body.classList.remove('sheet-open');
+          }
         }
       }
 
@@ -396,6 +400,10 @@ export function mountHud(parent: HTMLElement): HudApi {
     },
     setPaused(v) {
       $(root, '#pause-sheet').classList.toggle('hidden', !v);
+      if (v) document.body.classList.add('sheet-open');
+      else if ($(root, '#end-sheet').classList.contains('hidden')) {
+        document.body.classList.remove('sheet-open');
+      }
     },
     setTouch(v) {
       if (v === touchOn) return;

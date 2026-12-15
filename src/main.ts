@@ -327,7 +327,7 @@ function main(): void {
     groups = emptyControlGroups();
     pendingGroupJump = 0;
     rollNextChallengeIds();
-    document.body.classList.remove('map-open');
+    document.body.classList.remove('map-open', 'sheet-open');
     hud.root.classList.add('hidden');
     hud.setPaused(false);
     cmdBar.close();

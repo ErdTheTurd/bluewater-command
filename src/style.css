@@ -663,6 +663,7 @@ body.map-open #btn-jump {
 .sheet {
   position: absolute;
   inset: 0;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -763,6 +764,7 @@ body.map-open #btn-jump {
 #menu {
   position: absolute;
   inset: 0;
+  z-index: 5;
   display: flex;
   pointer-events: none;
   font-family: var(--head);
@@ -913,7 +915,9 @@ body.map-open #btn-jump {
 }
 #btn-start {
   margin-top: 2px;
+  flex: none;
   height: 54px;
+  min-height: 54px;
   font-size: 21px;
   position: relative;
   overflow: hidden;
@@ -1194,6 +1198,7 @@ body.map-open #btn-jump {
   }
   #btn-start {
     height: 44px;
+    min-height: 44px;
   }
   .m-foot {
     margin-top: 10px;
@@ -1321,7 +1326,8 @@ body.cmd-open .hud-cmd-btn {
   z-index: 11;
   pointer-events: none;
 }
-body.cmd-open #challenge-panel {
+body.cmd-open #challenge-panel,
+body.sheet-open #challenge-panel {
   visibility: hidden;
 }
 #challenge-panel .ch-row {

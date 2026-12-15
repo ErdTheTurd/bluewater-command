@@ -71,11 +71,13 @@ export function mountShop(root: HTMLElement): ShopApi {
     open() {
       open = true;
       el.classList.remove('hidden');
+      document.body.classList.add('sheet-open');
       api.refresh();
     },
     close() {
       open = false;
       el.classList.add('hidden');
+      document.body.classList.remove('sheet-open');
     },
     isOpen: () => open,
     refresh() {
