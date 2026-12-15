@@ -45,6 +45,7 @@ function blankUnit(t: UnitTuple): UnitState {
     maxAmmo: 0,
     resupply: 'none',
     bingoTimer: 0,
+    sinkTimer: kind === 'tank' && t[12] > 0 ? t[12] / 100 : 0,
     alive: (t[13] & 1) !== 0,
     controlLock: 0,
     godMode: false,
@@ -85,6 +86,8 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   base.maxHp = t[10];
   base.reload = t[11] / 100;
   base.fuel = t[12] / 100;
+  base.sinkTimer = kind === 'tank' && t[12] > 0 ? t[12] / 100 : 0;
+  if (kind === 'tank') base.fuel = 0;
   base.alive = (t[13] & 1) !== 0;
   return base;
 }

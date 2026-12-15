@@ -33,6 +33,7 @@ import {
   tickAa,
   tickBingoDitch,
   tickBuilds,
+  tickTankSink,
 } from './production';
 import { projectileSkipsUnit } from './powers/spare';
 import type {
@@ -520,6 +521,7 @@ export function stepWorld(
   tickAa(world, rng);
   tickProjectiles(world, rng);
   tickBingoDitch(world, rng);
+  tickTankSink(world, rng);
   tickBuilds(world, rng);
   stepPowers(world, rng);
   // After powers so mine / aura losses also queue rebuilds.

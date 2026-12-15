@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { emptyCommand } from '../src/sim/commands';
-import { DIFFICULTIES, DT, MAX_FUEL, UNIT_STATS } from '../src/sim/constants';
+import { DIFFICULTIES, DT, MAP_H, MAP_W, MAX_FUEL, UNIT_STATS } from '../src/sim/constants';
 import { queueRebuild, tickBuilds } from '../src/sim/production';
 import { aiCommand } from '../src/sim/ai';
 import { nearFriendlyCarrier, tickSupply } from '../src/sim/units';
@@ -459,12 +459,6 @@ run('tanks stay on land; jets ignore terrain', () => {
     assert.ok(landAt(w.territories, tank.x, tank.y), `tank left land at t=${i}`);
   }
 
-  // Drop a tank at sea — must be pulled back ashore.
-  const wet = createUnit(w, new Rng(4), 0, 'tank', hills.dock.x, hills.dock.y, 0);
-  w.units.push(wet);
-  for (let i = 0; i < 30; i++) applyUnitCommand(w, wet, emptyCommand(wet.id));
-  assert.ok(landAt(w.territories, wet.x, wet.y), 'tank rescued from sea');
-
   const jet = createUnit(w, new Rng(5), 0, 'fighter', hills.dock.x - 100, hills.depot.y, 0);
   w.units.push(jet);
   jet.vx = UNIT_STATS.fighter.maxSpeed;
@@ -476,6 +470,100 @@ run('tanks stay on land; jets ignore terrain', () => {
     applyUnitCommand(w, jet, cmd);
   }
   assert.ok(jet.x - x0 > 200, 'jet crossed island freely');
+});
+
+run('tank entering water sinks and counts as a loss', () => {
+  const w = createWorld(42, 'patrol');
+  const hills = w.territories.find((t) => t.name === 'Halloran Reach')!;
+  w.ownership[hills.id] = 0;
+  // Soft-cap room for the rebuild that should follow the drowning.
+  for (const u of w.units) {
+    if (u.kind === 'tank' && u.faction === 0) u.alive = false;
+  }
+  w.units = w.units.filter((u) => u.alive);
+
+  const wet = createUnit(w, new Rng(4), 0, 'tank', hills.dock.x, hills.dock.y, 0);
+  w.units.push(wet);
+  w.controlId = wet.id;
+  w.playerFaction = 0;
+  assert.equal(landAt(w.territories, wet.x, wet.y), null, 'dock starts over water');
+
+  const buildsBefore = w.builds.length;
+  let sawSink = false;
+  let sawKill = false;
+  let sinkToast = '';
+  for (let i = 0; i < 120; i++) {
+    stepWorld(w, emptyCommand(w.controlId));
+    const still = w.units.find((u) => u.id === wet.id);
+    if (still?.sinkTimer && still.sinkTimer > 0) sawSink = true;
+    if (w.events.some((e) => e.type === 'kill' && e.unitId === wet.id)) {
+      sawKill = true;
+      sinkToast = w.message;
+    }
+    if (!still) break;
+  }
+  assert.ok(sawSink, 'expected a sink countdown');
+  assert.ok(sawKill, 'expected a kill event');
+  assert.ok(!w.units.some((u) => u.id === wet.id && u.alive), 'tank should be gone');
+  assert.ok(
+    w.builds.length > buildsBefore || w.units.some((u) => u.kind === 'tank' && u.faction === 0 && u.id !== wet.id),
+    'loss should queue a rebuild',
+  );
+  assert.match(sinkToast, /drove into the water and sank/i);
+  // Next helm tick hands off the same way as any other death.
+  stepWorld(w, emptyCommand(w.controlId));
+  assert.notEqual(w.controlId, wet.id);
+  assert.ok(w.units.some((u) => u.id === w.controlId && u.alive));
+});
+
+run('tanks never spawn or rebuild in water', () => {
+  const w = createWorld(7, 'fleet');
+  for (const u of w.units) {
+    if (u.kind !== 'tank') continue;
+    assert.ok(landAt(w.territories, u.x, u.y), `starter tank ${u.id} in water`);
+  }
+  const land = w.territories.find((t) => t.kind === 'land' || t.kind === 'port')!;
+  w.ownership[land.id] = 0;
+  queueRebuild(w, 0, 'tank', land.depot.x, land.depot.y);
+  w.time = w.builds[0]!.readyAt + 0.1;
+  const before = new Set(w.units.map((u) => u.id));
+  tickBuilds(w, new Rng(19));
+  for (const u of w.units) {
+    if (u.kind !== 'tank' || before.has(u.id)) continue;
+    assert.ok(landAt(w.territories, u.x, u.y), `rebuilt tank ${u.id} in water`);
+  }
+});
+
+run('tank sink stays deterministic across the map seam', () => {
+  const hills = createWorld(42, 'patrol').territories.find((t) => t.name === 'Halloran Reach')!;
+  const a = createWorld(42, 'patrol');
+  const b = createWorld(42, 'patrol');
+  for (const world of [a, b]) {
+    for (const u of world.units) u.alive = false;
+    world.units = world.units.filter((u) => u.alive);
+    // Dock is open water; wrap coords so seam math stays in play.
+    const tank = createUnit(
+      world,
+      new Rng(8),
+      0,
+      'tank',
+      ((hills.dock.x % MAP_W) + MAP_W) % MAP_W,
+      ((hills.dock.y % MAP_H) + MAP_H) % MAP_H,
+      0,
+    );
+    world.units.push(tank);
+    world.controlId = tank.id;
+  }
+  for (let i = 0; i < 100; i++) {
+    stepWorld(a, emptyCommand(a.controlId));
+    stepWorld(b, emptyCommand(b.controlId));
+  }
+  assert.equal(a.rngSeed, b.rngSeed);
+  assert.ok(!a.units.some((u) => u.kind === 'tank' && u.alive));
+  assert.deepEqual(
+    a.units.map((u) => [u.id, Math.round(u.x), Math.round(u.y), u.alive]),
+    b.units.map((u) => [u.id, Math.round(u.x), Math.round(u.y), u.alive]),
+  );
 });
 
 run('AI ships stay off land over a long tick', () => {
