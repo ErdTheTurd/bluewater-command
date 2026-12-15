@@ -114,10 +114,19 @@ export const WRAP_IMAGE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [-MAP_W, -MAP_H],
 ];
 
+/** Scratch for wrapDrawOffsets — copy ox/oy if you nest calls. */
+const WRAP_OFF_SLOTS: Array<{ ox: number; oy: number }> = Array.from({ length: 9 }, () => ({
+  ox: 0,
+  oy: 0,
+}));
+const WRAP_OFF_VIEW: Array<{ ox: number; oy: number }> = [];
+
 /**
  * Yield draw offsets where an axis-aligned box of half-extents (hx, hy)
  * centered at (x, y) intersects the view AABB. Always includes (0,0) when
  * the primary image is in view; otherwise may still return neighbor images.
+ *
+ * Returns a reused array — finish iterating before the next call (or copy ox/oy).
  */
 export function wrapDrawOffsets(
   x: number,
@@ -128,7 +137,7 @@ export function wrapDrawOffsets(
   w = MAP_W,
   h = MAP_H,
 ): Array<{ ox: number; oy: number }> {
-  const out: Array<{ ox: number; oy: number }> = [];
+  WRAP_OFF_VIEW.length = 0;
   const images: Array<readonly [number, number]> = [
     [0, 0],
     [w, 0],
@@ -140,13 +149,18 @@ export function wrapDrawOffsets(
     [-w, h],
     [-w, -h],
   ];
+  let n = 0;
   for (const [ox, oy] of images) {
     const cx = x + ox;
     const cy = y + oy;
     if (cx + hx < view.x0 || cx - hx > view.x1 || cy + hy < view.y0 || cy - hy > view.y1) continue;
-    out.push({ ox, oy });
+    const slot = WRAP_OFF_SLOTS[n]!;
+    slot.ox = ox;
+    slot.oy = oy;
+    WRAP_OFF_VIEW.push(slot);
+    n++;
   }
-  return out;
+  return WRAP_OFF_VIEW;
 }
 
 /** True when two AABBs overlap on the torus (using centres + half extents). */

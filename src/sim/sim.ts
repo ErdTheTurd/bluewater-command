@@ -28,6 +28,7 @@ import {
   tickSupply,
   tryFire,
 } from './units';
+import { getSpatialHash } from './spatial';
 import {
   noteLosses,
   tickAa,
@@ -41,10 +42,13 @@ import type {
   FactionId,
   UnitCommand,
   UnitKind,
+  UnitState,
   WorldCmd,
   WorldConfig,
   WorldState,
 } from './types';
+
+const projectileHitScratch: UnitState[] = [];
 import { damageUnit } from './powers/damage';
 import { loadCoins } from './powers/coins';
 import { loadNextChallengeIds } from './powers/challenges';
@@ -513,7 +517,7 @@ export function stepWorld(
     skip,
   );
 
-  separateUnits(world);
+  separateUnits(world); // rebuilds spatial hash after movement
   tickSupply(world);
   tickLandings(world, rng);
   const aliveBefore = world.units.filter((u) => u.alive && (u.kind === 'fighter' || u.kind === 'tank'));
@@ -601,7 +605,9 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
       continue;
     }
 
-    for (const u of world.units) {
+    // Carrier radius 55 + pad; cmdSize can grow hulls a bit further.
+    getSpatialHash().queryRadius(p.x, p.y, 96, projectileHitScratch);
+    for (const u of projectileHitScratch) {
       if (projectileSkipsUnit(p, u)) continue;
       const st = effectiveStats(u, world.shopHoming, world.shopPathing);
       const r = st.radius + 6;

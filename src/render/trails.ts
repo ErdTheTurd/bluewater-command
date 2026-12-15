@@ -33,12 +33,14 @@ export function clearTrails(): void {
   trails.clear();
 }
 
+const seenScratch = new Set<number>();
+
 export function updateTrails(world: WorldState): void {
   const now = world.time;
-  const seen = new Set<number>();
+  seenScratch.clear();
   for (const u of world.units) {
     if (!u.alive || u.branch === 'land') continue;
-    seen.add(u.id);
+    seenScratch.add(u.id);
     const stats = UNIT_STATS[u.kind];
     const sp = Math.hypot(u.vx, u.vy);
     let tr = trails.get(u.id);
@@ -62,8 +64,11 @@ export function updateTrails(world: WorldState): void {
   for (const [id, tr] of trails) {
     const life = tr.air ? AIR_LIFE : SEA_LIFE;
     while (tr.pts.length && now - tr.pts[0]!.t > life) tr.pts.shift();
-    if (!seen.has(id) && tr.pts.length === 0) trails.delete(id);
-    else if (!seen.has(id)) tr.speed = 0;
+    // Cap ribbon length so late-game fleets cannot balloon GPU fill cost.
+    const cap = tr.air ? 28 : 36;
+    if (tr.pts.length > cap) tr.pts.splice(0, tr.pts.length - cap);
+    if (!seenScratch.has(id) && tr.pts.length === 0) trails.delete(id);
+    else if (!seenScratch.has(id)) tr.speed = 0;
   }
 }
 

@@ -1,6 +1,6 @@
 import { MAP_H, MAP_W } from './constants';
 import { pointInPoly, TAU } from './math';
-import { unwrapNear, wrapDelta, wrapDist, wrapPos } from './wrap';
+import { unwrapNear, wrapDelta, wrapDelta1, wrapDist, wrapPos } from './wrap';
 import type { TerritoryDef, TerritoryKind, Vec2 } from './types';
 
 function hash3(a: number, b: number, c: number): number {
@@ -417,6 +417,37 @@ export function landAt(territories: TerritoryDef[], x: number, y: number): Terri
     if (t.kind !== 'sea' && pointInTerritory(t, x, y)) return t;
   }
   return null;
+}
+
+/**
+ * True when (x,y) is inside the territory's AABB expanded by `pad`, using
+ * toroidal distance to the box centre. Used to skip expensive shore tests.
+ */
+export function nearLandBBox(t: TerritoryDef, x: number, y: number, pad: number): boolean {
+  const cx = (t.bbox.x0 + t.bbox.x1) * 0.5;
+  const cy = (t.bbox.y0 + t.bbox.y1) * 0.5;
+  const hx = (t.bbox.x1 - t.bbox.x0) * 0.5 + pad;
+  const hy = (t.bbox.y1 - t.bbox.y0) * 0.5 + pad;
+  return Math.abs(wrapDelta1(x - cx, MAP_W)) <= hx && Math.abs(wrapDelta1(y - cy, MAP_H)) <= hy;
+}
+
+/**
+ * Fill `out` with land territories whose expanded bbox covers (x, y).
+ * Deterministic: same order as `territories`.
+ */
+export function landNear(
+  territories: readonly TerritoryDef[],
+  x: number,
+  y: number,
+  pad: number,
+  out: TerritoryDef[] = [],
+): TerritoryDef[] {
+  out.length = 0;
+  for (const t of territories) {
+    if (t.kind === 'sea') continue;
+    if (nearLandBBox(t, x, y, pad)) out.push(t);
+  }
+  return out;
 }
 
 export function isLandKind(kind: TerritoryDef['kind']): boolean {

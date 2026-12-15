@@ -84,6 +84,14 @@ function main(): void {
   let fpsFrames = 0;
   let fpsT = 0;
   let frameN = 0;
+  let fpsDisplay = 0;
+  let lastFrameMs = 0;
+  let simMsAcc = 0;
+  let renderMsAcc = 0;
+  const fpsEl = document.createElement('div');
+  fpsEl.id = 'fps-readout';
+  fpsEl.setAttribute('aria-hidden', 'true');
+  uiRoot.appendChild(fpsEl);
   let pendingJump = false;
   let pendingGroupJump = 0;
   /** Pending jumpId for J / group select; 0 = none. */
@@ -567,6 +575,13 @@ function main(): void {
     openCmd: () => openCommand('/'),
     openShop: () => shop.open(),
     openHelp: () => help.open(),
+    perf: () => ({
+      fps: fpsDisplay,
+      frameMs: lastFrameMs,
+      simMs: simMsAcc,
+      renderMs: renderMsAcc,
+      quality: quality.effective,
+    }),
   };
 
   function handleEvents(w: WorldState): void {
@@ -657,16 +672,27 @@ function main(): void {
   }
 
   function frame(now: number): void {
+    const frameStart = performance.now();
     const rawDt = Math.min(0.05, (now - last) / 1000);
     last = now;
     frameN++;
     fpsFrames++;
     fpsT += rawDt;
-    if (fpsT >= 1) {
-      noteFps(quality, fpsFrames / fpsT);
+    if (fpsT >= 0.5) {
+      // rAF cadence (display-limited) and work budget (sim+render) for the readout.
+      const rafFps = fpsFrames / fpsT;
+      noteFps(quality, rafFps);
       fpsFrames = 0;
       fpsT = 0;
     }
+    // Prefer work-time FPS so the readout reflects headroom (not a headless rAF cap).
+    if (lastFrameMs > 0.5) {
+      fpsDisplay = Math.min(120, 1000 / lastFrameMs);
+      fpsEl.textContent = `${Math.round(fpsDisplay)} FPS · ${lastFrameMs.toFixed(1)}ms`;
+    }
+
+    let simMs = 0;
+    let renderMs = 0;
 
     if (running && world) {
       if (!cmdBar.isOpen() && input.consumePause() && world.phase === 'playing') {
@@ -689,7 +715,10 @@ function main(): void {
       if (!paused && world.phase === 'playing') {
         acc += rawDt;
         let steps = 0;
-        while (acc >= DT && steps < 5) {
+        // Cap catch-up so a slow frame cannot spiral into multi-tick storms.
+        const maxSteps = lastFrameMs > 28 ? 2 : 4;
+        const sim0 = performance.now();
+        while (acc >= DT && steps < maxSteps) {
           let cmd: UnitCommand = input.sample(cam, rc.w, rc.h, world.controlId);
           if (cmdBar.isOpen()) {
             cmd = { ...cmd, throttle: 0, steer: 0, fire: false, jumpNext: false, jumpPrev: false, jumpId: 0 };
@@ -724,6 +753,9 @@ function main(): void {
           acc -= DT;
           steps++;
         }
+        // Drop excess backlog rather than melting the next frame.
+        if (acc > DT * 2) acc = DT;
+        simMs = performance.now() - sim0;
       } else {
         input.sample(cam, rc.w, rc.h, world.controlId);
         pruneControlGroups(groups, world);
@@ -745,11 +777,13 @@ function main(): void {
       }
       updateCamera(cam, rawDt, quality.reducedMotion);
       if (frameN % 20 === 0) rc.avoid = hud.rects();
+      const r0 = performance.now();
       renderWorld(rc, world, {
         aim: touch || cmdBar.isOpen() ? null : input.pointerWorld,
         chrome: true,
         overlays: true,
       });
+      renderMs = performance.now() - r0;
       hud.update(world, cam, rc.w, rc.h, groups);
       hud.setStick(input.stick, rc.h);
       if (frameN % 15 === 0) updateChips();
@@ -764,6 +798,9 @@ function main(): void {
       ctx.fillRect(0, 0, rc.w, rc.h);
     }
 
+    lastFrameMs = performance.now() - frameStart;
+    simMsAcc = simMs;
+    renderMsAcc = renderMs;
     requestAnimationFrame(frame);
   }
 

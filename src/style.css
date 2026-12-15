@@ -365,6 +365,25 @@ button {
   color: var(--mut);
 }
 
+/* Frame timing readout (perf / screenshot) */
+#fps-readout {
+  position: absolute;
+  left: var(--pad);
+  bottom: var(--pad);
+  z-index: 20;
+  padding: 4px 8px;
+  background: rgba(8, 14, 18, 0.82);
+  border: 1px solid rgba(230, 235, 239, 0.18);
+  font-family: var(--mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #e6ebef;
+  pointer-events: none;
+  tabular-nums: true;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Toast */
 #toast {
   position: absolute;

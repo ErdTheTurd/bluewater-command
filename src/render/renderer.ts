@@ -5,7 +5,7 @@ import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from './camera';
 import { worldToScreen } from './camera';
 import { drawDamage, drawEffect, drawGroundEffect, drawProjectile } from './effects';
-import { drawFacility } from './facilities';
+import { drawOwnerFlag } from './facilities';
 import { drawLand, drawOcean, drawSurf, islandDrawOffsets, type View } from './ocean';
 import { wrapBearing, wrapDist, wrapDrawOffsets } from '../sim/wrap';
 import { C } from './palette';
@@ -105,15 +105,21 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
     if (!offs.length) continue;
     for (const { ox, oy } of offs) drawSurf(ctx, a, time, zoom, ox, oy);
   }
+  const drawFacilities = zoom >= 0.32;
   for (const a of terrain.islands) {
     const offs = islandDrawOffsets(a, view);
     if (!offs.length) continue;
     const owner = world.factions[world.ownership[a.t.id]!]!;
     for (const { ox, oy } of offs) {
       drawLand(ctx, a, owner.color, time, zoom, mix, ox, oy);
+      if (!drawFacilities) continue;
       ctx.save();
       ctx.translate(ox, oy);
-      drawFacility(ctx, a.t, owner.color, time, zoom);
+      if (a.facilities) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(a.facilities, a.x0, a.y0, a.w, a.h);
+      }
+      drawOwnerFlag(ctx, a.t, owner.color, zoom);
       ctx.restore();
     }
   }

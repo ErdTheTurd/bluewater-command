@@ -12,5 +12,12 @@ interface Window {
     openCmd?: () => void;
     openShop?: () => void;
     openHelp?: () => void;
+    perf?: () => {
+      fps: number;
+      frameMs: number;
+      simMs: number;
+      renderMs: number;
+      quality: string;
+    };
   };
 }

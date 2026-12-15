@@ -9,6 +9,10 @@ export interface MinimapView {
   h: number;
 }
 
+/** Cached sea + ownership fill so we don't stroke every island path each frame. */
+let landCache: HTMLCanvasElement | null = null;
+let landKey = '';
+
 export function sizeMinimap(canvas: HTMLCanvasElement): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const r = canvas.getBoundingClientRect();
@@ -17,24 +21,34 @@ export function sizeMinimap(canvas: HTMLCanvasElement): void {
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
+    landKey = '';
   }
 }
 
-export function drawMinimap(canvas: HTMLCanvasElement, world: WorldState, view?: MinimapView): void {
-  const ctx = canvas.getContext('2d')!;
-  const w = canvas.width;
-  const h = canvas.height;
+function ownershipKey(world: WorldState): string {
+  // Ownership changes rarely; join is cheap at 61 entries.
+  return world.ownership.join(',');
+}
+
+function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasElement | null {
   const terrain = getTerrain();
+  if (!terrain) return null;
+  const key = `${w}x${h}:${ownershipKey(world)}`;
+  if (landCache && landKey === key) return landCache;
+
+  if (!landCache || landCache.width !== w || landCache.height !== h) {
+    landCache = document.createElement('canvas');
+    landCache.width = w;
+    landCache.height = h;
+  }
+  const ctx = landCache.getContext('2d')!;
   const sx = w / MAP_W;
   const sy = h / MAP_H;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#0a2a44';
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(terrain.sea, 0, 0, w, h);
+  ctx.fillStyle = 'rgba(4,16,30,0.4)';
   ctx.fillRect(0, 0, w, h);
-  if (terrain) {
-    ctx.drawImage(terrain.sea, 0, 0, w, h);
-    ctx.fillStyle = 'rgba(4,16,30,0.4)';
-    ctx.fillRect(0, 0, w, h);
-  }
 
   ctx.strokeStyle = 'rgba(255,255,255,0.07)';
   ctx.lineWidth = 1;
@@ -49,25 +63,40 @@ export function drawMinimap(canvas: HTMLCanvasElement, world: WorldState, view?:
   }
   ctx.stroke();
 
-  if (terrain) {
-    ctx.save();
-    ctx.scale(sx, sy);
-    for (const a of terrain.islands) {
-      const owner = world.factions[world.ownership[a.t.id]!];
-      ctx.fillStyle = '#c9bd98';
+  ctx.save();
+  ctx.scale(sx, sy);
+  for (const a of terrain.islands) {
+    const owner = world.factions[world.ownership[a.t.id]!];
+    ctx.fillStyle = '#c9bd98';
+    ctx.fill(a.path);
+    if (owner) {
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = owner.color;
       ctx.fill(a.path);
-      if (owner) {
-        ctx.globalAlpha = 0.7;
-        ctx.fillStyle = owner.color;
-        ctx.fill(a.path);
-        ctx.globalAlpha = 1;
-      }
-      ctx.lineWidth = 1.2 / sx;
-      ctx.strokeStyle = 'rgba(6,14,20,0.85)';
-      ctx.stroke(a.path);
+      ctx.globalAlpha = 1;
     }
-    ctx.restore();
+    ctx.lineWidth = 1.2 / sx;
+    ctx.strokeStyle = 'rgba(6,14,20,0.85)';
+    ctx.stroke(a.path);
   }
+  ctx.restore();
+
+  landKey = key;
+  return landCache;
+}
+
+export function drawMinimap(canvas: HTMLCanvasElement, world: WorldState, view?: MinimapView): void {
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+  const sx = w / MAP_W;
+  const sy = h / MAP_H;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#0a2a44';
+  ctx.fillRect(0, 0, w, h);
+
+  const land = ensureLandLayer(w, h, world);
+  if (land) ctx.drawImage(land, 0, 0);
 
   const dpr = w / Math.max(1, canvas.getBoundingClientRect().width || w);
   for (const u of world.units) {
