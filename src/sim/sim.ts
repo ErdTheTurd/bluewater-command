@@ -157,7 +157,7 @@ export function createWorld(
     strategicView: false,
     winner: null,
     incomeTimer: INCOME_INTERVAL * 0.5,
-    message: 'Map is live. Take the ports.',
+    message: 'The match has started. Capture ports to take control of the islands.',
     messageT: 4,
     weather: 'calm',
     wind: {
@@ -378,7 +378,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
     const u = world.units.find((x) => x.id === world.controlId);
     if (u) {
       u.controlLock = 0.15;
-      world.message = `Helm to ${u.name}.`;
+      world.message = `You're now controlling ${u.name}.`;
       world.messageT = 2;
     }
   } else if (cmd.jumpPrev) {
@@ -393,7 +393,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
     const u = world.units.find((x) => x.id === world.controlId);
     if (u) {
       u.controlLock = 0.15;
-      world.message = `Helm to ${u.name}.`;
+      world.message = `You're now controlling ${u.name}.`;
       world.messageT = 2;
     }
   } else if (cmd.jumpId > 0) {
@@ -410,7 +410,7 @@ export function stepWorld(world: WorldState, playerCmd: UnitCommand | null): voi
         unitId: target.id,
         faction: world.playerFaction,
       });
-      world.message = `Helm to ${target.name}.`;
+      world.message = `You're now controlling ${target.name}.`;
       world.messageT = 2;
     }
   }

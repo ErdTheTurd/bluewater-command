@@ -240,7 +240,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   patrol: {
     id: 'patrol',
     label: 'Easy',
-    blurb: '3 soft AI.',
+    blurb: 'Three quieter opponents.',
     aiAggro: 0.5,
     aiIncomeMult: 0.8,
     playerIncomeMult: 1.2,
@@ -251,7 +251,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   fleet: {
     id: 'fleet',
     label: 'Normal',
-    blurb: '4 AI. Even fight.',
+    blurb: 'Four opponents. A fair fight.',
     aiAggro: 0.85,
     aiIncomeMult: 1,
     playerIncomeMult: 1,
@@ -262,7 +262,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   war: {
     id: 'war',
     label: 'Hard',
-    blurb: '5 AI. Jets and armor press.',
+    blurb: 'Five opponents who push with jets and armor.',
     aiAggro: 1.2,
     aiIncomeMult: 1.2,
     playerIncomeMult: 0.88,

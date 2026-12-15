@@ -47,7 +47,10 @@ export function queueRebuild(
     readyAt: world.time + REBUILD_DELAY,
   });
   if (faction === world.playerFaction) {
-    world.message = kind === 'fighter' ? 'Jet on order.' : 'Tank on order.';
+    world.message =
+      kind === 'fighter'
+        ? 'A replacement jet is being prepared at your airfield.'
+        : 'A replacement tank is being prepared at your base.';
     world.messageT = 2.2;
   }
 }
@@ -104,7 +107,10 @@ export function tickBuilds(world: WorldState, rng: Rng): void {
       value: 0,
     });
     if (b.faction === world.playerFaction) {
-      world.message = b.kind === 'fighter' ? `${u.name} airborne.` : `${u.name} rolled out.`;
+      world.message =
+        b.kind === 'fighter'
+          ? `${u.name} is ready and airborne.`
+          : `${u.name} is ready and rolling out.`;
       world.messageT = 2.4;
     }
   }
@@ -150,7 +156,7 @@ export function tickBingoDitch(world: WorldState, rng: Rng): void {
       value: 0,
     });
     if (u.faction === world.playerFaction) {
-      world.message = `${u.name} ditched.`;
+      world.message = `${u.name} ran out of fuel and went down.`;
       world.messageT = 2.5;
     }
   }

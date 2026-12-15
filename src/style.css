@@ -372,24 +372,25 @@ button {
   top: var(--pad);
   transform: translateX(-50%);
   z-index: 14;
-  max-width: min(440px, 40vw);
-  padding: 7px 14px 7px 12px;
+  max-width: min(520px, 92vw);
+  padding: 8px 14px 8px 12px;
   background: rgba(11, 16, 21, 0.94);
   border: 1px solid var(--line);
   border-left: 3px solid var(--acc);
   font-family: var(--body);
   font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  text-align: center;
   text-transform: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 #toast.urgent {
   border-left-color: var(--danger);
   color: #ffe8e4;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.02em;
 }
 
 /* Minimap */
@@ -662,6 +663,7 @@ body.map-open #btn-jump {
 .sheet {
   position: absolute;
   inset: 0;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -762,6 +764,7 @@ body.map-open #btn-jump {
 #menu {
   position: absolute;
   inset: 0;
+  z-index: 5;
   display: flex;
   pointer-events: none;
   font-family: var(--head);
@@ -912,7 +915,9 @@ body.map-open #btn-jump {
 }
 #btn-start {
   margin-top: 2px;
+  flex: none;
   height: 54px;
+  min-height: 54px;
   font-size: 21px;
   position: relative;
   overflow: hidden;
@@ -1193,6 +1198,7 @@ body.map-open #btn-jump {
   }
   #btn-start {
     height: 44px;
+    min-height: 44px;
   }
   .m-foot {
     margin-top: 10px;
@@ -1320,7 +1326,8 @@ body.cmd-open .hud-cmd-btn {
   z-index: 11;
   pointer-events: none;
 }
-body.cmd-open #challenge-panel {
+body.cmd-open #challenge-panel,
+body.sheet-open #challenge-panel {
   visibility: hidden;
 }
 #challenge-panel .ch-row {
@@ -1331,6 +1338,10 @@ body.cmd-open #challenge-panel {
   font-size: 11px;
   color: var(--mut);
   font-family: var(--mono);
+}
+#challenge-panel .ch-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 #challenge-panel .ch-row.done {
   color: var(--acc);
@@ -1373,7 +1384,7 @@ body.cmd-open #challenge-panel {
 }
 
 .shop-dialog {
-  width: min(400px, calc(100vw - 24px));
+  width: min(440px, calc(100vw - 24px));
 }
 .shop-rows {
   display: flex;
@@ -1406,6 +1417,8 @@ body.cmd-open #challenge-panel {
   grid-column: 1;
   font-size: 12px;
   color: var(--mut);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .shop-price {
   grid-column: 2;

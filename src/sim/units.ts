@@ -667,7 +667,7 @@ export function tickLandings(world: WorldState, rng: Rng): void {
           u.cargo -= 1;
           world.events.push({ type: 'land', x: spot.x, y: spot.y, unitId: t.id, faction: u.faction });
           if (u.faction === world.playerFaction) {
-            world.message = 'Tanks ashore.';
+            world.message = 'Your tanks are ashore.';
             world.messageT = 2;
           }
         }
