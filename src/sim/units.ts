@@ -410,6 +410,29 @@ export function friendlyUnits(world: WorldState, faction: FactionId): UnitState[
   return world.units.filter((u) => u.alive && u.faction === faction);
 }
 
+/** Alive friendly jets. Used by the J hotkey. */
+export function ownedJets(world: WorldState, faction: FactionId): UnitState[] {
+  return friendlyUnits(world, faction).filter((u) => u.kind === 'fighter');
+}
+
+/**
+ * Pick a random owned jet to jump into.
+ * Prefers jets other than `currentId` when any exist; returns null if none owned.
+ */
+export function pickRandomOwnedJet(
+  world: WorldState,
+  faction: FactionId,
+  currentId: number,
+  rand: () => number = Math.random,
+): UnitState | null {
+  const jets = ownedJets(world, faction);
+  if (jets.length === 0) return null;
+  const others = jets.filter((u) => u.id !== currentId);
+  const pool = others.length > 0 ? others : jets;
+  const i = Math.floor(rand() * pool.length) % pool.length;
+  return pool[i] ?? null;
+}
+
 export function cycleControl(
   world: WorldState,
   faction: FactionId,
