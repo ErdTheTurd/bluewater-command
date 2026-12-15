@@ -25,6 +25,9 @@ export const LAND_SOFT_CAP = 12;
 /** Seconds until a lost jet/tank rebuilds at a friendly base. */
 export const REBUILD_DELAY = 14;
 
+/** How long a tank stays afloat while sinking after driving into water. */
+export const TANK_SINK_TIME = 1.15;
+
 /**
  * Six navies. Each sticks to one naming habit for hulls:
  * Bluewater = English coastal towns, Halifax = seabirds,

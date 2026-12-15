@@ -14,6 +14,10 @@ export function aiCommand(
   rng: Rng,
 ): UnitCommand {
   const cmd = emptyCommand(u.id);
+  if (u.sinkTimer > 0) {
+    cmd.throttle = 0;
+    return cmd;
+  }
   const diff = DIFFICULTIES[world.config.difficulty];
 
   u.aiTimer -= DT;
@@ -99,18 +103,43 @@ function blockedAt(world: WorldState, u: UnitState, x: number, y: number): boole
 /** Look-ahead steering: ships keep off the beach, tanks keep off the water. */
 function avoidTerrain(world: WorldState, u: UnitState, cmd: UnitCommand): void {
   if (u.branch === 'air') return;
+  if (u.sinkTimer > 0) {
+    cmd.throttle = 0;
+    cmd.steer = 0;
+    return;
+  }
   const sp = Math.hypot(u.vx, u.vy);
   const r = UNIT_STATS[u.kind].radius;
-  const look = u.branch === 'land' ? 36 + r : Math.max(90, sp * 1.9 + r * 1.4);
-  const probe = (a: number) =>
-    blockedAt(world, u, u.x + Math.cos(u.angle + a) * look, u.y + Math.sin(u.angle + a) * look);
-  if (!probe(0) && !probe(0.5) && !probe(-0.5)) return;
-  const left = probe(-0.85);
-  const right = probe(0.85);
+  // Tanks look farther and sample more bearings so they never nose into the surf.
+  const look =
+    u.branch === 'land'
+      ? 52 + r + Math.min(40, sp * 0.45)
+      : Math.max(90, sp * 1.9 + r * 1.4);
+  const probe = (a: number, dist = look) =>
+    blockedAt(
+      world,
+      u,
+      u.x + Math.cos(u.angle + a) * dist,
+      u.y + Math.sin(u.angle + a) * dist,
+    );
+  const near = u.branch === 'land' ? look * 0.55 : look;
+  const ahead =
+    probe(0) ||
+    probe(0.35) ||
+    probe(-0.35) ||
+    (u.branch === 'land' && (probe(0, near) || probe(0.55) || probe(-0.55)));
+  if (!ahead && !probe(0.5) && !probe(-0.5)) return;
+  const left = probe(-0.9) || (u.branch === 'land' && probe(-1.15));
+  const right = probe(0.9) || (u.branch === 'land' && probe(1.15));
   if (right && !left) cmd.steer = -1;
   else if (left && !right) cmd.steer = 1;
   else cmd.steer = probe(0.5) && !probe(-0.5) ? -1 : 1;
-  cmd.throttle = Math.min(cmd.throttle, u.branch === 'land' ? 0.3 : 0.45);
+  if (u.branch === 'land') {
+    // Hard brake when water is dead ahead — drowning is not a valid AI plan.
+    cmd.throttle = probe(0) || probe(0, near) ? 0 : Math.min(cmd.throttle, 0.22);
+  } else {
+    cmd.throttle = Math.min(cmd.throttle, 0.45);
+  }
 }
 
 function pickMode(
@@ -159,9 +188,19 @@ function pickMode(
 
   if (u.kind === 'tank') {
     const here = landAt(world.territories, u.x, u.y);
-    if (enemy && dist(u.x, u.y, enemy.x, enemy.y) < 520 && rng.chance(0.65 + aggro * 0.15)) {
+    // Only chase armor that shares dry ground — never drive into the drink for a ship.
+    const landFoe =
+      enemy &&
+      enemy.branch === 'land' &&
+      landAt(world.territories, enemy.x, enemy.y) &&
+      (!here || landAt(world.territories, enemy.x, enemy.y)?.id === here.id);
+    if (
+      landFoe &&
+      dist(u.x, u.y, enemy!.x, enemy!.y) < 520 &&
+      rng.chance(0.65 + aggro * 0.15)
+    ) {
       u.aiMode = 'attack';
-      u.aiTarget = enemy.id;
+      u.aiTarget = enemy!.id;
       return;
     }
     // Push to enemy depot on this island, or the nearest contested land tile we're on.
@@ -258,7 +297,13 @@ function resolveTarget(
 ): { x: number; y: number } | null {
   if (u.aiMode === 'attack' || u.aiMode === 'intercept' || u.aiMode === 'strike') {
     const enemy = world.units.find((o) => o.id === u.aiTarget && o.alive);
-    if (enemy) return { x: enemy.x, y: enemy.y };
+    if (enemy) {
+      // Tanks refuse waterborne chase targets so pathing stays ashore.
+      if (u.branch === 'land' && landAt(world.territories, enemy.x, enemy.y) === null) {
+        return null;
+      }
+      return { x: enemy.x, y: enemy.y };
+    }
   }
   if (u.aiMode === 'cover') {
     const mate = world.units.find((o) => o.id === u.aiTarget && o.alive);

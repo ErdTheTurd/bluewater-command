@@ -113,6 +113,46 @@ export function drawEffect(ctx: CanvasRenderingContext2D, e: Effect): void {
       }
       break;
     }
+    case 'sink': {
+      // Uneven ripples + a few lazy bubbles — reads as a hull going under, not a VFX pack.
+      const a = (1 - t) * (0.55 + 0.45 * Math.sin(Math.min(1, t * 1.4) * Math.PI));
+      const rx = (8 + 22 * easeOut(t)) * s;
+      const ry = rx * (0.55 + rnd(e.id, 1) * 0.2);
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.angle * 0.15 + (rnd(e.id, 2) - 0.5) * 0.4);
+      ctx.strokeStyle = `rgba(228,244,248,${a * 0.7})`;
+      ctx.lineWidth = 1.6 * (1 - t) + 0.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(210,232,238,${a * 0.35})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(1.5, 0.8, rx * 0.62, ry * 0.7, 0.2, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+      for (let i = 0; i < 5; i++) {
+        const rise = easeOut(t) * (10 + rnd(e.id, i + 3) * 14);
+        const drift = (rnd(e.id, i + 8) - 0.5) * 16 * s;
+        const br = (1.2 + rnd(e.id, i + 11) * 2.2) * s * (1 - t * 0.5);
+        const bx = e.x + drift + Math.cos(e.angle) * (rnd(e.id, i) - 0.5) * 8;
+        const by = e.y - rise * 0.35 + Math.sin(e.angle) * (rnd(e.id, i + 5) - 0.5) * 6;
+        ctx.strokeStyle = `rgba(246,253,253,${a * (0.55 + rnd(e.id, i) * 0.35)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0.15, TAU - 0.4);
+        ctx.stroke();
+        if (rnd(e.id, i + 14) > 0.45) {
+          ctx.fillStyle = `rgba(246,253,253,${a * 0.35})`;
+          ctx.beginPath();
+          ctx.arc(bx - br * 0.25, by - br * 0.2, br * 0.35, 0, TAU);
+          ctx.fill();
+        }
+      }
+      puff(ctx, e.x, e.y, (5 + 10 * t) * s, '200,220,226', 0.22 * a);
+      break;
+    }
     case 'dust': {
       const a = 1 - t;
       puff(ctx, e.x, e.y, (7 + 18 * easeOut(t)) * s, '186,168,126', 0.55 * a);

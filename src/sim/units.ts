@@ -2,6 +2,7 @@ import {
   AMPHIB_CARGO,
   DT,
   MAX_FUEL,
+  TANK_SINK_TIME,
   UNIT_NAMES,
   UNIT_STATS,
 } from './constants';
@@ -53,6 +54,7 @@ export function createUnit(
     maxAmmo: stats.maxAmmo,
     resupply: 'none',
     bingoTimer: 0,
+    sinkTimer: 0,
     alive: true,
     controlLock: 0,
     name,
@@ -78,13 +80,14 @@ export function createUnit(
 }
 
 /**
- * Keep ships in water (hull margin so bows don't park on the beach) and tanks
- * on land. Jets ignore terrain. Ghost ships pass through. Landward velocity is
- * stripped so units slide along the shoreline instead of bouncing or tunneling.
+ * Keep ships in water (hull margin so bows don't park on the beach) and nudge
+ * tanks inland near the shore. Once a tank leaves land it starts sinking —
+ * no rescue teleport. Jets ignore terrain. Ghost ships pass through.
  */
 function applyTerrainConstraints(world: WorldState, u: UnitState): void {
   if (u.ghost) return;
   if (u.branch === 'air') return;
+  if (u.sinkTimer > 0) return;
 
   if (u.branch === 'sea') {
     // Docks sit ~80u offshore; a radius-scaled margin still lets ships kiss the pier.
@@ -95,11 +98,7 @@ function applyTerrainConstraints(world: WorldState, u: UnitState): void {
     return;
   }
 
-  if (!resolveLandUnit(world, u)) {
-    u.vx *= 0.5;
-    u.vy *= 0.5;
-    u.hp -= 8 * DT;
-  }
+  resolveLandUnit(world, u);
 }
 
 /** Push a sea unit into open water and kill the landward velocity component. */
@@ -155,8 +154,11 @@ function resolveSeaUnit(world: WorldState, u: UnitState, margin: number): void {
   u.y = c.y;
 }
 
-/** Push a tank back onto land; returns false if no land was nearby. */
-function resolveLandUnit(world: WorldState, u: UnitState): boolean {
+/**
+ * Keep tanks a few units inland while they still have ground under them.
+ * Driving into open water starts a sink countdown (handled by tickTankSink).
+ */
+function resolveLandUnit(world: WorldState, u: UnitState): void {
   const here = landAt(world.territories, u.x, u.y);
   if (here) {
     const margin = 6;
@@ -171,35 +173,51 @@ function resolveLandUnit(world: WorldState, u: UnitState): boolean {
         u.vy -= intoWater * shore.ny;
       }
     }
-    return true;
+    return;
   }
 
-  let best: ReturnType<typeof nearestShore> | null = null;
-  let bestD = Infinity;
-  for (const t of world.territories) {
-    if (t.kind === 'sea') continue;
-    const shore = nearestShore(t.poly, u.x, u.y);
-    if (shore.depth < bestD) {
-      bestD = shore.depth;
-      best = shore;
-    }
+  // Off the shore — begin sinking unless god mode already covers this hull.
+  if (u.godMode || u.kind !== 'tank') return;
+  if (u.sinkTimer <= 0) {
+    u.sinkTimer = TANK_SINK_TIME;
+    beginTankSinkFx(world, u);
   }
-  if (!best || bestD > 220) return false;
-  u.x = best.x - best.nx * 10;
-  u.y = best.y - best.ny * 10;
-  const intoWater = u.vx * best.nx + u.vy * best.ny;
-  if (intoWater > 0) {
-    u.vx -= intoWater * best.nx;
-    u.vy -= intoWater * best.ny;
-  }
-  u.vx *= 0.6;
-  u.vy *= 0.6;
-  return landAt(world.territories, u.x, u.y) !== null;
+}
+
+/** First splash / ripple when a tank leaves solid ground. */
+export function beginTankSinkFx(world: WorldState, u: UnitState): void {
+  world.effects.push({
+    id: world.nextId++,
+    kind: 'sink',
+    x: u.x,
+    y: u.y,
+    angle: u.angle,
+    life: 0.85,
+    maxLife: 0.85,
+    scale: 1.05,
+    faction: u.faction,
+  });
+  world.effects.push({
+    id: world.nextId++,
+    kind: 'splash',
+    x: u.x + Math.cos(u.angle) * 6,
+    y: u.y + Math.sin(u.angle) * 6,
+    angle: u.angle,
+    life: 0.55,
+    maxLife: 0.55,
+    scale: 0.85,
+    faction: u.faction,
+  });
 }
 
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
   if (!u.alive) return;
   if (u.invuln > 0) u.invuln = Math.max(0, u.invuln - DT);
+  // Sinking tanks ignore helm — tickTankSink owns their motion.
+  if (u.sinkTimer > 0) {
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    return;
+  }
   if (u.freezeTimer > 0) {
     u.freezeTimer = Math.max(0, u.freezeTimer - DT);
     u.vx *= 0.9;
@@ -298,7 +316,7 @@ export function tryFire(
   aimX: number,
   aimY: number,
 ): boolean {
-  if (!u.alive || u.reload > 0 || u.ammo < 1 || u.freezeTimer > 0) return false;
+  if (!u.alive || u.reload > 0 || u.ammo < 1 || u.freezeTimer > 0 || u.sinkTimer > 0) return false;
   const stats = effectiveStats(u, world.shopHoming, world.shopPathing);
   const ang =
     u.branch === 'land'
@@ -529,11 +547,11 @@ export function separateUnits(world: WorldState): void {
   const seen = new Set<string>();
   const nearby: UnitState[] = [];
   for (const a of world.units) {
-    if (!a.alive || a.ghost) continue;
+    if (!a.alive || a.ghost || a.sinkTimer > 0) continue;
     const ra = UNIT_STATS[a.kind].radius * (a.cmdSize || 1);
     hash.queryRadius(a.x, a.y, ra * 3 + 40, nearby);
     for (const b of nearby) {
-      if (b.id <= a.id || b.ghost || b.branch !== a.branch) continue;
+      if (b.id <= a.id || b.ghost || b.sinkTimer > 0 || b.branch !== a.branch) continue;
       const pair = a.id + ':' + b.id;
       if (seen.has(pair)) continue;
       seen.add(pair);

@@ -251,6 +251,9 @@ const q1 = (v: number): number => Math.round(v * 10) / 10;
 const centi = (v: number): number => Math.round(v * 100);
 
 export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
+  // Tanks piggy-back sink remaining on the fuel slot so clients can fade/tilt
+  // without a protocol bump (jets are the only units that use fuel).
+  const fuelOrSink = u.kind === 'tank' && u.sinkTimer > 0 ? u.sinkTimer : u.fuel;
   return [
     u.id,
     u.faction,
@@ -264,7 +267,7 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     Math.round(u.hp),
     Math.round(u.maxHp),
     centi(u.reload),
-    centi(u.fuel),
+    centi(fuelOrSink),
     u.alive ? 1 : 0,
   ];
 }
