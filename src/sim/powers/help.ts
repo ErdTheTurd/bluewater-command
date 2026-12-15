@@ -25,7 +25,7 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
   {
     label: '/friendly [on|off]',
     fill: '/friendly',
-    desc: 'Your weapons and rams skip friendly units.',
+    desc: 'Friendly fire is always off. Your side never hurts its own units.',
   },
   {
     label: '/ghost [on|off]',

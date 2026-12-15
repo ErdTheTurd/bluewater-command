@@ -98,15 +98,15 @@ run('parseMinesArgs and weather and guns', () => {
   assert.equal(parseGunsCount('reset'), 0);
 });
 
-run('spare list: self, friendly, ghost, invuln', () => {
+run('spare list: self, same faction, ghost, invuln', () => {
   const w = createWorld(42, 'patrol');
   const me = w.units.find((u) => u.faction === w.playerFaction)!;
-  me.friendly = true;
+  me.friendly = false;
   const friend = w.units.find((u) => u.alive && u.faction === me.faction && u.id !== me.id)!;
   const foe = w.units.find((u) => u.alive && u.faction !== me.faction)!;
   const ctx = spareFromUnit(w, me)!;
   assert.equal(isSpared(w, ctx, me), true);
-  assert.equal(isSpared(w, ctx, friend), true);
+  assert.equal(isSpared(w, ctx, friend), true, 'same faction is always spared');
   assert.equal(isSpared(w, ctx, foe), false);
   foe.ghost = true;
   assert.equal(isSpared(w, ctx, foe), true);

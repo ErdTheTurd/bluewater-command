@@ -539,7 +539,7 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
       ship.friendly = cmd.on;
       return {
         ok: true,
-        message: cmd.on ? 'Friendly fire is off.' : 'Friendly fire is on.',
+        message: 'Friendly fire stays off. Your weapons will not hurt your own side.',
       };
     case 'autodrive':
       ship.autoDrive = cmd.on;
@@ -711,7 +711,9 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
       const target = world.units.find((u) => u.id === cmd.targetId && u.alive);
       if (!target) return { ok: false, message: 'No valid lock.' };
       if (sparedByOwner(world, ship.id, target)) return { ok: false, message: 'That target is spared.' };
-      if (target.faction === ship.faction && ship.friendly) return { ok: false, message: "That's a friendly." };
+      if (target.faction === ship.faction) {
+        return { ok: false, message: 'That is one of yours, so the strike will not lock on.' };
+      }
       world.projectiles.push({
         id: world.nextId++,
         ownerId: ship.id,
