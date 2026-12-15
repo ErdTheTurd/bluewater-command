@@ -35,10 +35,12 @@ export function mountHelpPanel(root: HTMLElement): HelpPanelApi {
     open() {
       open = true;
       el.classList.remove('hidden');
+      document.body.classList.add('sheet-open');
     },
     close() {
       open = false;
       el.classList.add('hidden');
+      document.body.classList.remove('sheet-open');
     },
     isOpen: () => open,
   };
