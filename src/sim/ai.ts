@@ -3,7 +3,7 @@ import { angleDiff, clamp, dist, normAngle, polyCentroid } from './math';
 import { isLandKind, landAt } from './map';
 import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
-import { nearestEnemy, tryFire } from './units';
+import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
 import type { Rng } from './rng';
 
 /** Drive a non-player unit through the shared command interface. */
@@ -18,11 +18,11 @@ export function aiCommand(
   u.aiTimer -= DT;
   if (u.aiTimer <= 0) {
     pickMode(world, u, rng, diff.aiAggro);
-    u.aiTimer = rng.range(1.2, 3.2);
+    u.aiTimer = rng.range(1.0, 2.8);
   }
 
   const targetPos = resolveTarget(world, u);
-  const enemy = nearestEnemy(world, u, u.branch === 'air' ? 700 : 520);
+  const enemy = nearestEnemy(world, u, u.branch === 'air' ? 780 : 520);
 
   if (targetPos) {
     const desired = Math.atan2(targetPos.y - u.y, targetPos.x - u.x);
@@ -31,11 +31,11 @@ export function aiCommand(
     const d = dist(u.x, u.y, targetPos.x, targetPos.y);
     if (u.branch === 'air') {
       cmd.throttle = d > 180 ? 1 : 0.55;
-      cmd.secondary = d > 400 && Math.abs(ad) < 0.4;
+      cmd.secondary = d > 400 && Math.abs(ad) < 0.4 && u.fuel > 14;
     } else if (u.branch === 'sea') {
       cmd.throttle = d > 120 ? (Math.abs(ad) < 0.9 ? 1 : 0.45) : 0.15;
     } else {
-      cmd.throttle = d > 60 ? (Math.abs(ad) < 0.7 ? 1 : 0.4) : 0.05;
+      cmd.throttle = d > 60 ? (Math.abs(ad) < 0.7 ? 1 : 0.45) : 0.08;
     }
   } else {
     cmd.throttle = u.branch === 'air' ? 0.6 : 0.2;
@@ -50,9 +50,6 @@ export function aiCommand(
     const ay = enemy.y + enemy.vy * lead + rng.range(-jitter, jitter);
     cmd.aimX = ax;
     cmd.aimY = ay;
-    if (u.branch === 'land') {
-      // turret handled in applyUnitCommand via aim
-    }
     const range = UNIT_STATS[u.kind].fireRange;
     const d = dist(u.x, u.y, enemy.x, enemy.y);
     const facing =
@@ -63,12 +60,11 @@ export function aiCommand(
       cmd.fire = rng.chance(0.55 + diff.aiAggro * 0.25);
     }
     // Engage overrides soft patrol
-    if (u.aiMode === 'patrol' || u.aiMode === 'hold') {
+    if (u.aiMode === 'patrol' || u.aiMode === 'hold' || u.aiMode === 'cover') {
       if (d < range * 1.3) {
         const desired = Math.atan2(enemy.y - u.y, enemy.x - u.x);
         const ad = angleDiff(u.angle, desired);
         if (u.branch === 'sea') {
-          // Broadside preference
           const side = desired + (ad > 0 ? Math.PI / 2 : -Math.PI / 2);
           const sad = angleDiff(u.angle, side);
           cmd.steer = clamp(sad * 1.5, -1, 1);
@@ -84,8 +80,8 @@ export function aiCommand(
     cmd.aimY = u.y + Math.sin(u.angle) * 200;
   }
 
-  // Fighter bingo fuel → return
-  if (u.kind === 'fighter' && u.fuel < 10) {
+  // Fighter bingo fuel → return to field or carrier
+  if (u.kind === 'fighter' && u.fuel < 14) {
     u.aiMode = 'return';
   }
 
@@ -129,15 +125,30 @@ function pickMode(
   const enemy = nearestEnemy(world, u, 900);
 
   if (u.kind === 'fighter') {
-    if (u.fuel < 12) {
+    if (u.fuel < 16) {
       u.aiMode = 'return';
       const home = owned.find((t) => t.kind === 'airbase') ?? owned[0];
       u.aiTarget = home ? home.id : 0;
       return;
     }
-    if (enemy && rng.chance(0.5 + aggro * 0.3)) {
+    // Prefer striking ships, then cover friendlies, then intercept.
+    const ship = nearestEnemyShip(world, u, 900);
+    if (ship && rng.chance(0.45 + aggro * 0.35)) {
+      u.aiMode = 'strike';
+      u.aiTarget = ship.id;
+      return;
+    }
+    if (enemy && rng.chance(0.4 + aggro * 0.25)) {
       u.aiMode = 'intercept';
       u.aiTarget = enemy.id;
+      return;
+    }
+    const fleet = world.units.find(
+      (o) => o.alive && o.faction === u.faction && o.branch === 'sea' && o.kind !== 'amphib',
+    );
+    if (fleet && rng.chance(0.35)) {
+      u.aiMode = 'cover';
+      u.aiTarget = fleet.id;
       return;
     }
     u.aiMode = 'patrol';
@@ -147,14 +158,25 @@ function pickMode(
 
   if (u.kind === 'tank') {
     const here = landAt(world.territories, u.x, u.y);
-    if (enemy && dist(u.x, u.y, enemy.x, enemy.y) < 520 && rng.chance(0.7)) {
+    if (enemy && dist(u.x, u.y, enemy.x, enemy.y) < 520 && rng.chance(0.65 + aggro * 0.15)) {
       u.aiMode = 'attack';
       u.aiTarget = enemy.id;
       return;
     }
+    // Push to enemy depot on this island, or the nearest contested land tile we're on.
+    if (here && world.ownership[here.id] !== u.faction) {
+      u.aiMode = 'capture';
+      u.aiTarget = here.id;
+      return;
+    }
+    // Hold the depot for repair / AA cover. Cross-island moves are amphib work.
     if (here) {
       u.aiTarget = here.id;
-      u.aiMode = world.ownership[here.id] === u.faction ? 'patrol' : 'capture';
+      u.aiMode = 'patrol';
+      // Drive inland to the depot so armor clusters on the objective.
+      if (dist(u.x, u.y, here.depot.x, here.depot.y) > 90 && rng.chance(0.55)) {
+        u.aiMode = 'capture';
+      }
     }
     return;
   }
@@ -166,12 +188,19 @@ function pickMode(
           (a, b) =>
             dist(u.x, u.y, a.depot.x, a.depot.y) - dist(u.x, u.y, b.depot.x, b.depot.y),
         )
-        .slice(0, 3);
+        .slice(0, 4);
       const unguarded = near.filter(
-        (t) => !world.units.some((o) => o.alive && o.faction !== u.faction && o.branch === 'land' && landAt(world.territories, o.x, o.y)?.id === t.id),
+        (t) =>
+          !world.units.some(
+            (o) =>
+              o.alive &&
+              o.faction !== u.faction &&
+              o.branch === 'land' &&
+              landAt(world.territories, o.x, o.y)?.id === t.id,
+          ),
       );
       u.aiMode = 'invade';
-      u.aiTarget = rng.pick(unguarded.length && rng.chance(0.6 + aggro * 0.2) ? unguarded : near).id;
+      u.aiTarget = rng.pick(unguarded.length && rng.chance(0.55 + aggro * 0.25) ? unguarded : near).id;
       return;
     }
     u.aiMode = 'return';
@@ -192,9 +221,12 @@ function pickMode(
     return;
   }
 
-  if (enemyLand.length && (u.kind === 'destroyer' || u.kind === 'cruiser') && rng.chance(0.3 * aggro)) {
+  if (enemyLand.length && (u.kind === 'destroyer' || u.kind === 'cruiser') && rng.chance(0.35 * aggro)) {
     u.aiMode = 'escort';
-    const coast = enemyLand.find((t) => t.kind === 'port') ?? enemyLand[0]!;
+    const coast =
+      enemyLand.find((t) => t.kind === 'port') ??
+      enemyLand.find((t) => t.kind === 'airbase') ??
+      enemyLand[0]!;
     u.aiTarget = coast.id;
     return;
   }
@@ -204,15 +236,38 @@ function pickMode(
   u.aiTarget = rng.pick(seas.length ? seas : world.territories).id;
 }
 
+function nearestEnemyShip(world: WorldState, u: UnitState, maxRange: number): UnitState | null {
+  let best: UnitState | null = null;
+  let bestD = maxRange;
+  for (const o of world.units) {
+    if (!o.alive || o.faction === u.faction || o.ghost || o.isEscort) continue;
+    if (o.branch !== 'sea') continue;
+    const d = dist(u.x, u.y, o.x, o.y);
+    if (d < bestD) {
+      bestD = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
 function resolveTarget(
   world: WorldState,
   u: UnitState,
 ): { x: number; y: number } | null {
-  if (u.aiMode === 'attack' || u.aiMode === 'intercept') {
+  if (u.aiMode === 'attack' || u.aiMode === 'intercept' || u.aiMode === 'strike') {
     const enemy = world.units.find((o) => o.id === u.aiTarget && o.alive);
     if (enemy) return { x: enemy.x, y: enemy.y };
   }
+  if (u.aiMode === 'cover') {
+    const mate = world.units.find((o) => o.id === u.aiTarget && o.alive);
+    if (mate) {
+      const k = world.time * 0.5 + u.id;
+      return { x: mate.x + Math.cos(k) * 140, y: mate.y + Math.sin(k) * 140 };
+    }
+  }
   if (u.aiMode === 'return') {
+    // Prefer airbase, then carrier deck, then any port.
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
     for (const t of world.territories) {
@@ -227,7 +282,18 @@ function resolveTarget(
         best = p;
       }
     }
+    if (u.kind === 'fighter') {
+      const deck = nearFriendlyCarrier(world, u, 2000);
+      if (deck) {
+        const d = dist(u.x, u.y, deck.x, deck.y);
+        if (d < bestD) best = { x: deck.x, y: deck.y };
+      }
+    }
     if (best) return { ...best };
+  }
+  if (u.aiMode === 'capture') {
+    const terr = world.territories[u.aiTarget];
+    if (terr) return { ...terr.depot };
   }
   const terr = world.territories[u.aiTarget];
   if (terr) {
@@ -237,6 +303,7 @@ function resolveTarget(
       const k = world.time * 0.12 + u.id * 1.7;
       return { x: c.x + Math.cos(k) * 220, y: c.y + Math.sin(k * 1.3) * 180 };
     }
+    if (u.branch === 'land') return { ...terr.depot };
     return c;
   }
   return null;

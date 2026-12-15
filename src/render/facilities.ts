@@ -21,7 +21,9 @@ export function clearings(t: TerritoryDef): Clearing[] {
     for (let k = -60; k <= 30; k += 30)
       out.push({ x: t.depot.x + ax * k - ay * 52, y: t.depot.y + ay * k + ax * 52, r: 40 });
   } else if (t.kind === 'land') {
-    out.push({ x: t.depot.x, y: t.depot.y, r: 62 });
+    out.push({ x: t.depot.x, y: t.depot.y, r: 78 });
+    out.push({ x: t.depot.x - 48, y: t.depot.y - 36, r: 22 });
+    out.push({ x: t.depot.x + 50, y: t.depot.y + 30, r: 22 });
   }
   return out;
 }
@@ -284,6 +286,38 @@ function drawAirbase(ctx: CanvasRenderingContext2D, t: TerritoryDef): void {
       ctx.arc(60.8, fy - 1.2, 3.4, 0, Math.PI * 2);
       ctx.fill();
     }
+    // AA pads beside the apron
+    ctx.fillStyle = '#5c6368';
+    ctx.fillRect(-96, 28, 16, 16);
+    ctx.fillRect(78, 28, 16, 16);
+    ctx.fillStyle = '#7a8288';
+    ctx.fillRect(-94, 30, 12, 12);
+    ctx.fillRect(80, 30, 12, 12);
+  });
+  drawAaNest(ctx, t.depot.x + Math.cos(t.axis) * -100, t.depot.y + Math.sin(t.axis) * -100 + 36, t.axis);
+  drawAaNest(ctx, t.depot.x + Math.cos(t.axis) * 90, t.depot.y + Math.sin(t.axis) * 90 + 36, t.axis + 0.6);
+}
+
+function drawAaNest(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number): void {
+  frame(ctx, x, y, ang, () => {
+    ctx.fillStyle = 'rgba(8,14,10,0.28)';
+    ctx.beginPath();
+    ctx.arc(1.2, 1.6, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#6a7168';
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8b9288';
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4a5248';
+    ctx.fillRect(-2.2, -14, 4.4, 16);
+    ctx.fillStyle = '#c4c9c2';
+    ctx.fillRect(-1.4, -13.2, 2.8, 12);
+    ctx.fillStyle = '#3a4240';
+    ctx.fillRect(-5.5, 4, 11, 3.2);
   });
 }
 
@@ -291,50 +325,60 @@ function drawDepot(ctx: CanvasRenderingContext2D, t: TerritoryDef): void {
   frame(ctx, t.depot.x, t.depot.y, 0.12 + (t.id % 4) * 0.35, () => {
     // Gravel yard
     ctx.fillStyle = 'rgba(8,14,10,0.2)';
-    ctx.fillRect(-52 + 1.5, -38 + 2, 104, 76);
+    ctx.fillRect(-58 + 1.5, -42 + 2, 116, 84);
     ctx.fillStyle = '#8f8a74';
-    ctx.fillRect(-52, -38, 104, 76);
+    ctx.fillRect(-58, -42, 116, 84);
     ctx.fillStyle = '#a39e86';
-    ctx.fillRect(-50, -36, 100, 72);
+    ctx.fillRect(-56, -40, 112, 80);
     // Roads
     ctx.fillStyle = '#6d6a5c';
-    ctx.fillRect(-52, -2.5, 104, 5);
-    ctx.fillRect(-2.5, -38, 5, 76);
+    ctx.fillRect(-58, -2.5, 116, 5);
+    ctx.fillRect(-2.5, -42, 5, 84);
     ctx.fillStyle = 'rgba(230,220,170,0.5)';
-    for (let x = -48; x < 48; x += 10) ctx.fillRect(x, -0.3, 5, 0.6);
+    for (let x = -52; x < 52; x += 10) ctx.fillRect(x, -0.3, 5, 0.6);
     // Barracks & sheds
-    box(ctx, -44, -32, 30, 12, '#c8c6bb', '#7e7c70');
-    box(ctx, 12, -32, 30, 12, '#c8c6bb', '#7e7c70');
-    box(ctx, -44, 14, 24, 14, '#bdbcae', '#76746a');
-    box(ctx, 16, 12, 20, 10, '#c8c6bb', '#7e7c70');
+    box(ctx, -48, -36, 30, 12, '#c8c6bb', '#7e7c70');
+    box(ctx, 14, -36, 30, 12, '#c8c6bb', '#7e7c70');
+    box(ctx, -48, 16, 24, 14, '#bdbcae', '#76746a');
+    box(ctx, 18, 14, 20, 10, '#c8c6bb', '#7e7c70');
+    // Repair bay
+    box(ctx, -18, -18, 28, 14, '#9aa39a', '#5f6860');
+    ctx.fillStyle = 'rgba(60,90,70,0.45)';
+    ctx.fillRect(-16, -16, 24, 10);
+    // Ammo bunkers
+    box(ctx, 36, -8, 14, 10, '#7a6a52', '#4e4436');
+    box(ctx, 36, 6, 14, 10, '#7a6a52', '#4e4436');
     // Radar dome
     ctx.fillStyle = 'rgba(8,14,10,0.3)';
     ctx.beginPath();
-    ctx.arc(-6 + 1.5, 24 + 2, 6, 0, Math.PI * 2);
+    ctx.arc(-6 + 1.5, 28 + 2, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#d9dde0';
     ctx.beginPath();
-    ctx.arc(-6, 24, 6, 0, Math.PI * 2);
+    ctx.arc(-6, 28, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#8a9298';
     ctx.lineWidth = 0.6;
     ctx.stroke();
     ctx.fillStyle = '#f2f4f5';
     ctx.beginPath();
-    ctx.arc(-7.2, 22.8, 2.6, 0, Math.PI * 2);
+    ctx.arc(-7.2, 26.8, 2.6, 0, Math.PI * 2);
     ctx.fill();
     // Vehicle park
     for (let i = 0; i < 5; i++) {
       ctx.fillStyle = '#5c6659';
-      ctx.fillRect(22 + i * 5, 26, 4, 7);
+      ctx.fillRect(22 + i * 5, 30, 4, 7);
     }
     // Fence
     ctx.strokeStyle = 'rgba(40,46,40,0.7)';
     ctx.lineWidth = 0.7;
     ctx.setLineDash([2, 1.6]);
-    ctx.strokeRect(-52, -38, 104, 76);
+    ctx.strokeRect(-58, -42, 116, 84);
     ctx.setLineDash([]);
   });
+  // AA nests at the yard corners
+  drawAaNest(ctx, t.depot.x - 48, t.depot.y - 36, -0.4);
+  drawAaNest(ctx, t.depot.x + 50, t.depot.y + 30, 0.9);
 }
 
 export function drawFacility(

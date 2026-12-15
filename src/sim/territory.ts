@@ -23,11 +23,14 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
     for (const tid of landIds) {
       const t = world.territories[tid]!;
       if (pointInTerritory(t, u.x, u.y)) {
-        // Sea units only count at ports for capture; tanks anywhere on land
-        if (u.branch === 'sea' && t.kind !== 'port' && u.kind !== 'amphib') continue;
-        if (u.branch === 'sea' && t.kind === 'land') continue;
+        // Land and airbases need ground presence. Ports need tanks or landing ships —
+        // gunships alone cannot flip a quay.
+        if (u.branch === 'sea') {
+          if (u.kind !== 'amphib') continue;
+          if (t.kind !== 'port') continue;
+        }
         const m = present.get(tid)!;
-        m.set(u.faction, (m.get(u.faction) ?? 0) + (u.branch === 'land' ? 1.25 : 0.85));
+        m.set(u.faction, (m.get(u.faction) ?? 0) + (u.branch === 'land' ? 1.35 : 0.9));
       }
     }
   }
@@ -209,16 +212,16 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
 
   if (options.length === 0) return;
 
-  // Prefer filling weakest branch
+  // Prefer filling air and land first so jets and tanks stay in the fight.
   const seaN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'sea').length;
   const airN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'air').length;
   const landN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'land').length;
   options.sort((a, b) => {
     const score = (k: UnitKind) => {
       const br = UNIT_STATS[k].branch;
-      if (br === 'sea') return -seaN + rng.range(0, 1);
-      if (br === 'air') return -airN + rng.range(0, 1);
-      return -landN + rng.range(0, 1);
+      if (br === 'air') return 4 - airN + rng.range(0, 1);
+      if (br === 'land') return 3.5 - landN + rng.range(0, 1);
+      return 1.2 - seaN * 0.15 + rng.range(0, 1);
     };
     return score(b.kind) - score(a.kind);
   });

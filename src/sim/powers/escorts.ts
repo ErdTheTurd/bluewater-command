@@ -138,6 +138,7 @@ export function fireEscortVolley(
         kind: 'shell',
         homing: false,
         pathing: false,
+        ownerBranch: owner.branch,
         turnRate: 0,
         targetId: 0,
         blast: 0,

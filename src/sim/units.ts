@@ -1,4 +1,10 @@
-import { DT, UNIT_NAMES, UNIT_STATS } from './constants';
+import {
+  AMPHIB_CARGO,
+  DT,
+  MAX_FUEL,
+  UNIT_NAMES,
+  UNIT_STATS,
+} from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
 import { clampToMap, landAt, nearestShore } from './map';
 import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
@@ -20,6 +26,8 @@ export function createUnit(
   const pool = UNIT_NAMES[faction]?.[stats.branch] ?? UNIT_NAMES[0]![stats.branch];
   const name = rng.pick(pool);
   const id = world.nextId++;
+  const plate = kind === 'tank' ? 1 + world.shopTankPlate * 0.12 : 1;
+  const maxHp = Math.round(stats.maxHp * plate);
   return {
     id,
     faction,
@@ -31,16 +39,18 @@ export function createUnit(
     vy: 0,
     angle,
     turret: angle,
-    hp: stats.maxHp,
-    maxHp: stats.maxHp,
+    hp: maxHp,
+    maxHp,
     reload: 0,
-    cargo: kind === 'amphib' ? 2 : 0,
+    cargo: kind === 'amphib' ? AMPHIB_CARGO : kind === 'carrier' ? 2 : 0,
     aiTimer: rng.range(0.2, 1.2),
     aiTarget: 0,
     aiMode: 'patrol',
-    fuel: kind === 'fighter' ? 45 : 0,
+    fuel: kind === 'fighter' ? MAX_FUEL : 0,
     ammo: stats.maxAmmo,
     maxAmmo: stats.maxAmmo,
+    resupply: 'none',
+    bingoTimer: 0,
     alive: true,
     controlLock: 0,
     name,
@@ -230,17 +240,25 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
       u.vy = (u.vy / sp) * stats.maxSpeed;
     }
   } else if (u.branch === 'air') {
-    const throttle = clamp(cmd.throttle, 0.25, 1); // jets don't hover
-    const afterburner = cmd.secondary ? 1.35 : 1;
+    const dry = u.fuel <= 0;
+    const throttle = clamp(cmd.throttle, dry ? 0.15 : 0.2, dry ? 0.42 : 1);
+    const afterburner = !dry && cmd.secondary ? 1.35 : 1;
     const steer = clamp(cmd.steer, -1, 1);
     // Bank: turn rate rises with afterburner
-    u.angle = normAngle(u.angle + steer * stats.turnRate * (cmd.secondary ? 1.25 : 1) * DT);
+    u.angle = normAngle(u.angle + steer * stats.turnRate * (afterburner > 1 ? 1.25 : 1) * DT);
     const targetSp = stats.maxSpeed * throttle * afterburner;
     const cur = Math.hypot(u.vx, u.vy);
     const next = cur + (targetSp - cur) * (1 - Math.pow(UNIT_STATS[u.kind].drag, 60 * DT));
     u.vx = Math.cos(u.angle) * next;
     u.vy = Math.sin(u.angle) * next;
-    u.fuel = Math.max(0, u.fuel - DT * (cmd.secondary ? 2.2 : 1));
+    if (!u.godMode) {
+      u.fuel = Math.max(0, u.fuel - DT * (afterburner > 1 ? 2.2 : 1));
+    }
+    if (dry) {
+      u.bingoTimer += DT;
+    } else {
+      u.bingoTimer = 0;
+    }
   } else {
     // Tank: hull steers, turret aims independently
     const throttle = clamp(cmd.throttle, -0.5, 1);
@@ -298,20 +316,32 @@ export function tryFire(
   const speed = stats.projectileSpeed;
   const baseKind =
     u.branch === 'air' ? 'missile' : u.branch === 'land' ? 'cannon' : 'shell';
-  const useHoming = stats.homing && (u.godMode || u.angel || u.branch === 'air' || u.branch === 'sea');
-  const guns = Math.max(1, stats.guns);
-  const spread = guns > 1 ? 0.08 : 0;
+  // Jets get light seek on rockets so strikes land on ships and armor.
+  const jetSeek = u.branch === 'air';
+  const shopSeek = stats.homing && (u.godMode || u.angel || u.branch === 'air' || u.branch === 'sea');
+  const useHoming = shopSeek || jetSeek;
+  const guns = Math.max(1, stats.guns + (u.kind === 'fighter' && world.shopRockets > 0 ? world.shopRockets : 0));
+  const spread = guns > 1 ? 0.08 : jetSeek ? 0.04 : 0;
 
   let targetId = 0;
   if (useHoming) {
     let best: UnitState | null = null;
-    let bestD = stats.homingRange || stats.fireRange;
+    let bestD = (stats.homingRange || stats.fireRange) * (jetSeek && !shopSeek ? 1.15 : 1);
     for (const o of world.units) {
       if (!o.alive || o.isEscort) continue;
       if (sparedByOwner(world, u.id, o)) continue;
       if (o.faction === u.faction) continue;
       if (o.ghost) continue;
-      const d = dist(u.x, u.y, o.x, o.y);
+      // Jets prefer ships and tanks for strike lock.
+      const prefer =
+        jetSeek && !shopSeek
+          ? o.branch === 'sea'
+            ? 0.75
+            : o.branch === 'land'
+              ? 0.85
+              : 1.1
+          : 1;
+      const d = dist(u.x, u.y, o.x, o.y) * prefer;
       if (d < bestD) {
         bestD = d;
         best = o;
@@ -320,9 +350,12 @@ export function tryFire(
     targetId = best?.id ?? 0;
   }
 
+  const rocketMul = 1 + world.shopRockets * 0.18;
   for (let i = 0; i < guns; i++) {
     const frac = guns === 1 ? 0 : i / (guns - 1) - 0.5;
     const shotAng = ang + frac * spread * guns;
+    const dmg =
+      (stats.fireDamage * (u.branch === 'air' ? rocketMul : 1)) / Math.sqrt(guns);
     world.projectiles.push({
       id: world.nextId++,
       ownerId: u.id,
@@ -332,13 +365,14 @@ export function tryFire(
       vx: Math.cos(shotAng) * speed + u.vx * 0.2,
       vy: Math.sin(shotAng) * speed + u.vy * 0.2,
       life: stats.projectileLife,
-      damage: stats.fireDamage / Math.sqrt(guns),
-      kind: useHoming ? 'homing' : baseKind,
+      damage: dmg,
+      kind: shopSeek ? 'homing' : baseKind,
       homing: useHoming,
       pathing: stats.pathing,
-      turnRate: stats.homingTurn,
+      turnRate: shopSeek ? stats.homingTurn : jetSeek ? 1.55 : 0,
       targetId,
       blast: 0,
+      ownerBranch: u.branch,
     });
   }
 
@@ -507,20 +541,108 @@ function nudge(world: WorldState, u: UnitState, dx: number, dy: number): void {
   u.y = ny;
 }
 
-/** Magazine and fuel regeneration; friendly bases resupply four times faster. */
+/** Nearest friendly carrier deck under a jet (hover / overfly). */
+export function nearFriendlyCarrier(
+  world: WorldState,
+  u: UnitState,
+  radius = 95,
+): UnitState | null {
+  let best: UnitState | null = null;
+  let bestD = radius;
+  for (const o of world.units) {
+    if (!o.alive || o.kind !== 'carrier' || o.faction !== u.faction) continue;
+    const d = dist(u.x, u.y, o.x, o.y);
+    if (d < bestD) {
+      bestD = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/**
+ * Magazine, fuel, and hull work at friendly pads.
+ * Jets: airfield apron or carrier deck. Tanks: depot / base. Ships: port pier.
+ */
 export function tickSupply(world: WorldState): void {
   for (const u of world.units) {
     if (!u.alive) continue;
     const stats = UNIT_STATS[u.kind];
     const home = landAt(world.territories, u.x, u.y);
     const friendly = home !== null && world.ownership[home.id] === u.faction;
-    if (u.ammo < u.maxAmmo) {
-      u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * (friendly ? 4 : 1) * DT);
+    let state: UnitState['resupply'] = 'none';
+
+    if (u.kind === 'fighter') {
+      const onField = friendly && home !== null && home.kind === 'airbase';
+      const onDeck = nearFriendlyCarrier(world, u) !== null;
+      const pad = onField || onDeck;
+      if (pad) {
+        if (u.fuel < MAX_FUEL) {
+          u.fuel = Math.min(MAX_FUEL, u.fuel + (onDeck ? 11 : 14) * DT);
+          state = 'refueling';
+        }
+        if (u.ammo < u.maxAmmo) {
+          u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * 6 * DT);
+          if (state === 'none') state = 'rearming';
+        }
+        if (u.hp < u.maxHp) {
+          u.hp = Math.min(u.maxHp, u.hp + 10 * DT);
+          if (state === 'none') state = 'repairing';
+        }
+        u.bingoTimer = 0;
+      } else if (u.ammo < u.maxAmmo) {
+        u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * DT);
+      }
+    } else if (u.branch === 'land') {
+      const atDepot =
+        friendly &&
+        home !== null &&
+        (home.kind === 'land' || home.kind === 'port' || home.kind === 'airbase') &&
+        dist(u.x, u.y, home.depot.x, home.depot.y) < 78;
+      if (atDepot) {
+        if (u.ammo < u.maxAmmo) {
+          u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * 7 * DT);
+          state = 'rearming';
+        }
+        if (u.hp < u.maxHp) {
+          u.hp = Math.min(u.maxHp, u.hp + 14 * DT);
+          state = state === 'none' ? 'repairing' : state;
+        }
+      } else if (u.ammo < u.maxAmmo) {
+        u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * (friendly ? 3 : 1) * DT);
+      }
+    } else {
+      // Ships rearm at friendly piers; slow trickle elsewhere.
+      const atPort =
+        friendly &&
+        home !== null &&
+        home.kind === 'port' &&
+        dist(u.x, u.y, home.dock.x, home.dock.y) < 160;
+      const nearPier = !atPort && nearFriendlyPortDock(world, u, 150);
+      if (atPort || nearPier) {
+        if (u.ammo < u.maxAmmo) {
+          u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * 6 * DT);
+          state = 'rearming';
+        }
+        if (u.hp < u.maxHp) {
+          u.hp = Math.min(u.maxHp, u.hp + 6 * DT);
+          if (state === 'none') state = 'repairing';
+        }
+      } else if (u.ammo < u.maxAmmo) {
+        u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * DT);
+      }
     }
-    if (u.kind === 'fighter' && friendly && home && home.kind === 'airbase') {
-      u.fuel = Math.min(45, u.fuel + 9 * DT);
-    }
+
+    u.resupply = state;
   }
+}
+
+function nearFriendlyPortDock(world: WorldState, u: UnitState, radius: number): boolean {
+  for (const t of world.territories) {
+    if (t.kind !== 'port' || world.ownership[t.id] !== u.faction) continue;
+    if (dist(u.x, u.y, t.dock.x, t.dock.y) < radius) return true;
+  }
+  return false;
 }
 
 /**
@@ -532,22 +654,25 @@ export function tickLandings(world: WorldState, rng: Rng): void {
     if (!u.alive || u.kind !== 'amphib') continue;
     const beach = nearestHostileShore(world, u.faction, u.x, u.y, 70);
     if (beach) {
-      if (u.cargo > 0 && Math.hypot(u.vx, u.vy) < 45 && (world.tick + u.id) % 80 === 0) {
+      if (u.cargo > 0 && Math.hypot(u.vx, u.vy) < 45 && (world.tick + u.id) % 55 === 0) {
         const ax = beach.x - beach.nx * 28;
         const ay = beach.y - beach.ny * 28;
         const spot = findSpawn(world, rng, 'tank', ax, ay, 70);
         if (validSpot(world, 'land', spot.x, spot.y)) {
           const t = createUnit(world, rng, u.faction, 'tank', spot.x, spot.y, u.angle);
+          t.aiMode = 'capture';
+          const landed = landAt(world.territories, spot.x, spot.y);
+          if (landed) t.aiTarget = landed.id;
           world.units.push(t);
           u.cargo -= 1;
           world.events.push({ type: 'land', x: spot.x, y: spot.y, unitId: t.id, faction: u.faction });
           if (u.faction === world.playerFaction) {
-            world.message = 'Tanks on the beach.';
+            world.message = 'Tanks ashore.';
             world.messageT = 2;
           }
         }
       }
-    } else if (u.cargo < 2 && (world.tick + u.id) % 300 === 0) {
+    } else if (u.cargo < AMPHIB_CARGO && (world.tick + u.id) % 220 === 0) {
       for (const t of world.territories) {
         if (t.kind === 'port' && world.ownership[t.id] === u.faction && dist(u.x, u.y, t.dock.x, t.dock.y) < 200) {
           u.cargo += 1;
