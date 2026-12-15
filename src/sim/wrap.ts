@@ -19,12 +19,12 @@ export function wrapPos(x: number, y: number, w = MAP_W, h = MAP_H): Vec2 {
   return { x: wrapCoord(x, w), y: wrapCoord(y, h) };
 }
 
-/** Shortest signed delta on a circle of length `size` (result in (-size/2, size/2]). */
+/** Shortest signed delta on a circle of length `size` (result in [-size/2, size/2]). */
 export function wrapDelta1(d: number, size: number): number {
   const half = size * 0.5;
   let r = d % size;
   if (r > half) r -= size;
-  if (r <= -half) r += size;
+  else if (r < -half) r += size;
   return r;
 }
 

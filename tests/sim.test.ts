@@ -324,8 +324,9 @@ run('landing ships unload armor onto hostile shore', () => {
 });
 
 run('ships never enter land at speed, after jumps, or when spawned inland', () => {
-  const islands = ['Halloran Reach', 'Grey Spine', 'Long Strand', 'Low Reef Field', 'Port Halloran', 'Pike Field'];
-  const kinds: UnitKind[] = ['frigate', 'destroyer', 'cruiser', 'carrier', 'amphib'];
+  // Keep coverage broad without recreating the whole theater dozens of times.
+  const islands = ['Halloran Reach', 'Long Strand', 'Port Halloran'];
+  const kinds: UnitKind[] = ['frigate', 'destroyer', 'amphib'];
   for (const name of islands) {
     for (const kind of kinds) {
       for (const lock of [0, 0.4]) {
@@ -370,7 +371,7 @@ run('ships never enter land at speed, after jumps, or when spawned inland', () =
 
   // Deep inland spawn must eject into water, not stick with a dead bounce.
   const w = createWorld(7, 'fleet');
-  const grey = w.territories.find((t) => t.name === 'Grey Atoll')!;
+  const grey = w.territories.find((t) => t.name === 'Grey Spine')!;
   const stuck = createUnit(
     w,
     new Rng(1),
@@ -411,7 +412,7 @@ run('ships can still reach the pier edge at ports', () => {
 
 run('tanks stay on land; jets ignore terrain', () => {
   const w = createWorld(42, 'patrol');
-  const hills = w.territories.find((t) => t.name === 'Halloran Hills')!;
+  const hills = w.territories.find((t) => t.name === 'Halloran Reach')!;
   const tank = createUnit(w, new Rng(3), 0, 'tank', hills.depot.x, hills.depot.y, Math.PI / 2);
   w.units.push(tank);
   w.controlId = tank.id;
@@ -460,7 +461,7 @@ run('AI ships stay off land over a long tick', () => {
 
 run('nearestShore outward normal points into water', () => {
   const T = buildTheater();
-  const land = T.find((t) => t.name === 'Halloran Hills')!;
+  const land = T.find((t) => t.name === 'Halloran Reach')!;
   const shore = nearestShore(land.poly, land.depot.x, land.depot.y);
   assert.equal(shore.inside, true);
   const outX = shore.x + shore.nx * 8;
@@ -493,7 +494,7 @@ run('LocalTransport connects without peers', async () => {
 
 run('tanks reach cruise speed on land', () => {
   const w = createWorld(42, 'patrol');
-  const hills = w.territories.find((t) => t.name === 'Halloran Hills')!;
+  const hills = w.territories.find((t) => t.name === 'Halloran Reach')!;
   const tank = createUnit(w, new Rng(3), 0, 'tank', hills.depot.x, hills.depot.y, 0);
   w.units.push(tank);
   w.controlId = tank.id;

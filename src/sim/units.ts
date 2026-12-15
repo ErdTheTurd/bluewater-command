@@ -7,6 +7,7 @@ import {
 } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
 import { clampToMap, landAt, nearestShore } from './map';
+import { getSpatialHash } from './spatial';
 import { wrapBearing, wrapDelta, wrapPos } from './wrap';
 import type { FactionId, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
@@ -500,14 +501,19 @@ export function findSpawn(
 
 /** Soft positional relaxation so hulls, tracks and airframes never overlap. */
 export function separateUnits(world: WorldState): void {
-  const us = world.units;
-  for (let i = 0; i < us.length; i++) {
-    const a = us[i]!;
+  const hash = getSpatialHash();
+  hash.rebuild(world.units);
+  const seen = new Set<string>();
+  const nearby: UnitState[] = [];
+  for (const a of world.units) {
     if (!a.alive || a.ghost) continue;
     const ra = UNIT_STATS[a.kind].radius * (a.cmdSize || 1);
-    for (let j = i + 1; j < us.length; j++) {
-      const b = us[j]!;
-      if (!b.alive || b.ghost || b.branch !== a.branch) continue;
+    hash.queryRadius(a.x, a.y, ra * 3 + 40, nearby);
+    for (const b of nearby) {
+      if (b.id <= a.id || b.ghost || b.branch !== a.branch) continue;
+      const pair = a.id + ':' + b.id;
+      if (seen.has(pair)) continue;
+      seen.add(pair);
       const minD = (ra + UNIT_STATS[b.kind].radius * (b.cmdSize || 1)) * (a.branch === 'air' ? 0.9 : 0.82);
       const dlt = wrapDelta(a.x, a.y, b.x, b.y);
       const dx = dlt.x;

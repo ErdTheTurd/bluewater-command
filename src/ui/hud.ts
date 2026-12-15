@@ -86,7 +86,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     <section class="panel" id="theater" aria-label="Score">
       <div class="p-head">Score<span class="r" id="t-clock">00:00</span></div>
       <div class="t-win">
-        <div class="row"><span id="t-win-label">Hold 14 of 22</span><b id="t-need">0 / 0</b></div>
+        <div class="row"><span id="t-win-label">Hold 37 of 61</span><b id="t-need">0 / 0</b></div>
         <div class="t-track"><i id="t-fill"></i></div>
       </div>
       <div class="t-cols"><span></span><span>Navy</span><span>Held</span><span>Units</span><span>Supply</span></div>
