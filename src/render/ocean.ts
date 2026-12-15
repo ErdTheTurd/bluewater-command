@@ -120,18 +120,26 @@ export function drawSurf(
   ctx.save();
   ctx.translate(ox, oy);
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = `rgba(214,244,238,${0.1 + pulse * 0.05})`;
-  ctx.lineWidth = (18 + pulse * 6) * Math.min(s, 2.2);
-  ctx.stroke(a.path);
-  ctx.strokeStyle = `rgba(226,248,242,${0.16 + pulse * 0.06})`;
-  ctx.lineWidth = (9 + pulse * 3) * Math.min(s, 2.2);
-  ctx.stroke(a.path);
+  if (zoom < 0.22) {
+    // One thin halo at theater zoom — same color language, far less stroke work.
+    ctx.strokeStyle = `rgba(214,244,238,${0.14 + pulse * 0.04})`;
+    ctx.lineWidth = 10 * Math.min(s, 2.2);
+    ctx.stroke(a.path);
+  } else {
+    ctx.strokeStyle = `rgba(214,244,238,${0.1 + pulse * 0.05})`;
+    ctx.lineWidth = (18 + pulse * 6) * Math.min(s, 2.2);
+    ctx.stroke(a.path);
+    ctx.strokeStyle = `rgba(226,248,242,${0.16 + pulse * 0.06})`;
+    ctx.lineWidth = (9 + pulse * 3) * Math.min(s, 2.2);
+    ctx.stroke(a.path);
+  }
   ctx.restore();
 }
 
 /**
- * Draw land exactly as before the perf PR: clip to coast, then raster + tint + rims.
- * Island canvases are transparent outside the path so unclipped blits (minimap/ICBM) stay clean.
+ * Draw land as before the perf PR: coast-clipped raster + owner tint + rims.
+ * Canvases are transparent outside the path, so far/strategic draws can skip the
+ * clip (and the dash pass, which is invisible at theater zoom) without sand AABBs.
  */
 export function drawLand(
   ctx: CanvasRenderingContext2D,
@@ -143,28 +151,38 @@ export function drawLand(
   ox = 0,
   oy = 0,
 ): void {
+  // Dash + multi-stroke coasts are unpaid work below ~0.22 — pixels are sub-hairline.
+  const far = zoom < 0.22 || strategicMix > 0.6;
   ctx.save();
   ctx.translate(ox, oy);
-  ctx.clip(a.path);
+  if (!far) ctx.clip(a.path);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(a.canvas, a.x0, a.y0, a.w, a.h);
   const tint = 0.1 + strategicMix * 0.42;
   ctx.globalAlpha = tint;
   ctx.fillStyle = owner;
-  ctx.fillRect(a.x0, a.y0, a.w, a.h);
+  if (far) {
+    ctx.fill(a.path);
+  } else {
+    ctx.fillRect(a.x0, a.y0, a.w, a.h);
+  }
   ctx.globalAlpha = 1;
   const rim = (3.4 + strategicMix * 7) * Math.max(1, 0.7 / Math.max(zoom, 0.14)) ** 0.7;
   ctx.lineJoin = 'round';
   ctx.strokeStyle = owner;
   ctx.globalAlpha = 0.5 + strategicMix * 0.35;
-  ctx.lineWidth = rim * 2;
+  ctx.lineWidth = far ? Math.min(rim * 2, 14) : rim * 2;
   ctx.stroke(a.path);
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = 'rgba(20,34,28,0.28)';
-  ctx.lineWidth = 4;
-  ctx.stroke(a.path);
+  if (!far) {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(20,34,28,0.28)';
+    ctx.lineWidth = 4;
+    ctx.stroke(a.path);
+  }
   ctx.restore();
+
+  if (far) return;
 
   ctx.save();
   ctx.translate(ox, oy);

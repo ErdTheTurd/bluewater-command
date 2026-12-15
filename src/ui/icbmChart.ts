@@ -55,17 +55,18 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
         ctx.save();
         ctx.scale(sx, sy);
         if (owner) {
-          ctx.globalAlpha = 0.42;
+          // Soft ownership wash + thin rim — same language as the theater map, not neon blobs.
+          ctx.globalAlpha = 0.28;
           ctx.fillStyle = owner.color;
           ctx.fill(a.path);
-          ctx.globalAlpha = 0.85;
-          ctx.lineWidth = 2.2 / sx;
+          ctx.globalAlpha = 0.75;
+          ctx.lineWidth = 1.1 / sx;
           ctx.strokeStyle = owner.color;
           ctx.stroke(a.path);
           ctx.globalAlpha = 1;
         } else {
-          ctx.lineWidth = 1.4 / sx;
-          ctx.strokeStyle = 'rgba(238,248,244,0.55)';
+          ctx.lineWidth = 1 / sx;
+          ctx.strokeStyle = 'rgba(238,248,244,0.45)';
           ctx.stroke(a.path);
         }
         ctx.restore();
