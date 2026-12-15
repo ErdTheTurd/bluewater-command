@@ -34,6 +34,7 @@ import {
   tickBingoDitch,
   tickBuilds,
 } from './production';
+import { projectileSkipsUnit } from './powers/spare';
 import type {
   TerritoryDef,
   DifficultyId,
@@ -577,7 +578,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
         faction: p.faction,
       });
       for (const u of world.units) {
-        if (!u.alive || u.isEscort) continue;
+        if (projectileSkipsUnit(p, u)) continue;
         if (dist(p.x, p.y, u.x, u.y) > blast) continue;
         damageUnit(world, u, p.damage, p.ownerId, 5, rng, p.ownerBranch);
       }
@@ -601,7 +602,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
     }
 
     for (const u of world.units) {
-      if (!u.alive || u.isEscort) continue;
+      if (projectileSkipsUnit(p, u)) continue;
       const st = effectiveStats(u, world.shopHoming, world.shopPathing);
       const r = st.radius + 6;
       if (dist(p.x, p.y, u.x, u.y) >= r) continue;

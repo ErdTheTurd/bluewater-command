@@ -72,7 +72,10 @@ export function resolveSlash(
     return {
       kind: 'world',
       cmd: { k: 'friendly', on },
-      res: { ok: true, message: on ? 'Friendly fire is off.' : 'Friendly fire is on.' },
+      res: {
+        ok: true,
+        message: 'Friendly fire stays off. Your weapons will not hurt your own side.',
+      },
     };
   }
   if (cmd === 'ghost') {

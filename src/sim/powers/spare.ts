@@ -1,14 +1,14 @@
 /**
  * Shared spare list for every damaging power (guns, missiles, rams, mines,
- * god aura, nuke, ICBM, freeze). One rule: skip self, escorts, friendlies,
- * ghost, and spawn-shielded targets.
+ * god aura, nuke, ICBM, freeze). One rule: skip self, escorts, same faction,
+ * ghost, and spawn-shielded targets. Friendly fire is always off.
  */
-import type { FactionId, UnitState, WorldState } from '../types';
+import type { FactionId, Projectile, UnitState, WorldState } from '../types';
 
 export interface SpareContext {
   attackerId: number;
   attackerFaction: FactionId;
-  /** /friendly on the attacker. */
+  /** Legacy /friendly flag; same-faction units are always spared regardless. */
   friendly: boolean;
   /** Escort unit ids owned by the attacker (never valid hit targets). */
   escortIds?: ReadonlySet<number>;
@@ -25,7 +25,19 @@ export function isSpared(
   if (ctx.escortIds?.has(victim.id)) return true;
   if (victim.ghost) return true;
   if (victim.invuln > 0) return true;
-  if (ctx.friendly && victim.faction === ctx.attackerFaction) return true;
+  if (victim.faction === ctx.attackerFaction) return true;
+  return false;
+}
+
+/**
+ * Projectile hit/splash skip: same-faction units (and the shooter) are never
+ * struck, so shots pass through instead of detonating on friendlies.
+ * Uses projectile.faction so AA (ownerId 0) and dead shooters still work.
+ */
+export function projectileSkipsUnit(p: Projectile, victim: UnitState): boolean {
+  if (!victim.alive || victim.isEscort) return true;
+  if (victim.id === p.ownerId) return true;
+  if (victim.faction === p.faction) return true;
   return false;
 }
 

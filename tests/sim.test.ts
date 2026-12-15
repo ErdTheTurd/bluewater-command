@@ -687,4 +687,137 @@ run('empty fuel slows jets and eventually ditches them for a rebuild', () => {
   assert.ok(w.builds.length > buildsBefore || w.units.some((u) => u.kind === 'fighter' && u.faction === 0));
 });
 
+run('friendly shells pass through same-faction units without damage', () => {
+  const w = createWorld(42, 'patrol');
+  // Isolate two ships on open water so terrain and AI do not interfere.
+  for (const u of w.units) u.alive = false;
+  w.units = [];
+  w.projectiles = [];
+  const rng = new Rng(7);
+  const shooter = createUnit(w, rng, 0, 'destroyer', 900, 900, 0);
+  shooter.friendly = false;
+  shooter.reload = 0;
+  shooter.ammo = 20;
+  const friend = createUnit(w, rng, 0, 'frigate', 980, 900, 0);
+  const foe = createUnit(w, rng, 1, 'frigate', 1120, 900, 0);
+  const friendHp = friend.hp;
+  const foeHp = foe.hp;
+  w.units.push(shooter, friend, foe);
+  w.controlId = shooter.id;
+  assert.ok(tryFire(w, shooter, foe.x, foe.y));
+  assert.ok(w.projectiles.length >= 1);
+  const shotId = w.projectiles[0]!.id;
+  for (let i = 0; i < 90; i++) stepWorld(w, emptyCommand(w.controlId));
+  const friendAfter = w.units.find((u) => u.id === friend.id);
+  assert.ok(friendAfter && friendAfter.alive);
+  assert.equal(friendAfter!.hp, friendHp, 'friendly must not take damage');
+  const foeAfter = w.units.find((u) => u.id === foe.id);
+  assert.ok(foeAfter);
+  assert.ok(foeAfter!.hp < foeHp || !foeAfter!.alive, 'enemy beyond the friend should still be hittable');
+  // Shot must not have detonated on the friend (still alive long enough to reach past them).
+  assert.ok(
+    !w.projectiles.some((p) => p.id === shotId) || foeAfter!.hp < foeHp || !foeAfter!.alive,
+    'projectile should pass the friend and land on the foe',
+  );
+});
+
+run('enemy shells still damage opposing units', () => {
+  const w = createWorld(42, 'patrol');
+  for (const u of w.units) u.alive = false;
+  w.units = [];
+  w.projectiles = [];
+  const rng = new Rng(11);
+  const shooter = createUnit(w, rng, 0, 'destroyer', 900, 900, 0);
+  shooter.reload = 0;
+  shooter.ammo = 20;
+  const foe = createUnit(w, rng, 1, 'frigate', 960, 900, 0);
+  const foeHp = foe.hp;
+  w.units.push(shooter, foe);
+  w.controlId = shooter.id;
+  assert.ok(tryFire(w, shooter, foe.x, foe.y));
+  for (let i = 0; i < 60; i++) stepWorld(w, emptyCommand(w.controlId));
+  const foeAfter = w.units.find((u) => u.id === foe.id);
+  assert.ok(foeAfter);
+  assert.ok(foeAfter!.hp < foeHp || !foeAfter!.alive);
+});
+
+run('icbm splash skips same-faction units', () => {
+  const w = createWorld(42, 'patrol');
+  for (const u of w.units) u.alive = false;
+  w.units = [];
+  w.projectiles = [];
+  const rng = new Rng(19);
+  const owner = createUnit(w, rng, 0, 'destroyer', 400, 400, 0);
+  const friend = createUnit(w, rng, 0, 'frigate', 1000, 1000, 0);
+  const foe = createUnit(w, rng, 1, 'frigate', 1040, 1000, 0);
+  const friendHp = friend.hp;
+  const foeHp = foe.hp;
+  w.units.push(owner, friend, foe);
+  w.projectiles.push({
+    id: w.nextId++,
+    ownerId: owner.id,
+    faction: 0,
+    x: 1020,
+    y: 1000,
+    vx: 0,
+    vy: 0,
+    life: 0.04,
+    damage: 80,
+    kind: 'icbm',
+    homing: false,
+    pathing: false,
+    turnRate: 0,
+    targetId: foe.id,
+    blast: 90,
+    ownerBranch: owner.branch,
+  });
+  stepWorld(w, emptyCommand(owner.id));
+  assert.equal(w.units.find((u) => u.id === friend.id)!.hp, friendHp);
+  const foeAfter = w.units.find((u) => u.id === foe.id)!;
+  assert.ok(foeAfter.hp < foeHp || !foeAfter.alive);
+});
+
+run('aa flak does not detonate on friendly jets', () => {
+  const w = createWorld(42, 'patrol');
+  for (const u of w.units) u.alive = false;
+  w.units = [];
+  w.projectiles = [];
+  // Freeze AA so only the injected shell can deal damage.
+  for (const t of w.territories) w.aaTimer[t.id] = 999;
+  const rng = new Rng(23);
+  const friendJet = createUnit(w, rng, 0, 'fighter', 800, 800, 0);
+  const enemyJet = createUnit(w, rng, 1, 'fighter', 960, 800, Math.PI);
+  // Keep the enemy from returning fire during the pass-through.
+  enemyJet.reload = 99;
+  enemyJet.ammo = 0;
+  const friendHp = friendJet.hp;
+  const enemyHp = enemyJet.hp;
+  w.units.push(friendJet, enemyJet);
+  w.projectiles.push({
+    id: w.nextId++,
+    ownerId: 0,
+    faction: 0,
+    x: 720,
+    y: 800,
+    vx: 480,
+    vy: 0,
+    life: 0.85,
+    damage: 18,
+    kind: 'shell',
+    homing: false,
+    pathing: false,
+    turnRate: 0,
+    targetId: enemyJet.id,
+    blast: 0,
+    ownerBranch: 'aa',
+  });
+  for (let i = 0; i < 50; i++) stepWorld(w, emptyCommand(friendJet.id));
+  const friendAfter = w.units.find((u) => u.id === friendJet.id);
+  assert.ok(friendAfter && friendAfter.alive);
+  assert.equal(friendAfter!.hp, friendHp, 'friendly jet must not take flak damage');
+  const enemyAfter = w.units.find((u) => u.id === enemyJet.id);
+  assert.ok(enemyAfter);
+  assert.ok(enemyAfter!.hp < enemyHp || !enemyAfter!.alive, 'flak should still hit the enemy');
+});
+
 console.log('\nAll sim tests passed.');
