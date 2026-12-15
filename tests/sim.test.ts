@@ -12,7 +12,15 @@ import {
 } from '../src/sim/controlGroups';
 import { buildTheater, distToPoly, isLandKind, landAt, nearestShore, pointInTerritory } from '../src/sim/map';
 import { createWorld, stepWorld, territoryShare } from '../src/sim/sim';
-import { applyUnitCommand, createUnit, cycleControl, friendlyUnits, tryFire } from '../src/sim/units';
+import {
+  applyUnitCommand,
+  createUnit,
+  cycleControl,
+  friendlyUnits,
+  ownedJets,
+  pickRandomOwnedJet,
+  tryFire,
+} from '../src/sim/units';
 import { Rng } from '../src/sim/rng';
 import { LocalTransport, PROTOCOL_VERSION, worldToSnapshot, decodeMessage, encodeMessage } from '../src/net';
 import type { UnitKind } from '../src/sim/types';
@@ -85,6 +93,32 @@ run('unit jumping cycles friendly units', () => {
   stepWorld(w, cmd);
   assert.equal(w.controlId, next);
   assert.ok(w.events.some((e) => e.type === 'jump'));
+});
+
+run('pickRandomOwnedJet jumps via jumpId and skips current when others exist', () => {
+  const w = createWorld(7, 'patrol');
+  const jets = ownedJets(w, w.playerFaction);
+  assert.ok(jets.length >= 2, 'patrol should spawn multiple jets');
+  w.controlId = jets[0]!.id;
+  const picked = pickRandomOwnedJet(w, w.playerFaction, w.controlId, () => 0);
+  assert.ok(picked);
+  assert.notEqual(picked!.id, w.controlId);
+  assert.equal(picked!.kind, 'fighter');
+
+  const cmd = emptyCommand(w.controlId);
+  cmd.jumpId = picked!.id;
+  stepWorld(w, cmd);
+  assert.equal(w.controlId, picked!.id);
+  assert.ok(w.events.some((e) => e.type === 'jump'));
+});
+
+run('pickRandomOwnedJet returns null when faction has no jets', () => {
+  const w = createWorld(7, 'patrol');
+  for (const u of w.units) {
+    if (u.faction === w.playerFaction && u.kind === 'fighter') u.alive = false;
+  }
+  assert.equal(ownedJets(w, w.playerFaction).length, 0);
+  assert.equal(pickRandomOwnedJet(w, w.playerFaction, w.controlId), null);
 });
 
 run('controlLock clears after jump so helm and fire work again', () => {

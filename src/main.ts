@@ -30,6 +30,7 @@ import { consumeIcbmUse, grantCoins, loadCoins, parseCoinAmount } from './sim/po
 import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
 import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
+import { ownedJets, pickRandomOwnedJet } from './sim/units';
 import { wrapDist } from './sim/wrap';
 import { CommandBar } from './ui/commandBar';
 import { mountHelpPanel } from './ui/helpPanel';
@@ -85,6 +86,8 @@ function main(): void {
   let frameN = 0;
   let pendingJump = false;
   let pendingGroupJump = 0;
+  /** Pending jumpId for J / group select; 0 = none. */
+  let pendingJumpId = 0;
   let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
   let challengeList: ChallengeProgress[] = [];
@@ -121,6 +124,7 @@ function main(): void {
   hud.onJump = () => {
     pendingJump = true;
   };
+  hud.onJetJump = () => requestJetJump();
   hud.onGroupSelect = (slot) => {
     pendingGroupJump = slot;
   };
@@ -317,7 +321,9 @@ function main(): void {
     groups = fillDefaultGroups(w);
     input.consumeGroupAssign();
     input.consumeGroupSelect();
+    input.consumeJetJump();
     pendingGroupJump = 0;
+    pendingJumpId = 0;
     pendingJump = false;
     freeCam = false;
     hud.kills = 0;
@@ -453,6 +459,7 @@ function main(): void {
     world = null;
     groups = emptyControlGroups();
     pendingGroupJump = 0;
+    pendingJumpId = 0;
     rollNextChallengeIds();
     document.body.classList.remove('map-open', 'sheet-open');
     hud.root.classList.add('hidden');
@@ -518,6 +525,19 @@ function main(): void {
       return;
     }
     pendingGroupJump = slot;
+  }
+
+  /** Queue a jumpId to a random owned jet, or toast if none. */
+  function requestJetJump(): void {
+    if (!world) return;
+    if (ownedJets(world, world.playerFaction).length === 0) {
+      world.message = "You don't have any jets right now.";
+      world.messageT = 2;
+      return;
+    }
+    const target = pickRandomOwnedJet(world, world.playerFaction, world.controlId);
+    if (!target || target.id === world.controlId) return;
+    pendingJumpId = target.id;
   }
 
   window.addEventListener('resize', () => resizeRenderer(rc));
@@ -660,6 +680,7 @@ function main(): void {
         if (assignSlot) bindOrSelectGroup(assignSlot, true);
         const selectSlot = input.consumeGroupSelect();
         if (selectSlot) bindOrSelectGroup(selectSlot, false);
+        if (input.consumeJetJump()) requestJetJump();
       }
 
       const touch = input.touchActive || coarsePointer;
@@ -682,6 +703,10 @@ function main(): void {
             const target = groupUnit(groups, pendingGroupJump, world);
             if (target) cmd = { ...cmd, jumpId: target.id, jumpNext: false, jumpPrev: false };
             pendingGroupJump = 0;
+          }
+          if (pendingJumpId) {
+            cmd = { ...cmd, jumpId: pendingJumpId, jumpNext: false, jumpPrev: false };
+            pendingJumpId = 0;
           }
           if (online && lastNetStatus?.phase === 'playing') {
             if (onlineHost) {

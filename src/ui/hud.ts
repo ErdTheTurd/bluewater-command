@@ -27,6 +27,8 @@ export interface HudApi {
   /** Clear one-shot radio alerts between matches. */
   resetAlerts(): void;
   onJump: (() => void) | null;
+  /** Jump to a random owned jet (J). */
+  onJetJump: (() => void) | null;
   onMap: (() => void) | null;
   onResume: (() => void) | null;
   onMenu: (() => void) | null;
@@ -99,6 +101,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <canvas id="minimap"></canvas>
       <div class="m-keys">
         <button type="button" id="m-jump"><kbd>Tab</kbd>Next</button>
+        <button type="button" id="m-jet"><kbd>J</kbd>Jet</button>
         <button type="button" id="m-map"><kbd>M</kbd>Map</button>
       </div>
     </section>
@@ -119,6 +122,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Helm</span>
       <span><kbd>Mouse</kbd>Aim</span>
       <span><kbd>/</kbd>Cmd</span>
+      <span><kbd>J</kbd>Jet</span>
       <span><kbd>1-9</kbd>Group</span>
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
@@ -228,6 +232,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       localAlertT = 0;
     },
     onJump: null,
+    onJetJump: null,
     onMap: null,
     onResume: null,
     onMenu: null,
@@ -451,6 +456,7 @@ export function mountHud(parent: HTMLElement): HudApi {
   const press = (id: string, fn: () => void) => $(root, id).addEventListener('click', fn);
   press('#btn-jump', () => api.onJump?.());
   press('#m-jump', () => api.onJump?.());
+  press('#m-jet', () => api.onJetJump?.());
   press('#btn-map', () => api.onMap?.());
   press('#m-map', () => api.onMap?.());
   press('#btn-pause', () => api.onPause?.());

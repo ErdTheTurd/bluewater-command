@@ -17,6 +17,8 @@ export interface InputManager {
   consumeGroupAssign(): number;
   /** Slot 1..9 to jump to bound unit, or 0. */
   consumeGroupSelect(): number;
+  /** True once after J — jump to a random owned jet. */
+  consumeJetJump(): boolean;
 }
 
 export function createInputManager(canvas: HTMLCanvasElement): InputManager {
@@ -32,6 +34,7 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   let touchActive = false;
   let groupAssign = 0;
   let groupSelect = 0;
+  let jetJump = false;
 
   let stickId = -1;
   let stickOrigin = { x: 0, y: 0 };
@@ -60,6 +63,10 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     }
     if (e.code === 'KeyM' || e.code === 'KeyZ') strategicToggle = true;
     if (e.code === 'Escape' || e.code === 'KeyP') pausePressed = true;
+    if (e.code === 'KeyJ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      jetJump = true;
+    }
     const slot = digitSlot(e.code);
     if (slot) {
       if (e.ctrlKey || e.metaKey) {
@@ -212,6 +219,11 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     consumeGroupSelect() {
       const v = groupSelect;
       groupSelect = 0;
+      return v;
+    },
+    consumeJetJump() {
+      const v = jetJump;
+      jetJump = false;
       return v;
     },
   };
