@@ -13,6 +13,7 @@ npm run dev
 
 - **WASD** helm · **Mouse** aim · **Click / Space** fire
 - **Tab** / **Shift+Tab** next friendly unit
+- **J** jump to a random jet you own
 - **1-9** jump to group · **Ctrl/Cmd+1-9** bind current unit
 - **/** or **Enter** local command bar · **Shift** boost (jets) · **M** map · **Esc** pause
 
