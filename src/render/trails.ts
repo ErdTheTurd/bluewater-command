@@ -64,9 +64,7 @@ export function updateTrails(world: WorldState): void {
   for (const [id, tr] of trails) {
     const life = tr.air ? AIR_LIFE : SEA_LIFE;
     while (tr.pts.length && now - tr.pts[0]!.t > life) tr.pts.shift();
-    // Cap ribbon length so late-game fleets cannot balloon GPU fill cost.
-    const cap = tr.air ? 28 : 36;
-    if (tr.pts.length > cap) tr.pts.splice(0, tr.pts.length - cap);
+    // No length cap — matches pre-perf look for long wakes/ribbons.
     if (!seenScratch.has(id) && tr.pts.length === 0) trails.delete(id);
     else if (!seenScratch.has(id)) tr.speed = 0;
   }

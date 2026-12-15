@@ -260,10 +260,18 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
       mixc(col, SAND_WET, wet * 0.7, col);
 
       const o = i * 4;
-      px[o] = col[0] * shade;
-      px[o + 1] = col[1] * shade;
-      px[o + 2] = col[2] * shade;
-      px[o + 3] = 255;
+      if (outside[i]) {
+        // Transparent outside the coast — blits must never show the AABB as sand.
+        px[o] = 0;
+        px[o + 1] = 0;
+        px[o + 2] = 0;
+        px[o + 3] = 0;
+      } else {
+        px[o] = col[0] * shade;
+        px[o + 1] = col[1] * shade;
+        px[o + 2] = col[2] * shade;
+        px[o + 3] = 255;
+      }
     }
   }
   cx.putImageData(img, 0, 0);

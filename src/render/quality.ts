@@ -57,8 +57,7 @@ export function setQualityLevel(state: QualityState, level: QualityLevel): void 
 
 function applyQuality(state: QualityState): void {
   const low = state.effective === 'low' || state.reducedMotion;
-  // Cap DPR at 1.5 on high — full 2x retina fill is a heavy canvas tax for little gain.
-  state.dprCap = low ? 1.25 : 1.5;
+  state.dprCap = low ? 1.25 : 2;
   state.effects = !low;
   state.shadows = !low;
   state.boil = !low && !state.reducedMotion;

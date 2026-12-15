@@ -9,7 +9,7 @@ export interface MinimapView {
   h: number;
 }
 
-/** Cached sea + ownership fill so we don't stroke every island path each frame. */
+/** Cached sea + island art + ownership so we don't rebuild every frame. */
 let landCache: HTMLCanvasElement | null = null;
 let landKey = '';
 
@@ -26,10 +26,13 @@ export function sizeMinimap(canvas: HTMLCanvasElement): void {
 }
 
 function ownershipKey(world: WorldState): string {
-  // Ownership changes rarely; join is cheap at 61 entries.
   return world.ownership.join(',');
 }
 
+/**
+ * Same island canvases as the main view (transparent outside the coast),
+ * scaled down — not placeholder rectangles.
+ */
 function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasElement | null {
   const terrain = getTerrain();
   if (!terrain) return null;
@@ -46,6 +49,8 @@ function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasEle
   const sy = h / MAP_H;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(terrain.sea, 0, 0, w, h);
   ctx.fillStyle = 'rgba(4,16,30,0.4)';
   ctx.fillRect(0, 0, w, h);
@@ -63,14 +68,14 @@ function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasEle
   }
   ctx.stroke();
 
-  ctx.save();
-  ctx.scale(sx, sy);
   for (const a of terrain.islands) {
     const owner = world.factions[world.ownership[a.t.id]!];
-    ctx.fillStyle = '#c9bd98';
-    ctx.fill(a.path);
+    // Canvas is transparent outside the coast after terrain alpha fix.
+    ctx.drawImage(a.canvas, a.x0 * sx, a.y0 * sy, a.w * sx, a.h * sy);
+    ctx.save();
+    ctx.scale(sx, sy);
     if (owner) {
-      ctx.globalAlpha = 0.7;
+      ctx.globalAlpha = 0.55;
       ctx.fillStyle = owner.color;
       ctx.fill(a.path);
       ctx.globalAlpha = 1;
@@ -78,8 +83,8 @@ function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasEle
     ctx.lineWidth = 1.2 / sx;
     ctx.strokeStyle = 'rgba(6,14,20,0.85)';
     ctx.stroke(a.path);
+    ctx.restore();
   }
-  ctx.restore();
 
   landKey = key;
   return landCache;
