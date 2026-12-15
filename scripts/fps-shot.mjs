@@ -46,13 +46,14 @@ await new Promise((resolve, reject) => {
 });
 await new Promise((r) => setTimeout(r, 400));
 
-const browser = await chromium.launch({
-  headless: true,
-  args: ['--use-gl=swiftshader', '--no-sandbox'],
-});
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
-
+let browser;
 try {
+  browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=swiftshader', '--no-sandbox'],
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => window.__BWC && window.__BWC.ready(), null, { timeout: 90000 });
   await page.evaluate(() => {
@@ -84,6 +85,10 @@ try {
   }
   console.log('saved', dest);
 } finally {
-  await browser.close();
+  try {
+    if (browser) await browser.close();
+  } catch {
+    /* ignore */
+  }
   preview.kill('SIGTERM');
 }

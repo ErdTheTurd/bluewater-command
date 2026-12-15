@@ -3,12 +3,12 @@
  */
 import { performance } from 'node:perf_hooks';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 // Use tsx to load TS modules
 const { spawnSync } = await import('node:child_process');
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const code = `
 import { createWorld, stepWorld, DT } from './src/sim/sim.ts';

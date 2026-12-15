@@ -521,6 +521,8 @@ export function stepWorld(
   separateUnits(world); // rebuilds spatial hash after movement
   tickSupply(world);
   tickLandings(world, rng);
+  // Landed tanks must be in the hash before projectile queries this tick.
+  getSpatialHash().rebuild(world.units);
   const aliveBefore = world.units.filter((u) => u.alive && (u.kind === 'fighter' || u.kind === 'tank'));
   tickAa(world, rng);
   tickProjectiles(world, rng);
@@ -607,8 +609,9 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
       continue;
     }
 
-    // Carrier radius 55 + pad; cmdSize can grow hulls a bit further.
-    getSpatialHash().queryRadius(p.x, p.y, 96, projectileHitScratch);
+    // Carrier 55 × /size 3 + hit pad 6 ≈ 171; keep headroom for shop growth.
+    getSpatialHash().queryRadius(p.x, p.y, 200, projectileHitScratch);
+    projectileHitScratch.sort((a, b) => a.id - b.id);
     for (const u of projectileHitScratch) {
       if (projectileSkipsUnit(p, u)) continue;
       const st = effectiveStats(u, world.shopHoming, world.shopPathing);

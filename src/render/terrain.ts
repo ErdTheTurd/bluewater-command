@@ -166,7 +166,8 @@ function mixc(a: RGB, b: RGB, t: number, out: RGB): void {
 }
 
 function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
-  const pad = 8;
+  // Pad past pier tips / runway ends so facility bakes aren't clipped at the AABB.
+  const pad = 56;
   const x0 = Math.floor(t.bbox.x0) - pad;
   const y0 = Math.floor(t.bbox.y0) - pad;
   const w = Math.ceil(t.bbox.x1 - x0) + pad;

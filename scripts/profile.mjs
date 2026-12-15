@@ -162,9 +162,8 @@ try {
   let total = 0;
   for (let i = 0; i < samples.length; i++) {
     const id = samples[i];
-    const dt = (timestamps[i] || 0) / 1000; // microseconds -> ms? actually timeDeltas are microseconds
-    // CDP timeDeltas are in microseconds
-    const ms = dt / 1000;
+    // CDP timeDeltas are microseconds → milliseconds once.
+    const ms = (timestamps[i] || 0) / 1000;
     total += ms;
     selfMs.set(id, (selfMs.get(id) || 0) + ms);
   }
