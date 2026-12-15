@@ -136,7 +136,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
-    <div id="capture-prompt" class="hidden" aria-live="polite">This island is clear. Hold Shift+C to claim it.</div>
+    <div id="capture-prompt" class="hidden" aria-live="polite">This island is clear. Press Shift+C to claim it.</div>
     <div id="net-badge" class="hidden" aria-live="polite"><span id="net-path">…</span><span id="net-rtt"></span></div>
     <button type="button" class="hud-cmd-btn" id="btn-cmd" aria-label="Command">/</button>
     <div id="touch" class="hidden">
@@ -359,7 +359,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.capturePrompt.classList.toggle('hidden', !canClaim);
         if (canClaim) {
           const nm = world.territories[world.capturePromptId]?.name ?? 'this island';
-          el.capturePrompt.textContent = `${nm} is clear. Hold Shift+C to claim it.`;
+          el.capturePrompt.textContent = `${nm} is clear. Press Shift+C to claim it.`;
         }
         if (rowCount !== rows.length) {
           el.rows.innerHTML = rows

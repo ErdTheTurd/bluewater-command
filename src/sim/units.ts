@@ -9,7 +9,7 @@ import {
 import { angleDiff, clamp, dist, normAngle } from './math';
 import { clampToMap, landAt, landNear, nearestShore } from './map';
 import { getSpatialHash } from './spatial';
-import { wrapBearing, wrapDelta, wrapPos } from './wrap';
+import { wrapBearing, wrapDelta, wrapDist, wrapPos } from './wrap';
 import type { FactionId, TerritoryDef, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
 import { constrainSoldier } from './garrison';
@@ -20,6 +20,7 @@ import { effectiveStats } from './powers/stats';
 /** Scratch lists reused across terrain / spatial queries (sim is single-threaded). */
 const landScratch: TerritoryDef[] = [];
 const unitScratch: UnitState[] = [];
+const enemyScratch: UnitState[] = [];
 
 export function createUnit(
   world: WorldState,
@@ -313,8 +314,9 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
   u.x = c.x;
   u.y = c.y;
 
-  applyTerrainConstraints(world, u);
+  // Soldiers stay on their home pad via constrainSoldier — skip landAt probes.
   if (u.kind === 'soldier') constrainSoldier(world, u);
+  else applyTerrainConstraints(world, u);
 
   if (u.reload > 0) u.reload -= DT;
 }
@@ -355,8 +357,13 @@ export function tryFire(
   let targetId = 0;
   if (useHoming) {
     let best: UnitState | null = null;
-    let bestD = (stats.homingRange || stats.fireRange) * (jetSeek && !shopSeek ? 1.15 : 1);
-    for (const o of world.units) {
+    const lockRange = (stats.homingRange || stats.fireRange) * (jetSeek && !shopSeek ? 1.15 : 1);
+    let bestD = lockRange;
+    // Jet prefer weights go as low as 0.75 for ships — widen the raw query so
+    // weighted acceptance still sees those candidates.
+    const queryR = jetSeek && !shopSeek ? lockRange / 0.75 : lockRange;
+    getSpatialHash().queryRadius(u.x, u.y, queryR, enemyScratch);
+    for (const o of enemyScratch) {
       if (!o.alive || o.isEscort) continue;
       if (sparedByOwner(world, u.id, o)) continue;
       if (o.faction === u.faction) continue;
@@ -370,7 +377,7 @@ export function tryFire(
               ? 0.85
               : 1.1
           : 1;
-      const d = dist(u.x, u.y, o.x, o.y) * prefer;
+      const d = wrapDist(u.x, u.y, o.x, o.y) * prefer;
       if (d < bestD) {
         bestD = d;
         best = o;
@@ -481,20 +488,24 @@ export function nearestEnemy(
   u: UnitState,
   maxRange = 800,
 ): UnitState | null {
-  // Linear scan keeps AI target order deterministic across hosts; unit counts
-  // stay modest (~100) so this is cheap next to terrain work.
+  // Spatial hash keeps garrison-scale unit counts (~300 soldiers) off the O(n²) path.
+  // Tie-break by id so host/client AI picks stay deterministic.
+  const hash = getSpatialHash();
+  hash.queryRadius(u.x, u.y, maxRange, enemyScratch);
   let best: UnitState | null = null;
   let bestD = maxRange;
-  for (const o of world.units) {
+  let bestId = 0;
+  for (const o of enemyScratch) {
     if (!o.alive || o.id === u.id || o.ghost || o.isEscort) continue;
     const neutral = isNeutralDefender(world, o);
     if (o.faction === u.faction && !neutral) continue;
     // Neutral defenders do not target each other.
     if (u.kind === 'soldier' && neutral && o.kind === 'soldier') continue;
-    const d = dist(u.x, u.y, o.x, o.y);
-    if (d < bestD) {
+    const d = wrapDist(u.x, u.y, o.x, o.y);
+    if (d < bestD || (d === bestD && (!best || o.id < bestId))) {
       bestD = d;
       best = o;
+      bestId = o.id;
     }
   }
   return best;
@@ -567,10 +578,13 @@ export function separateUnits(world: WorldState): void {
   const seen = new Set<number>();
   for (const a of world.units) {
     if (!a.alive || a.ghost || a.sinkTimer > 0) continue;
+    // Skip soldier↔soldier separation — garrisons cluster on pads by design.
+    if (a.kind === 'soldier') continue;
     const ra = UNIT_STATS[a.kind].radius * (a.cmdSize || 1);
     hash.queryRadius(a.x, a.y, ra * 3 + 40, unitScratch);
     for (const b of unitScratch) {
       if (b.id <= a.id || b.ghost || b.sinkTimer > 0 || b.branch !== a.branch) continue;
+      if (b.kind === 'soldier') continue;
       const pair = a.id * 100000 + b.id;
       if (seen.has(pair)) continue;
       seen.add(pair);

@@ -4,6 +4,7 @@ import { isLandKind, landAt } from './map';
 import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
 import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
+import { getSpatialHash } from './spatial';
 import type { Rng } from './rng';
 import { wrapBearing } from './wrap';
 import { isNeutralDefender } from './powers/spare';
@@ -151,6 +152,8 @@ function avoidTerrain(world: WorldState, u: UnitState, cmd: UnitCommand): void {
 function soldierCommand(world: WorldState, u: UnitState, rng: Rng): UnitCommand {
   const cmd = emptyCommand(u.id);
   const home = u.homeTerritory >= 0 ? world.territories[u.homeTerritory] : null;
+  // tickAi already staggers which soldiers run; when we do, always reacquire.
+  // Skip avoidTerrain — constrainSoldier keeps them on the pad cheaply.
   const enemy = nearestEnemy(world, u, UNIT_STATS.soldier.fireRange * 1.35);
   if (enemy) {
     const ax = enemy.x + enemy.vx * 0.1;
@@ -175,7 +178,6 @@ function soldierCommand(world: WorldState, u: UnitState, rng: Rng): UnitCommand 
     cmd.aimX = u.x + Math.cos(u.angle) * 80;
     cmd.aimY = u.y + Math.sin(u.angle) * 80;
   }
-  avoidTerrain(world, u, cmd);
   return cmd;
 }
 
@@ -318,16 +320,20 @@ function pickMode(
   u.aiTarget = rng.pick(seas.length ? seas : world.territories).id;
 }
 
-function nearestEnemyShip(world: WorldState, u: UnitState, maxRange: number): UnitState | null {
+function nearestEnemyShip(_world: WorldState, u: UnitState, maxRange: number): UnitState | null {
+  const hash = getSpatialHash();
+  const hits = hash.queryRadius(u.x, u.y, maxRange);
   let best: UnitState | null = null;
   let bestD = maxRange;
-  for (const o of world.units) {
+  let bestId = 0;
+  for (const o of hits) {
     if (!o.alive || o.faction === u.faction || o.ghost || o.isEscort) continue;
     if (o.branch !== 'sea') continue;
     const d = dist(u.x, u.y, o.x, o.y);
-    if (d < bestD) {
+    if (d < bestD || (d === bestD && (!best || o.id < bestId))) {
       bestD = d;
       best = o;
+      bestId = o.id;
     }
   }
   return best;
@@ -410,6 +416,15 @@ export function tickAi(
     if (skipUnitIds?.has(u.id)) continue;
     const f = world.factions[u.faction];
     if (!f || !f.alive) continue;
+    // Stagger target acquisition for garrison infantry; still apply motion/reload every tick.
+    if (u.kind === 'soldier' && (world.tick + u.id) % 6 !== 0) {
+      const coast = emptyCommand(u.id);
+      coast.aimX = u.x + Math.cos(u.turret) * 60;
+      coast.aimY = u.y + Math.sin(u.turret) * 60;
+      coast.throttle = Math.hypot(u.vx, u.vy) > 8 ? 0.15 : 0;
+      applyCmd(u, coast);
+      continue;
+    }
     // Friendly AI for player's other units + rival AI
     const cmd = aiCommand(world, u, rng);
     applyCmd(u, cmd);

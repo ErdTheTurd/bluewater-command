@@ -191,7 +191,7 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   }
   if (!icons && quality.effects) {
     for (const u of world.units) {
-      if (!u.alive) continue;
+      if (!u.alive || u.kind === 'soldier') continue;
       for (const { ox, oy } of wrapDrawOffsets(u.x, u.y, 40, 40, view)) {
         ctx.save();
         ctx.translate(ox, oy);
@@ -202,7 +202,9 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   }
 
   if (!icons) drawHealthBars(ctx, world, view, zoom, controlled);
-  if (opts.chrome && controlled && !icons) drawSelection(ctx, controlled, opts.aim ?? null, zoom, time);
+  if (opts.chrome && controlled && !icons) {
+    drawSelection(ctx, controlled, opts.aim ?? null, zoom, time);
+  }
 
   ctx.restore();
 
@@ -343,7 +345,8 @@ function drawGroundUnits(
       ctx.globalAlpha = 1 - sink * 0.88;
     }
     if (branch === 'sea' && speed > 14) drawBowWave(ctx, u, speed);
-    drawBody(ctx, sp, u, fancy);
+    // Garrison infantry skip fancy shade — many pads on screen, look unchanged.
+    drawBody(ctx, sp, u, fancy && u.kind !== 'soldier');
     ctx.restore();
   }
 }
@@ -455,7 +458,7 @@ function drawHealthBars(
 ): void {
   const k = Math.max(1, 0.95 / zoom);
   for (const u of world.units) {
-    if (!u.alive || u.sinkTimer > 0) continue;
+    if (!u.alive || u.sinkTimer > 0 || u.kind === 'soldier') continue;
     const mine = u.faction === world.playerFaction;
     if (u.hp >= u.maxHp && !(controlled && u.id === controlled.id)) continue;
     for (const { ox, oy } of unitVisible(u, view, 40)) {

@@ -1,4 +1,5 @@
 import {
+  DT,
   GROW_BULGE,
   GROW_MATERIALS,
   GROW_MAX_PER_ISLAND,
@@ -340,7 +341,15 @@ export function applyNewIsland(
 export function maybeAiLandworks(world: WorldState, rng: Rng, faction: FactionId): void {
   const f = world.factions[faction];
   if (!f || !f.alive || f.isPlayer) return;
-  if (!rng.chance(0.08)) return;
+  // Once every ~12s per faction, phase-staggered so they do not all fire together.
+  const period = 12;
+  const nF = Math.max(1, world.factions.length);
+  const phase = ((faction % nF) * period) / nF;
+  const t0 = world.time - phase;
+  const beat = Math.floor(t0 / period);
+  const prev = Math.floor((t0 - DT) / period);
+  if (beat === prev) return;
+  if (!rng.chance(0.22)) return;
   if (f.treasury < GROW_TREASURY_COST + 40) return;
 
   // Prefer a small grow on an owned land tip near an enemy.

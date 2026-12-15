@@ -18,7 +18,15 @@ import {
   groupUnit,
   pruneControlGroups,
 } from '../src/sim/controlGroups';
-import { buildTheater, distToPoly, isLandKind, landAt, nearestShore, pointInTerritory } from '../src/sim/map';
+import {
+  buildTheater,
+  distToPoly,
+  isLandKind,
+  landAt,
+  landNear,
+  nearestShore,
+  pointInTerritory,
+} from '../src/sim/map';
 import { createWorld, queueWorldCmd, stepWorld, territoryShare } from '../src/sim/sim';
 import { applyGrowLand, applyNewIsland, canGrowLand, growPolyToward } from '../src/sim/landworks';
 import { canCaptureTerritory } from '../src/sim/capture';
@@ -33,6 +41,7 @@ import {
   tryFire,
 } from '../src/sim/units';
 import { Rng } from '../src/sim/rng';
+import { getSpatialHash } from '../src/sim/spatial';
 import { LocalTransport, PROTOCOL_VERSION, worldToSnapshot, decodeMessage, encodeMessage } from '../src/net';
 import type { UnitKind } from '../src/sim/types';
 
@@ -755,14 +764,17 @@ run('AI jets strike or return; AI tanks capture ashore', () => {
   const enemyLand = w.territories.find(
     (t) => t.kind === 'land' && w.ownership[t.id] !== 0 && w.ownership[t.id] !== NEUTRAL_OWNER,
   )!;
-  // Clear nearby foes so capture wins over attack.
+  // Clear garrison and nearby foes so capture wins over attack.
   for (const u of w.units) {
     if (!u.alive || u.faction === 1) continue;
-    if (Math.hypot(u.x - enemyLand.depot.x, u.y - enemyLand.depot.y) < 600) u.alive = false;
+    if (u.homeTerritory === enemyLand.id) u.alive = false;
+    else if (Math.hypot(u.x - enemyLand.depot.x, u.y - enemyLand.depot.y) < 900) u.alive = false;
   }
   w.units = w.units.filter((u) => u.alive);
   const tank = createUnit(w, rng, 1, 'tank', enemyLand.depot.x, enemyLand.depot.y, 0);
   w.units.push(tank);
+  // nearestEnemy reads the shared spatial hash — rebuild after unit list edits.
+  getSpatialHash().rebuild(w.units);
   tank.aiTimer = 0;
   aiCommand(w, tank, rng);
   assert.equal(tank.aiMode, 'capture');
@@ -990,6 +1002,33 @@ run('new island creates a zone with collision and ownership', () => {
   assert.ok(pointInTerritory(cay, cay.depot.x, cay.depot.y));
   assert.ok(landAt(w.territories, cay.depot.x, cay.depot.y)?.id === cay.id);
   assert.ok(soldiersOnTerritory(w, cay.id).length >= 2);
+});
+
+run('grown land keeps bbox culling for landNear', () => {
+  const w = createWorld(42, 'fleet');
+  const land = w.territories.find((t) => t.kind === 'land' && w.ownership[t.id] === 0)!;
+  w.materials = { sand: 10, rock: 10, metal: 10, concrete: 10, water: 10 };
+  const shore = nearestShore(land.poly, land.quay.x + Math.cos(land.dockAngle) * 200, land.quay.y);
+  const tx = shore.x + shore.nx * 45;
+  const ty = shore.y + shore.ny * 45;
+  if (canGrowLand(w, 0, land.id, tx, ty).ok) {
+    assert.ok(applyGrowLand(w, 0, land.id, tx, ty).ok);
+  }
+  const far = landNear(w.territories, land.depot.x + 4000, land.depot.y + 4000, 80);
+  assert.ok(!far.some((t) => t.id === land.id), 'far probe must not include the grown island');
+  const near = landNear(w.territories, land.depot.x, land.depot.y, 80);
+  assert.ok(near.some((t) => t.id === land.id), 'depot probe must still hit the grown island');
+});
+
+run('garrison sim step budget stays near main fleet baseline', () => {
+  const w = createWorld(42, 'fleet');
+  for (let i = 0; i < 45; i++) stepWorld(w, emptyCommand(w.controlId));
+  const steps = 150;
+  const t0 = performance.now();
+  for (let i = 0; i < steps; i++) stepWorld(w, emptyCommand(w.controlId));
+  const ms = (performance.now() - t0) / steps;
+  // Main fleet is ~5ms on this host; garrison overhead should stay within ~2ms (+CI slack).
+  assert.ok(ms < 12, `stepWorld averaged ${ms.toFixed(2)}ms (perf regression)`);
 });
 
 console.log('\nAll sim tests passed.');

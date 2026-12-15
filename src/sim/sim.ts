@@ -175,7 +175,7 @@ export function createWorld(
     winner: null,
     incomeTimer: INCOME_INTERVAL * 0.5,
     message:
-      'The match has started. Clear the soldiers on an island, then hold Shift+C to claim it.',
+      'The match has started. Clear the soldiers on an island, then press Shift+C to claim it.',
     messageT: 4.5,
     weather: 'calm',
     wind: {
@@ -596,6 +596,9 @@ export function stepWorld(
     const c = pendingCmds.shift()!;
     applyWorldCmd(world, c.unitId, c.cmd, rng);
   }
+
+  // Rebuild after world cmds and before human fire so tryFire / nearestEnemy see new units.
+  getSpatialHash().rebuild(world.units);
 
   const skip = new Set<number>();
   world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd);

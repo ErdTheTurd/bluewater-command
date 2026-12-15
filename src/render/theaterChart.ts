@@ -7,16 +7,28 @@ const CHART_SCALE = 0.12;
 let chart: HTMLCanvasElement | null = null;
 let chartKey = '';
 
-function ownershipKey(world: WorldState): string {
-  return world.ownership.join(',');
+function chartKeyFor(world: WorldState, terrain: Terrain): string {
+  // Ownership plus a cheap land signature so grown/new coasts rebuild once.
+  let landSig = 0;
+  for (const a of terrain.islands) {
+    const t = a.t;
+    landSig =
+      (Math.imul(landSig, 33) +
+        t.id * 17 +
+        (t.growthCount ?? 0) * 13 +
+        t.poly.length +
+        Math.floor((t.bornAt ?? 0) * 10)) |
+      0;
+  }
+  return `${world.ownership.join(',')}|${terrain.islands.length}|${landSig}`;
 }
 
 /**
  * Full-map chart for strategic zoom. One blit replaces per-island Path2D work.
- * Invalidates when any zone owner changes.
+ * Invalidates when ownership or coast geometry changes.
  */
 export function ensureTheaterChart(terrain: Terrain, world: WorldState): HTMLCanvasElement {
-  const key = ownershipKey(world);
+  const key = chartKeyFor(world, terrain);
   if (chart && chartKey === key) return chart;
 
   const cw = Math.max(1, Math.round(MAP_W * CHART_SCALE));
