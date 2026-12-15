@@ -1,4 +1,4 @@
-import { MAP_H, MAP_W, UNIT_STATS } from '../sim/constants';
+import { MAP_H, MAP_W, TANK_SINK_TIME, UNIT_STATS } from '../sim/constants';
 import { clamp } from '../sim/math';
 import { GOD_AURA_RADIUS } from '../sim/powers/stats';
 import type { UnitState, WorldState } from '../sim/types';
@@ -293,12 +293,18 @@ function drawGroundUnits(
   for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
+    const sink = sinkProgress(u);
     ctx.save();
     ctx.translate(u.x + ox + off[0], u.y + oy + off[1]);
     ctx.rotate(u.angle);
+    if (sink > 0) {
+      const tip = ((u.id & 1) === 0 ? 1 : -1) * sink * 0.55;
+      ctx.rotate(tip);
+      ctx.scale(1 - sink * 0.12, 1 - sink * 0.4);
+    }
     const sw = sp.shadow.width / sp.R;
     const sh = sp.shadow.height / sp.R;
-    ctx.globalAlpha = branch === 'sea' ? 0.9 : 0.8;
+    ctx.globalAlpha = (branch === 'sea' ? 0.9 : 0.8) * (1 - sink * 0.85);
     ctx.drawImage(sp.shadow, -sw / 2, -sh / 2, sw, sh);
     ctx.restore();
   }
@@ -306,13 +312,29 @@ function drawGroundUnits(
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
     const speed = Math.hypot(u.vx, u.vy);
+    const sink = sinkProgress(u);
     ctx.save();
     ctx.translate(u.x + ox, u.y + oy);
     ctx.rotate(u.angle);
+    if (sink > 0) {
+      const tip = ((u.id & 1) === 0 ? 1 : -1) * sink * 0.7;
+      ctx.rotate(tip);
+      ctx.scale(1 - sink * 0.08, 1 - sink * 0.42);
+      ctx.globalAlpha = 1 - sink * 0.88;
+    }
     if (branch === 'sea' && speed > 14) drawBowWave(ctx, u, speed);
     drawBody(ctx, sp, u, fancy);
     ctx.restore();
   }
+}
+
+/** 0..1 how far a tank has sunk; also inferred from fuel sync on clients. */
+function sinkProgress(u: UnitState): number {
+  if (u.kind !== 'tank') return 0;
+  if (u.sinkTimer > 0) return 1 - u.sinkTimer / TANK_SINK_TIME;
+  // Clients receive sink remaining in the fuel slot while a tank is going under.
+  if (u.fuel > 0 && u.fuel <= TANK_SINK_TIME + 0.05) return 1 - u.fuel / TANK_SINK_TIME;
+  return 0;
 }
 
 function drawBody(ctx: CanvasRenderingContext2D, sp: Sprite, u: UnitState, fancy: boolean): void {
@@ -413,7 +435,7 @@ function drawHealthBars(
 ): void {
   const k = Math.max(1, 0.95 / zoom);
   for (const u of world.units) {
-    if (!u.alive) continue;
+    if (!u.alive || u.sinkTimer > 0) continue;
     const mine = u.faction === world.playerFaction;
     if (u.hp >= u.maxHp && !(controlled && u.id === controlled.id)) continue;
     for (const { ox, oy } of unitVisible(u, view, 40)) {

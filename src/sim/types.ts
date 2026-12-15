@@ -85,6 +85,11 @@ export interface UnitState {
   resupply: ResupplyKind;
   /** Seconds spent at bingo (fuel empty); ditch after timeout. */
   bingoTimer: number;
+  /**
+   * Countdown while a tank is sinking after driving into water.
+   * 0 means not sinking. Synced to clients via the fuel slot for tanks.
+   */
+  sinkTimer: number;
   alive: boolean;
   /** Soft stun after jump or landing. */
   controlLock: number;
@@ -177,7 +182,8 @@ export interface Effect {
     | 'ring'
     | 'teleport'
     | 'nuke'
-    | 'aura';
+    | 'aura'
+    | 'sink';
   x: number;
   y: number;
   angle: number;

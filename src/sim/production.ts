@@ -3,12 +3,13 @@ import {
   DT,
   LAND_SOFT_CAP,
   REBUILD_DELAY,
+  TANK_SINK_TIME,
 } from './constants';
-import { dist } from './math';
-import { isLandKind } from './map';
+import { dist, normAngle } from './math';
+import { clampToMap, isLandKind, landAt } from './map';
 import type { FactionId, UnitKind, UnitState, WorldState } from './types';
 import type { Rng } from './rng';
-import { createUnit, findSpawn } from './units';
+import { beginTankSinkFx, createUnit, findSpawn } from './units';
 import { wrapBearing } from './wrap';
 
 /** Queue a free rebuild when a tank or jet is lost (or a jet ditches). */
@@ -47,7 +48,8 @@ export function queueRebuild(
     territoryId: bestId,
     readyAt: world.time + REBUILD_DELAY,
   });
-  if (faction === world.playerFaction) {
+  // Don't clobber a fresh death toast (sink / ditch / combat) from the same tick.
+  if (faction === world.playerFaction && world.messageT < 1.2) {
     world.message =
       kind === 'fighter'
         ? 'A replacement jet is being prepared at your airfield.'
@@ -162,6 +164,105 @@ export function tickBingoDitch(world: WorldState, rng: Rng): void {
     }
   }
   // noteLosses (called after) queues the replacement jet.
+  world.units = world.units.filter((u) => u.alive);
+}
+
+/**
+ * Tanks that drive into water slow, tip, bubble, then sink.
+ * Environmental loss — same rebuild path as any other tank death.
+ */
+export function tickTankSink(world: WorldState, _rng: Rng): void {
+  for (const u of world.units) {
+    if (!u.alive || u.kind !== 'tank') continue;
+    if (u.godMode) {
+      u.sinkTimer = 0;
+      continue;
+    }
+
+    const onLand = landAt(world.territories, u.x, u.y) !== null;
+    if (u.sinkTimer <= 0) {
+      if (onLand) continue;
+      u.sinkTimer = TANK_SINK_TIME;
+      beginTankSinkFx(world, u);
+    }
+
+    const prev = u.sinkTimer;
+    u.sinkTimer = Math.max(0, u.sinkTimer - DT);
+    const progress = 1 - u.sinkTimer / TANK_SINK_TIME;
+
+    // Coast, then bog down hard so it reads as water taking the hull.
+    const drag = 0.97 - progress * 0.12;
+    u.vx *= drag;
+    u.vy *= drag;
+    // Tip sideways — sign is stable per unit id for deterministic multiplayer.
+    const tip = ((u.id & 1) === 0 ? 1 : -1) * (0.55 + progress * 1.1) * DT;
+    u.angle = normAngle(u.angle + tip);
+    u.turret = normAngle(u.turret + tip * 0.35);
+
+    u.x += u.vx * DT;
+    u.y += u.vy * DT;
+    const c = clampToMap(u.x, u.y);
+    u.x = c.x;
+    u.y = c.y;
+
+    // Handful of ripples / bubbles while going under (phase from remaining time).
+    const phase = Math.floor((TANK_SINK_TIME - u.sinkTimer) * 7);
+    const prevPhase = Math.floor((TANK_SINK_TIME - prev) * 7);
+    if (phase !== prevPhase) {
+      const wobble = ((u.id * 17 + phase * 13) % 10) - 5;
+      const along = ((u.id * 9 + phase * 7) % 11) - 5;
+      world.effects.push({
+        id: world.nextId++,
+        kind: phase % 2 === 0 ? 'sink' : 'splash',
+        x: u.x + along * 1.4,
+        y: u.y + wobble * 1.2,
+        angle: u.angle,
+        life: 0.45 + (phase % 3) * 0.08,
+        maxLife: 0.45 + (phase % 3) * 0.08,
+        scale: 0.55 + progress * 0.55,
+        faction: u.faction,
+      });
+    }
+
+    if (u.sinkTimer > 0) continue;
+
+    u.alive = false;
+    u.hp = 0;
+    world.effects.push({
+      id: world.nextId++,
+      kind: 'sink',
+      x: u.x,
+      y: u.y,
+      angle: u.angle,
+      life: 1.1,
+      maxLife: 1.1,
+      scale: 1.25,
+      faction: u.faction,
+    });
+    world.effects.push({
+      id: world.nextId++,
+      kind: 'splash',
+      x: u.x,
+      y: u.y,
+      angle: u.angle,
+      life: 0.7,
+      maxLife: 0.7,
+      scale: 1.1,
+      faction: u.faction,
+    });
+    // No attacker — drowning is an environmental loss, not a kill credit.
+    world.events.push({
+      type: 'kill',
+      x: u.x,
+      y: u.y,
+      unitId: u.id,
+      value: 0,
+    });
+    if (u.faction === world.playerFaction) {
+      world.message = `${u.name} drove into the water and sank.`;
+      world.messageT = 2.6;
+    }
+  }
   world.units = world.units.filter((u) => u.alive);
 }
 
