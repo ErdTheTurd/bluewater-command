@@ -18,9 +18,9 @@ export function mountTpChart(root: HTMLElement): TpChartApi {
     <div class="dialog chart-dialog">
       <div class="p-head">Warp<span class="r" id="tp-close">Close</span></div>
       <div class="d-body chart-body">
-        <p class="sub">Tap water to warp.</p>
+        <p class="sub">Tap open water to warp there.</p>
         <canvas id="tp-canvas" width="480" height="320"></canvas>
-        <button type="button" class="btn primary" id="tp-leader">Near leader</button>
+        <button type="button" class="btn primary" id="tp-leader">Near the leader</button>
       </div>
     </div>
   `;

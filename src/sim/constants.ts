@@ -264,7 +264,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
   war: {
     id: 'war',
     label: 'Hard',
-    blurb: 'Five opponents. Jets and armor press hard.',
+    blurb: 'Five opponents who push with jets and armor.',
     aiAggro: 1.2,
     aiIncomeMult: 1.2,
     playerIncomeMult: 0.88,

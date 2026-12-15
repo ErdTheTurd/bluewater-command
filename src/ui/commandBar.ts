@@ -193,7 +193,7 @@ export class CommandBar {
             ? this.onMultiplier?.(mode, raw)
             : this.onPromptSubmit?.(mode, raw.trim().toLowerCase())) ?? {
           ok: false,
-          message: 'Unknown',
+          message: "That isn't recognized.",
         };
       if (!res.ok) {
         this.setError(res.message);
@@ -210,7 +210,7 @@ export class CommandBar {
       return;
     }
     const [cmd = '', ...args] = text.toLowerCase().split(/\s+/);
-    const res = this.onCommand?.(cmd, args) ?? { ok: false, message: 'Unknown command' };
+    const res = this.onCommand?.(cmd, args) ?? { ok: false, message: "That command isn't recognized." };
     if (res.prompt && res.prompt !== 'help') {
       this.enterPrompt(res.prompt);
       return;

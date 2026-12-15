@@ -86,7 +86,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     <section class="panel" id="theater" aria-label="Score">
       <div class="p-head">Score<span class="r" id="t-clock">00:00</span></div>
       <div class="t-win">
-        <div class="row"><span id="t-win-label">Need 14 of 22</span><b id="t-need">0 / 0</b></div>
+        <div class="row"><span id="t-win-label">Hold 14 of 22</span><b id="t-need">0 / 0</b></div>
         <div class="t-track"><i id="t-fill"></i></div>
       </div>
       <div class="t-cols"><span></span><span>Navy</span><span>Held</span><span>Units</span><span>Supply</span></div>
@@ -134,7 +134,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         <div class="p-head">Paused</div>
         <div class="d-body">
           <h2>Paused</h2>
-          <p class="sub">Clock's stopped.</p>
+          <p class="sub">The match is paused.</p>
           <button type="button" class="btn primary" id="btn-resume">Resume</button>
           <button type="button" class="btn" id="btn-menu">Quit</button>
         </div>
@@ -261,8 +261,8 @@ export function mountHud(parent: HTMLElement): HudApi {
           el.vFuel.textContent = `${Math.ceil(unit.fuel)}s`;
           if (unit.fuel < 8 && fuelAlertId !== unit.id) {
             fuelAlertId = unit.id;
-            localAlert = 'Bingo fuel';
-            localAlertT = 2.2;
+            localAlert = "You're almost out of fuel.";
+            localAlertT = 2.8;
           }
         }
         const padLabel = RESUPPLY_LABEL[unit.resupply];
@@ -271,8 +271,12 @@ export function mountHud(parent: HTMLElement): HudApi {
         if (hullFrac > 0 && hullFrac <= 0.3 && hullAlertId !== unit.id) {
           hullAlertId = unit.id;
           localAlert =
-            unit.branch === 'sea' ? 'Hull low' : unit.branch === 'air' ? 'Airframe hit' : 'Tracks hit';
-          localAlertT = 2.2;
+            unit.branch === 'sea'
+              ? 'Your hull is badly damaged.'
+              : unit.branch === 'air'
+                ? 'Your jet is badly damaged.'
+                : 'Your tank is badly damaged.';
+          localAlertT = 2.8;
         }
         const spd = Math.hypot(unit.vx, unit.vy);
         el.spd.textContent = String(Math.round(spd / 2));
@@ -283,7 +287,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.pos.textContent = `${String(Math.round(unit.x / 10)).padStart(3, '0')}.${String(Math.round(unit.y / 10)).padStart(3, '0')}`;
       } else {
         el.name.textContent = 'None';
-        el.cls.textContent = 'No units left';
+        el.cls.textContent = 'You have no units left.';
         setBar(el.bHull, 0, 1);
         setBar(el.bAmmo, 0, 1);
         el.vHull.textContent = '0';
@@ -313,7 +317,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         const total = world.territories.length;
         const need = Math.ceil(total * world.config.winShare);
         const me = rows.find((r) => r.isPlayer)!;
-        el.winLabel.textContent = `Need ${need} of ${total}`;
+        el.winLabel.textContent = `Hold ${need} of ${total}`;
         el.need.textContent = `${me.territories} / ${need}`;
         el.fill.style.width = `${Math.min(100, (me.territories / need) * 100)}%`;
         el.clock.textContent = clock(world.time);
@@ -344,24 +348,28 @@ export function mountHud(parent: HTMLElement): HudApi {
         if (world.phase === 'victory' || world.phase === 'defeat') {
           if (end.classList.contains('hidden')) {
             end.classList.remove('hidden');
+            document.body.classList.add('sheet-open');
             const won = world.phase === 'victory';
             const kills = api.kills;
             const foe = rows.find((r) => r.id === world.winner)?.name ?? 'Them';
             $(root, '#end-head').textContent = won ? 'Win' : 'Loss';
-            $(root, '#end-title').textContent = won ? "Map's yours" : "We're done";
+            $(root, '#end-title').textContent = won ? 'You win' : 'Defeat';
             $(root, '#end-body').textContent = won
               ? kills > 0
-                ? `Last port's ours. ${kills} sunk.`
-                : "Last port's ours. Map's yours."
+                ? `You control enough of the map to win. You sank ${kills}.`
+                : 'You control enough of the map to win.'
               : me.units === 0
-                ? "Last ship's gone."
-                : `${foe} holds the map.`;
+                ? 'You lost your last unit.'
+                : `${foe} took control of the map.`;
             $(root, '#e-sec').textContent = String(me.territories);
             $(root, '#e-units').textContent = String(me.units);
             $(root, '#e-time').textContent = clock(world.time);
           }
-        } else {
+        } else if (!end.classList.contains('hidden')) {
           end.classList.add('hidden');
+          if ($(root, '#pause-sheet').classList.contains('hidden')) {
+            document.body.classList.remove('sheet-open');
+          }
         }
       }
 
@@ -392,6 +400,10 @@ export function mountHud(parent: HTMLElement): HudApi {
     },
     setPaused(v) {
       $(root, '#pause-sheet').classList.toggle('hidden', !v);
+      if (v) document.body.classList.add('sheet-open');
+      else if ($(root, '#end-sheet').classList.contains('hidden')) {
+        document.body.classList.remove('sheet-open');
+      }
     },
     setTouch(v) {
       if (v === touchOn) return;

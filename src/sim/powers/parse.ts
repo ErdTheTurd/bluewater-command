@@ -156,7 +156,7 @@ export function parseWindArgs(args: string[]): ArgParse<WindChoice> {
       ? (a as WindChoice)
       : undefined;
   const w = word !== undefined && WIND_CHOICES.includes(word) ? word : null;
-  if (!w) return { kind: 'error', message: 'Use /wind flip, n/ne/e/se/s/sw/w/nw, calm, or gale' };
+  if (!w) return { kind: 'error', message: 'Try /wind flip, a compass heading, calm, or gale.' };
   return { kind: 'ok', value: w };
 }
 
@@ -182,7 +182,7 @@ export function parseTpArgs(args: string[]): TpParse {
 
   if (a[0] === 'pull') {
     const name = a.slice(1).join(' ').trim();
-    if (!name) return { kind: 'error', message: 'Use /tp pull <name>' };
+    if (!name) return { kind: 'error', message: 'Try /tp pull followed by a unit name.' };
     if (name === 'all' || name === 'here' || name === 'me') return { kind: 'here' };
     return { kind: 'hereNamed', name };
   }
@@ -199,16 +199,16 @@ export function parseTpArgs(args: string[]): TpParse {
     return { kind: 'hereNamed', name };
   }
 
-  return { kind: 'error', message: 'Use /tp, /tp leader, /tp here, or /tp here <name>' };
+  return { kind: 'error', message: 'Try /tp, /tp leader, /tp here, or /tp here with a name.' };
 }
 
 export function parseMinesArgs(args: string[]): ArgParse<{ n: number } | 'clear'> {
   const a = args.map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!a.length) return { kind: 'ok', value: { n: 3 } };
   if (a[0] === 'clear' || a[0] === 'off' || a[0] === 'remove') return { kind: 'ok', value: 'clear' };
-  if (!/^\d{1,3}$/.test(a[0]!)) return { kind: 'error', message: 'Use /mines, /mines 1-8, or /mines clear' };
+  if (!/^\d{1,3}$/.test(a[0]!)) return { kind: 'error', message: 'Try /mines, /mines 1-8, or /mines clear.' };
   const n = Math.min(MINE_MAX_DROP, Number(a[0]));
-  if (n < 1) return { kind: 'error', message: 'Use /mines, /mines 1-8, or /mines clear' };
+  if (n < 1) return { kind: 'error', message: 'Try /mines, /mines 1-8, or /mines clear.' };
   return { kind: 'ok', value: { n } };
 }
 
@@ -223,7 +223,7 @@ export function parseBossArgs(args: string[]): ArgParse<boolean> {
   if (a === 'off' || a === '0' || a === 'false' || a === 'dismiss') return { kind: 'ok', value: false };
   if (a === 'on' || a === '1' || a === 'true' || a === 'summon') return { kind: 'ok', value: true };
   if (!args.length) return { kind: 'ok', value: true };
-  return { kind: 'error', message: 'Use /boss or /boss off' };
+  return { kind: 'error', message: 'Try /boss or /boss off.' };
 }
 
 export { parseCoinAmount, parseGiveCoins };

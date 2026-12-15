@@ -97,7 +97,7 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
         territoryId: tid,
       });
       if (taker === world.playerFaction) {
-        pushMessage(world, `${name} taken. +${t.income} supply.`);
+        pushMessage(world, `You took ${name}. Supply income is up by ${t.income}.`);
       } else {
         pushMessage(world, `${fname} took ${name}.`);
       }
@@ -263,7 +263,7 @@ export function checkVictory(world: WorldState): void {
     const lands = countOwned(world, f.id);
     if (!units && lands === 0 && !f.isPlayer) {
       f.alive = false;
-      pushMessage(world, `${f.name} is out.`);
+      pushMessage(world, `${f.name} is out of the fight.`);
     }
     if (lands >= need) {
       world.winner = f.id;
@@ -275,7 +275,12 @@ export function checkVictory(world: WorldState): void {
         faction: f.id,
         value: lands,
       });
-      pushMessage(world, f.isPlayer ? "Last port's ours. Map's yours." : `${f.name} holds the map.`);
+      pushMessage(
+        world,
+        f.isPlayer
+          ? 'You control enough of the map to win.'
+          : `${f.name} took control of the map.`,
+      );
       return;
     }
   }
@@ -289,7 +294,7 @@ export function checkVictory(world: WorldState): void {
     world.phase = 'defeat';
     world.winner = null;
     world.events.push({ type: 'lose', x: 0, y: 0, faction: pf });
-    pushMessage(world, "Last ship's gone.");
+    pushMessage(world, 'You lost your last unit.');
   }
 
   // Only one faction left
