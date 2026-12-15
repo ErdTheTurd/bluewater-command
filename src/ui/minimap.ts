@@ -1,4 +1,4 @@
-import { MAP_H, MAP_W } from '../sim/constants';
+import { MAP_H, MAP_W, NEUTRAL_COLOR } from '../sim/constants';
 import type { WorldState } from '../sim/types';
 import type { Camera } from '../render/camera';
 import { getTerrain } from '../render/terrain';
@@ -12,6 +12,11 @@ export interface MinimapView {
 /** Cached sea + island art + ownership so we don't rebuild every frame. */
 let landCache: HTMLCanvasElement | null = null;
 let landKey = '';
+
+/** Bust the land layer after a coast grows or a new cay appears. */
+export function clearMinimapLandCache(): void {
+  landKey = '';
+}
 
 export function sizeMinimap(canvas: HTMLCanvasElement): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -36,7 +41,10 @@ function ownershipKey(world: WorldState): string {
 function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasElement | null {
   const terrain = getTerrain();
   if (!terrain) return null;
-  const key = `${w}x${h}:${ownershipKey(world)}`;
+  const landSig = terrain.islands
+    .map((a) => `${a.t.id}:${a.t.growthCount ?? 0}:${a.t.poly.length}`)
+    .join('|');
+  const key = `${w}x${h}:${ownershipKey(world)}:${landSig}`;
   if (landCache && landKey === key) return landCache;
 
   if (!landCache || landCache.width !== w || landCache.height !== h) {
@@ -69,17 +77,17 @@ function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasEle
   ctx.stroke();
 
   for (const a of terrain.islands) {
-    const owner = world.factions[world.ownership[a.t.id]!];
+    const ownerId = world.ownership[a.t.id]!;
+    const tint =
+      ownerId === -1 ? NEUTRAL_COLOR : world.factions[ownerId]?.color ?? NEUTRAL_COLOR;
     // Canvas is transparent outside the coast after terrain alpha fix.
     ctx.drawImage(a.canvas, a.x0 * sx, a.y0 * sy, a.w * sx, a.h * sy);
     ctx.save();
     ctx.scale(sx, sy);
-    if (owner) {
-      ctx.globalAlpha = 0.55;
-      ctx.fillStyle = owner.color;
-      ctx.fill(a.path);
-      ctx.globalAlpha = 1;
-    }
+    ctx.globalAlpha = ownerId === -1 ? 0.4 : 0.55;
+    ctx.fillStyle = tint;
+    ctx.fill(a.path);
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 1.2 / sx;
     ctx.strokeStyle = 'rgba(6,14,20,0.85)';
     ctx.stroke(a.path);

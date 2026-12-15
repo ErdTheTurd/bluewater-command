@@ -1,4 +1,4 @@
-import { MAP_H, MAP_W } from '../sim/constants';
+import { MAP_H, MAP_W, NEUTRAL_COLOR } from '../sim/constants';
 import type { WorldState } from '../sim/types';
 import type { Terrain } from './terrain';
 
@@ -42,24 +42,24 @@ export function ensureTheaterChart(terrain: Terrain, world: WorldState): HTMLCan
   ctx.scale(CHART_SCALE, CHART_SCALE);
 
   for (const a of terrain.islands) {
-    const owner = world.factions[world.ownership[a.t.id]!];
+    const ownerId = world.ownership[a.t.id]!;
+    const tint =
+      ownerId === -1 ? NEUTRAL_COLOR : world.factions[ownerId]?.color ?? NEUTRAL_COLOR;
     // Transparent outside coast — organic shapes, no sand AABB.
     ctx.drawImage(a.canvas, a.x0, a.y0, a.w, a.h);
-    if (owner) {
-      // Soft wash + thin coast rim — reads as chart ink, not a faction blob.
-      ctx.globalAlpha = 0.12;
-      ctx.fillStyle = owner.color;
-      ctx.fill(a.path);
-      ctx.globalAlpha = 0.55;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 2.4 / CHART_SCALE;
-      ctx.strokeStyle = owner.color;
-      ctx.stroke(a.path);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = 'rgba(238,248,244,0.28)';
-      ctx.lineWidth = 1.1 / CHART_SCALE;
-      ctx.stroke(a.path);
-    }
+    // Soft wash + thin coast rim — reads as chart ink, not a faction blob.
+    ctx.globalAlpha = ownerId === -1 ? 0.16 : 0.12;
+    ctx.fillStyle = tint;
+    ctx.fill(a.path);
+    ctx.globalAlpha = ownerId === -1 ? 0.4 : 0.55;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.4 / CHART_SCALE;
+    ctx.strokeStyle = tint;
+    ctx.stroke(a.path);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(238,248,244,0.28)';
+    ctx.lineWidth = 1.1 / CHART_SCALE;
+    ctx.stroke(a.path);
   }
 
   // Hostile fronts only between ports/airbases — sparse chart threads.

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { emptyCommand } from '../src/sim/commands';
-import { DIFFICULTIES, DT, MAP_H, MAP_W, MAX_FUEL, UNIT_STATS } from '../src/sim/constants';
+import {
+  DIFFICULTIES,
+  DT,
+  MAP_H,
+  MAP_W,
+  MAX_FUEL,
+  NEUTRAL_OWNER,
+  UNIT_STATS,
+} from '../src/sim/constants';
 import { queueRebuild, tickBuilds } from '../src/sim/production';
 import { aiCommand } from '../src/sim/ai';
 import { nearFriendlyCarrier, tickSupply } from '../src/sim/units';
@@ -11,7 +19,10 @@ import {
   pruneControlGroups,
 } from '../src/sim/controlGroups';
 import { buildTheater, distToPoly, isLandKind, landAt, nearestShore, pointInTerritory } from '../src/sim/map';
-import { createWorld, stepWorld, territoryShare } from '../src/sim/sim';
+import { createWorld, queueWorldCmd, stepWorld, territoryShare } from '../src/sim/sim';
+import { applyGrowLand, applyNewIsland, canGrowLand, growPolyToward } from '../src/sim/landworks';
+import { canCaptureTerritory } from '../src/sim/capture';
+import { soldiersOnTerritory } from '../src/sim/garrison';
 import {
   applyUnitCommand,
   createUnit,
@@ -185,32 +196,33 @@ run('control groups default-fill, jump by id, and prune dead', () => {
   assert.equal(groupUnit(groups, 3, w), null);
 });
 
-run('territory capture by occupying tanks', () => {
+run('conquest capture clears soldiers then claims with Shift+C command', () => {
   const w = createWorld(11, 'patrol');
   const enemyLand = w.territories.find(
     (t) => isLandKind(t.kind) && w.ownership[t.id] !== w.playerFaction && t.kind === 'land',
   );
   assert.ok(enemyLand);
   const prevOwner = w.ownership[enemyLand!.id];
-  // Clear defenders so player tanks hold a clear majority
+  // Wipe every defender on the tile.
   for (const u of w.units) {
-    if (u.faction === prevOwner && u.branch === 'land') u.alive = false;
+    if (u.homeTerritory === enemyLand!.id || (u.faction === prevOwner && u.branch === 'land' && pointInTerritory(enemyLand!, u.x, u.y))) {
+      u.alive = false;
+    }
   }
   w.units = w.units.filter((u) => u.alive);
-  const tanks = w.units.filter((u) => u.alive && u.faction === 0 && u.kind === 'tank');
-  assert.ok(tanks.length >= 1);
-  for (let i = 0; i < 60 * 8; i++) {
-    for (const t of tanks) {
-      if (!t.alive) continue;
-      t.x = enemyLand!.depot.x;
-      t.y = enemyLand!.depot.y;
-      t.vx = 0;
-      t.vy = 0;
-    }
-    stepWorld(w, emptyCommand(w.controlId));
-    if (w.ownership[enemyLand!.id] === 0) break;
-  }
+  const tank = w.units.find((u) => u.alive && u.faction === 0 && u.kind === 'tank');
+  assert.ok(tank);
+  tank!.x = enemyLand!.depot.x;
+  tank!.y = enemyLand!.depot.y;
+  w.controlId = tank!.id;
+  assert.ok(canCaptureTerritory(w, enemyLand!.id, 0));
+  queueWorldCmd(tank!.id, { k: 'capture', territoryId: enemyLand!.id });
+  stepWorld(w, emptyCommand(w.controlId));
   assert.equal(w.ownership[enemyLand!.id], 0);
+  const garrison = w.units.filter(
+    (u) => u.alive && u.kind === 'soldier' && u.homeTerritory === enemyLand!.id && u.faction === 0,
+  );
+  assert.ok(garrison.length >= 3, 'fresh friendly garrison after capture');
 });
 
 run('income increases treasury over time', () => {
@@ -340,7 +352,9 @@ run('ammo is consumed per shot and an empty magazine cannot fire', () => {
 
 run('landing ships unload armor onto hostile shore', () => {
   const w = createWorld(11, 'fleet');
-  const enemyLand = w.territories.find((t) => t.kind === 'land' && w.ownership[t.id] !== 0)!;
+  const enemyLand = w.territories.find(
+    (t) => t.kind === 'land' && w.ownership[t.id] !== 0 && w.ownership[t.id] !== NEUTRAL_OWNER,
+  )!;
   w.units = w.units.filter((u) => u.faction !== enemyLand.id && w.ownership[enemyLand.id] !== u.faction);
   const rng = new Rng(5);
   // Unload from the waterline — landing ships no longer drive inland.
@@ -739,7 +753,7 @@ run('AI jets strike or return; AI tanks capture ashore', () => {
   );
 
   const enemyLand = w.territories.find(
-    (t) => t.kind === 'land' && w.ownership[t.id] !== 0,
+    (t) => t.kind === 'land' && w.ownership[t.id] !== 0 && w.ownership[t.id] !== NEUTRAL_OWNER,
   )!;
   // Clear nearby foes so capture wins over attack.
   for (const u of w.units) {
@@ -861,8 +875,8 @@ run('icbm splash skips same-faction units', () => {
   });
   stepWorld(w, emptyCommand(owner.id));
   assert.equal(w.units.find((u) => u.id === friend.id)!.hp, friendHp);
-  const foeAfter = w.units.find((u) => u.id === foe.id)!;
-  assert.ok(foeAfter.hp < foeHp || !foeAfter.alive);
+  const foeAfter = w.units.find((u) => u.id === foe.id);
+  assert.ok(!foeAfter || foeAfter.hp < foeHp || !foeAfter.alive);
 });
 
 run('aa flak does not detonate on friendly jets', () => {
@@ -906,6 +920,76 @@ run('aa flak does not detonate on friendly jets', () => {
   const enemyAfter = w.units.find((u) => u.id === enemyJet.id);
   assert.ok(enemyAfter);
   assert.ok(enemyAfter!.hp < enemyHp || !enemyAfter!.alive, 'flak should still hit the enemy');
+});
+
+run('neutral islands spawn with light garrisons and do not count as owned', () => {
+  const w = createWorld(11, 'fleet');
+  const neutrals = w.territories.filter((t) => w.ownership[t.id] === NEUTRAL_OWNER);
+  assert.ok(neutrals.length >= 8 && neutrals.length <= 12, `neutral count ${neutrals.length}`);
+  for (const t of neutrals) {
+    assert.ok(t.kind === 'land', 'neutrals should be land tiles');
+    const gar = soldiersOnTerritory(w, t.id);
+    assert.ok(gar.length >= 2 && gar.length <= 6, `${t.name} garrison ${gar.length}`);
+  }
+  const ownedSum = w.factions.reduce((s, f) => s + w.ownership.filter((o) => o === f.id).length, 0);
+  assert.equal(ownedSum + neutrals.length, w.territories.length);
+});
+
+run('land growth changes poly, collision, and is deterministic', () => {
+  const w = createWorld(42, 'patrol');
+  const land = w.territories.find((t) => t.kind === 'land' && w.ownership[t.id] === 0)!;
+  w.ownership[land.id] = 0;
+  w.materials = { sand: 10, rock: 10, metal: 10, concrete: 10, water: 10 };
+  const before = land.poly.map((p) => ({ ...p }));
+  const shore = nearestShore(land.poly, land.depot.x + 500, land.depot.y);
+  const tx = shore.x + shore.nx * 40;
+  const ty = shore.y + shore.ny * 40;
+  assert.ok(canGrowLand(w, 0, land.id, tx, ty).ok);
+  const a = applyGrowLand(w, 0, land.id, tx, ty);
+  assert.ok(a.ok);
+  assert.ok(land.poly.length !== before.length || land.poly.some((p, i) => p.x !== before[i]?.x || p.y !== before[i]?.y));
+  assert.ok(landAt(w.territories, tx, ty) || land.growthCount === 1);
+  // Same bulge from the same inputs.
+  const again = growPolyToward(before, { x: tx, y: ty });
+  const once = growPolyToward(before, { x: tx, y: ty });
+  assert.equal(again.length, once.length);
+  for (let i = 0; i < again.length; i++) {
+    assert.equal(again[i]!.x, once[i]!.x);
+    assert.equal(again[i]!.y, once[i]!.y);
+  }
+});
+
+run('new island creates a zone with collision and ownership', () => {
+  const w = createWorld(42, 'patrol');
+  w.materials = { sand: 20, rock: 20, metal: 20, concrete: 20, water: 20 };
+  const beforeN = w.territories.length;
+  // Find open water far from land.
+  let x = 3000;
+  let y = 3000;
+  for (let tries = 0; tries < 40; tries++) {
+    x = 2000 + tries * 300;
+    y = 2000 + (tries % 7) * 400;
+    if (!landAt(w.territories, x, y)) {
+      let clear = true;
+      for (const t of w.territories) {
+        if (t.kind === 'sea') continue;
+        if (nearestShore(t.poly, x, y).depth < 450) {
+          clear = false;
+          break;
+        }
+      }
+      if (clear) break;
+    }
+  }
+  const rng = new Rng(9);
+  const res = applyNewIsland(w, rng, 0, x, y);
+  assert.ok(res.ok, res.message);
+  assert.equal(w.territories.length, beforeN + 1);
+  assert.equal(w.ownership[res.territoryId!], 0);
+  const cay = w.territories[res.territoryId!]!;
+  assert.ok(pointInTerritory(cay, cay.depot.x, cay.depot.y));
+  assert.ok(landAt(w.territories, cay.depot.x, cay.depot.y)?.id === cay.id);
+  assert.ok(soldiersOnTerritory(w, cay.id).length >= 2);
 });
 
 console.log('\nAll sim tests passed.');

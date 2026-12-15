@@ -28,6 +28,39 @@ export function getTerrain(): Terrain | null {
   return terrain;
 }
 
+/** Drop the singleton so the next buildTerrain call rebuilds from scratch. */
+export function clearTerrain(): void {
+  terrain = null;
+}
+
+/**
+ * Rebuild one island canvas after a poly change, and refresh the sea mask.
+ * Keeps other island bakes. Call clearTheaterChart() from the caller too.
+ */
+export function rebakeIsland(t: TerritoryDef): IslandArt | null {
+  if (!terrain) return null;
+  const path = smoothPath(t.poly);
+  const art = buildIsland(t, path);
+  const idx = terrain.islands.findIndex((a) => a.t.id === t.id);
+  if (idx >= 0) terrain.islands[idx] = art;
+  else terrain.islands.push(art);
+  // Keep IslandArt.t pointing at the live territory def.
+  art.t = t;
+  rebuildSea(terrain);
+  return art;
+}
+
+/** Add a brand-new island bake (runtime cay). */
+export function bakeNewIsland(t: TerritoryDef): IslandArt | null {
+  return rebakeIsland(t);
+}
+
+function rebuildSea(tr: Terrain): void {
+  const land = tr.islands.map((a) => a.t);
+  const paths = tr.islands.map((a) => a.path);
+  tr.sea = buildSea(land, paths);
+}
+
 export function smoothPath(pts: ReadonlyArray<Vec2>): Path2D {
   const p = new Path2D();
   const n = pts.length;

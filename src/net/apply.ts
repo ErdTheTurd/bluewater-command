@@ -3,8 +3,16 @@
  */
 
 import { commandFromTuple, type CommandTuple } from '../sim/commands';
+import { recomputeTerritoryGeom } from '../sim/map';
 import { createWorld } from '../sim/sim';
-import type { FactionId, Projectile, UnitState, WorldState } from '../sim/types';
+import type {
+  FactionId,
+  OwnerId,
+  Projectile,
+  TerritoryKind,
+  UnitState,
+  WorldState,
+} from '../sim/types';
 import {
   unitKindFromCode,
   type DeltaMsg,
@@ -19,13 +27,19 @@ function projKindFromCode(c: number): (typeof PROJ_KINDS)[number] {
   return PROJ_KINDS[c | 0] ?? 'shell';
 }
 
+function branchOf(kind: ReturnType<typeof unitKindFromCode>): UnitState['branch'] {
+  if (kind === 'fighter') return 'air';
+  if (kind === 'tank' || kind === 'soldier') return 'land';
+  return 'sea';
+}
+
 function blankUnit(t: UnitTuple): UnitState {
   const kind = unitKindFromCode(t[2]);
   return {
     id: t[0],
     faction: t[1] as FactionId,
     kind,
-    branch: kind === 'fighter' ? 'air' : kind === 'tank' ? 'land' : 'sea',
+    branch: branchOf(kind),
     name: `U${t[0]}`,
     x: t[3],
     y: t[4],
@@ -39,7 +53,7 @@ function blankUnit(t: UnitTuple): UnitState {
     cargo: 0,
     aiTimer: 0,
     aiTarget: 0,
-    aiMode: 'patrol',
+    aiMode: kind === 'soldier' ? 'hold' : 'patrol',
     fuel: t[12] / 100,
     ammo: 0,
     maxAmmo: 0,
@@ -48,6 +62,7 @@ function blankUnit(t: UnitTuple): UnitState {
     sinkTimer: kind === 'tank' && t[12] > 0 ? t[12] / 100 : 0,
     alive: (t[13] & 1) !== 0,
     controlLock: 0,
+    homeTerritory: -1,
     godMode: false,
     angel: false,
     ghost: false,
@@ -75,7 +90,7 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   base.id = t[0];
   base.faction = t[1] as FactionId;
   base.kind = kind;
-  base.branch = kind === 'fighter' ? 'air' : kind === 'tank' ? 'land' : 'sea';
+  base.branch = branchOf(kind);
   base.x = t[3];
   base.y = t[4];
   base.vx = t[5];
@@ -87,8 +102,9 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   base.reload = t[11] / 100;
   base.fuel = t[12] / 100;
   base.sinkTimer = kind === 'tank' && t[12] > 0 ? t[12] / 100 : 0;
-  if (kind === 'tank') base.fuel = 0;
+  if (kind === 'tank' || kind === 'soldier') base.fuel = 0;
   base.alive = (t[13] & 1) !== 0;
+  if (base.homeTerritory === undefined) base.homeTerritory = -1;
   return base;
 }
 
@@ -121,6 +137,54 @@ export function worldFromSnapshot(snap: SnapshotMsg, localFaction: FactionId): W
   return world;
 }
 
+const KIND_FROM: TerritoryKind[] = ['land', 'port', 'airbase'];
+
+function applyLandPatches(world: WorldState, patches: number[][]): void {
+  for (const row of patches) {
+    if (row.length < 7) continue;
+    const id = row[0]!;
+    const kind = KIND_FROM[row[1]!] ?? 'land';
+    const income = row[2]!;
+    const bornAt = row[3]! / 100;
+    const growthCount = row[4]!;
+    const poly: { x: number; y: number }[] = [];
+    for (let i = 5; i + 1 < row.length; i += 2) {
+      poly.push({ x: row[i]!, y: row[i + 1]! });
+    }
+    if (poly.length < 3) continue;
+    let t = world.territories[id];
+    if (!t) {
+      t = {
+        id,
+        name: `Cay ${id}`,
+        kind,
+        poly,
+        neighbors: [],
+        income,
+        depot: { x: poly[0]!.x, y: poly[0]!.y },
+        dock: { x: poly[0]!.x, y: poly[0]!.y },
+        quay: { x: poly[0]!.x, y: poly[0]!.y },
+        dockAngle: 0,
+        axis: 0,
+        bbox: { x0: 0, y0: 0, x1: 0, y1: 0 },
+        bornAt,
+        growthCount,
+      };
+      recomputeTerritoryGeom(t);
+      world.territories.push(t);
+      while (world.ownership.length <= id) world.ownership.push(-1);
+      while (world.aaTimer.length <= id) world.aaTimer.push(0);
+    } else {
+      t.poly = poly;
+      t.kind = kind;
+      t.income = income;
+      t.bornAt = bornAt;
+      t.growthCount = growthCount;
+      recomputeTerritoryGeom(t);
+    }
+  }
+}
+
 export function applySnapshot(world: WorldState, snap: SnapshotMsg, localFaction: FactionId): void {
   world.tick = snap.tick;
   world.time = snap.timeCenti / 100;
@@ -129,8 +193,10 @@ export function applySnapshot(world: WorldState, snap: SnapshotMsg, localFaction
   world.incomeTimer = snap.incomeCenti / 100;
   world.winner = snap.winner < 0 ? null : (snap.winner as FactionId);
   world.playerFaction = localFaction;
-  for (let i = 0; i < snap.ownership.length && i < world.ownership.length; i++) {
-    world.ownership[i] = snap.ownership[i]! as FactionId;
+  if (snap.landPatches?.length) applyLandPatches(world, snap.landPatches);
+  for (let i = 0; i < snap.ownership.length; i++) {
+    const v = snap.ownership[i]!;
+    world.ownership[i] = (v === -1 ? -1 : (v as FactionId)) as OwnerId;
   }
   for (const ft of snap.factions) {
     const f = world.factions[ft[0]];
@@ -139,6 +205,16 @@ export function applySnapshot(world: WorldState, snap: SnapshotMsg, localFaction
     f.alive = !!ft[2];
     f.isPlayer = !!ft[3];
   }
+  if (snap.materials && snap.materials.length >= 5) {
+    world.materials = {
+      sand: snap.materials[0]!,
+      rock: snap.materials[1]!,
+      metal: snap.materials[2]!,
+      concrete: snap.materials[3]!,
+      water: snap.materials[4]!,
+    };
+  }
+  if (snap.builtIslands != null) world.builtIslands = snap.builtIslands;
   const prev = new Map(world.units.map((u) => [u.id, u]));
   world.units = snap.units.map((t) => unitFromTuple(t, prev.get(t[0])));
   world.projectiles = snap.projectiles.map(projectileFromTuple);

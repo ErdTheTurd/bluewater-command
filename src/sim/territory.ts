@@ -1,110 +1,23 @@
-import { DIFFICULTIES, DT, INCOME_INTERVAL, UNIT_STATS } from './constants';
+import {
+  DIFFICULTIES,
+  DT,
+  INCOME_INTERVAL,
+  NEUTRAL_OWNER,
+  UNIT_STATS,
+} from './constants';
+import { findCaptureTarget, updateCapturePrompt } from './capture';
+import { tickGarrisonGrowth } from './garrison';
+import { maybeAiLandworks } from './landworks';
 import { dist, polyCentroid } from './math';
 import { isLandKind, pointInTerritory } from './map';
-import type { FactionId, UnitKind, WorldState } from './types';
+import type { FactionId, OwnerId, UnitKind, WorldState } from './types';
 import { createUnit, findSpawn } from './units';
 import type { Rng } from './rng';
-
-const CAPTURE_RATE = 0.22; // progress per second with one unit
-const CAPTURE_NEED = 1;
+import { applyCapture } from './capture';
 
 export function tickTerritory(world: WorldState, rng: Rng): void {
-  // Build occupancy for land territories
-  const landIds = world.territories.filter((t) => isLandKind(t.kind)).map((t) => t.id);
-  const present = new Map<number, Map<FactionId, number>>();
-
-  for (const tid of landIds) {
-    present.set(tid, new Map());
-  }
-
-  for (const u of world.units) {
-    if (!u.alive || u.branch === 'air') continue;
-    // Find territory containing unit
-    for (const tid of landIds) {
-      const t = world.territories[tid]!;
-      if (pointInTerritory(t, u.x, u.y)) {
-        // Land and airbases need ground presence. Ports need tanks or landing ships —
-        // gunships alone cannot flip a quay.
-        if (u.branch === 'sea') {
-          if (u.kind !== 'amphib') continue;
-          if (t.kind !== 'port') continue;
-        }
-        const m = present.get(tid)!;
-        m.set(u.faction, (m.get(u.faction) ?? 0) + (u.branch === 'land' ? 1.35 : 0.9));
-      }
-    }
-  }
-
-  for (const tid of landIds) {
-    const owner = world.ownership[tid]!;
-    const m = present.get(tid)!;
-    let topFaction: FactionId | null = null;
-    let topWeight = 0;
-    let secondWeight = 0;
-    for (const [, w] of m) {
-      if (w > topWeight) {
-        secondWeight = topWeight;
-        topWeight = w;
-      } else if (w > secondWeight) {
-        secondWeight = w;
-      }
-    }
-    for (const [f, w] of m) {
-      if (w === topWeight) {
-        topFaction = f;
-        break;
-      }
-    }
-    // Majority required — tied or empty stalls capture
-    const hasMajority = topFaction !== null && topWeight >= secondWeight + 0.5;
-
-    let cap = world.captures.find((c) => c.territoryId === tid);
-    if (!cap) {
-      cap = { territoryId: tid, byFaction: owner, progress: 0 };
-      world.captures.push(cap);
-    }
-
-    if (!hasMajority || topWeight < 0.5) {
-      cap.progress = Math.max(0, cap.progress - DT * 0.15);
-      continue;
-    }
-
-    if (topFaction === owner) {
-      cap.progress = Math.max(0, cap.progress - DT * 0.25);
-      continue;
-    }
-
-    // Capturing with majority presence
-    if (cap.byFaction !== topFaction) {
-      cap.byFaction = topFaction!;
-      cap.progress = Math.max(0, cap.progress * 0.35);
-    }
-    const edge = Math.max(0.5, topWeight - secondWeight);
-    cap.progress += DT * CAPTURE_RATE * Math.min(2.5, edge + topWeight * 0.35);
-
-    if (cap.progress >= CAPTURE_NEED && topFaction !== null) {
-      const taker = topFaction;
-      world.ownership[tid] = taker;
-      cap.progress = 0;
-      const t = world.territories[tid]!;
-      const name = t.name;
-      const fname = world.factions[taker]?.name ?? 'Enemy';
-      world.events.push({
-        type: 'capture',
-        x: polyCentroid(t.poly).x,
-        y: polyCentroid(t.poly).y,
-        faction: taker,
-        territoryId: tid,
-      });
-      if (taker === world.playerFaction) {
-        pushMessage(world, `You took ${name}. Supply income is up by ${t.income}.`);
-      } else {
-        pushMessage(world, `${fname} took ${name}.`);
-      }
-    }
-  }
-
-  // Sea zone "control" — soft ownership by majority ships present
+  // Land conquest is now garrison-clear + explicit capture (player key / AI).
+  // Keep soft sea-zone control by ship presence.
   for (const t of world.territories) {
     if (t.kind !== 'sea') continue;
     const counts = new Map<FactionId, number>();
@@ -122,7 +35,6 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
       }
     }
     if (best !== null && bestN >= 1 && best !== world.ownership[t.id]) {
-      // Sea flips faster but needs presence
       let cap = world.captures.find((c) => c.territoryId === t.id);
       if (!cap) {
         cap = { territoryId: t.id, byFaction: best, progress: 0 };
@@ -146,6 +58,17 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
       }
     }
   }
+
+  // AI auto-captures when the same rules as the player are met.
+  for (const f of world.factions) {
+    if (!f.alive || f.isPlayer) continue;
+    const tid = findCaptureTarget(world, f.id);
+    if (tid >= 0) applyCapture(world, rng, tid, f.id);
+    maybeAiLandworks(world, rng, f.id);
+  }
+
+  tickGarrisonGrowth(world, rng);
+  updateCapturePrompt(world);
 
   // Income
   world.incomeTimer -= DT;
@@ -190,7 +113,9 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
     (t) => world.ownership[t.id] === faction && isLandKind(t.kind),
   );
 
-  const aliveCount = world.units.filter((u) => u.alive && u.faction === faction).length;
+  const aliveCount = world.units.filter(
+    (u) => u.alive && u.faction === faction && u.kind !== 'soldier',
+  ).length;
   if (aliveCount >= 28) return;
 
   const options: { kind: UnitKind; depot: { x: number; y: number }; spread: number }[] = [];
@@ -212,10 +137,11 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
 
   if (options.length === 0) return;
 
-  // Prefer filling air and land first so jets and tanks stay in the fight.
   const seaN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'sea').length;
   const airN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'air').length;
-  const landN = world.units.filter((u) => u.alive && u.faction === faction && u.branch === 'land').length;
+  const landN = world.units.filter(
+    (u) => u.alive && u.faction === faction && u.branch === 'land' && u.kind !== 'soldier',
+  ).length;
   options.sort((a, b) => {
     const score = (k: UnitKind) => {
       const br = UNIT_STATS[k].branch;
@@ -252,19 +178,32 @@ export function countOwned(world: WorldState, faction: FactionId): number {
   return n;
 }
 
+export function isNeutralOwner(owner: OwnerId): boolean {
+  return owner === NEUTRAL_OWNER;
+}
+
 export function checkVictory(world: WorldState): void {
   const total = world.territories.length;
   const need = Math.ceil(total * world.config.winShare);
 
   for (const f of world.factions) {
     if (!f.alive) continue;
-    // Eliminated if no units and no territories
-    const units = world.units.some((u) => u.alive && u.faction === f.id);
+    const units = world.units.some(
+      (u) => u.alive && u.faction === f.id && u.kind !== 'soldier',
+    );
     const lands = countOwned(world, f.id);
-    if (!units && lands === 0 && !f.isPlayer) {
+    // Neutral garrison soldiers tagged with a rival faction do not keep that rival alive alone.
+    const realUnits = world.units.some(
+      (u) =>
+        u.alive &&
+        u.faction === f.id &&
+        !(u.kind === 'soldier' && world.ownership[u.homeTerritory] === NEUTRAL_OWNER),
+    );
+    if (!realUnits && lands === 0 && !f.isPlayer) {
       f.alive = false;
       pushMessage(world, `${f.name} is out of the fight.`);
     }
+    void units;
     if (lands >= need) {
       world.winner = f.id;
       const localWin = f.id === world.playerFaction;
@@ -286,11 +225,16 @@ export function checkVictory(world: WorldState): void {
     }
   }
 
-  // Player wiped
   const pf = world.playerFaction;
   const playerAlive =
     world.factions[pf]?.alive &&
-    (world.units.some((u) => u.alive && u.faction === pf) || countOwned(world, pf) > 0);
+    (world.units.some(
+      (u) =>
+        u.alive &&
+        u.faction === pf &&
+        !(u.kind === 'soldier' && world.ownership[u.homeTerritory] === NEUTRAL_OWNER),
+    ) ||
+      countOwned(world, pf) > 0);
   if (!playerAlive) {
     world.phase = 'defeat';
     world.winner = null;
@@ -298,7 +242,6 @@ export function checkVictory(world: WorldState): void {
     pushMessage(world, 'You lost your last unit.');
   }
 
-  // Only one faction left
   const living = world.factions.filter((f) => f.alive);
   if (living.length === 1) {
     const w = living[0]!;
@@ -334,3 +277,5 @@ export function nearestOwnedDepot(
   }
   return best;
 }
+
+void polyCentroid;

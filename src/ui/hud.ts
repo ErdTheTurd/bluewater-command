@@ -29,6 +29,8 @@ export interface HudApi {
   onJump: (() => void) | null;
   /** Jump to a random owned jet (J). */
   onJetJump: (() => void) | null;
+  /** Claim a cleared island (Shift+C). */
+  onCapture: (() => void) | null;
   onMap: (() => void) | null;
   onResume: (() => void) | null;
   onMenu: (() => void) | null;
@@ -52,6 +54,11 @@ const BRANCH_MARK: Record<UnitState['branch'], string> = {
 };
 
 const BRANCH_TAG = { sea: 'Ship', air: 'Air', land: 'Tank' } as const;
+
+function branchTagFor(u: UnitState): string {
+  if (u.kind === 'soldier') return 'Infantry';
+  return BRANCH_TAG[u.branch];
+}
 
 const RESUPPLY_LABEL: Record<UnitState['resupply'], string> = {
   none: '',
@@ -102,6 +109,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <div class="m-keys">
         <button type="button" id="m-jump"><kbd>Tab</kbd>Next</button>
         <button type="button" id="m-jet"><kbd>J</kbd>Jet</button>
+        <button type="button" id="m-capture"><kbd>Shift+C</kbd>Claim</button>
         <button type="button" id="m-map"><kbd>M</kbd>Map</button>
       </div>
     </section>
@@ -123,10 +131,12 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>Mouse</kbd>Aim</span>
       <span><kbd>/</kbd>Cmd</span>
       <span><kbd>J</kbd>Jet</span>
+      <span><kbd>Shift</kbd><kbd>C</kbd>Claim</span>
       <span><kbd>1-9</kbd>Group</span>
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
+    <div id="capture-prompt" class="hidden" aria-live="polite">This island is clear. Hold Shift+C to claim it.</div>
     <div id="net-badge" class="hidden" aria-live="polite"><span id="net-path">…</span><span id="net-rtt"></span></div>
     <button type="button" class="hud-cmd-btn" id="btn-cmd" aria-label="Command">/</button>
     <div id="touch" class="hidden">
@@ -197,6 +207,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     theater: $(root, '#theater'),
     miniPanel: $(root, '#mini'),
     hints: $(root, '#hints'),
+    capturePrompt: $(root, '#capture-prompt'),
     groups: $(root, '#groups'),
     chips: $(root, '#power-chips'),
     chRows: $(root, '#ch-rows'),
@@ -233,6 +244,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     },
     onJump: null,
     onJetJump: null,
+    onCapture: null,
     onMap: null,
     onResume: null,
     onMenu: null,
@@ -268,7 +280,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         const st = UNIT_STATS[unit.kind];
         el.name.textContent = unit.name;
         el.cls.textContent = `${unit.name}-class ${st.label.toLowerCase()}`;
-        el.branch.textContent = BRANCH_TAG[unit.branch];
+        el.branch.textContent = branchTagFor(unit);
         const hullFrac = unit.hp / unit.maxHp;
         setBar(el.bHull, hullFrac, 0.3);
         el.vHull.textContent = `${Math.ceil(unit.hp)}/${unit.maxHp}`;
@@ -343,6 +355,12 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.clock.textContent = clock(world.time);
         el.hOwn.textContent = `${me.territories}/${need}`;
         el.hCash.textContent = String(me.treasury);
+        const canClaim = world.capturePromptId >= 0;
+        el.capturePrompt.classList.toggle('hidden', !canClaim);
+        if (canClaim) {
+          const nm = world.territories[world.capturePromptId]?.name ?? 'this island';
+          el.capturePrompt.textContent = `${nm} is clear. Hold Shift+C to claim it.`;
+        }
         if (rowCount !== rows.length) {
           el.rows.innerHTML = rows
             .map(
@@ -457,6 +475,7 @@ export function mountHud(parent: HTMLElement): HudApi {
   press('#btn-jump', () => api.onJump?.());
   press('#m-jump', () => api.onJump?.());
   press('#m-jet', () => api.onJetJump?.());
+  press('#m-capture', () => api.onCapture?.());
   press('#btn-map', () => api.onMap?.());
   press('#m-map', () => api.onMap?.());
   press('#btn-pause', () => api.onPause?.());

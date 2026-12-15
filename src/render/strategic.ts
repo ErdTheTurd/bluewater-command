@@ -132,6 +132,14 @@ export function drawUnitIcon(
     ctx.lineTo(-s * 0.25, 0);
     ctx.lineTo(-s * 0.55, s * 0.55);
     ctx.closePath();
+  } else if (u.kind === 'soldier') {
+    const r = s * 0.38;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r, 0);
+    ctx.lineTo(0, r);
+    ctx.lineTo(-r, 0);
+    ctx.closePath();
   } else {
     ctx.beginPath();
     ctx.rect(-s * 0.4, -s * 0.4, s * 0.8, s * 0.8);
@@ -187,13 +195,17 @@ export function drawLabels(
     if (t.kind === 'sea') continue;
     // Theater chart: ports only — airfields/depots stay unnamed to cut clutter.
     if (theater && t.kind !== 'port') continue;
-    const owner = world.factions[world.ownership[t.id]!]!;
+    const ownerId = world.ownership[t.id]!;
+    const ownerColor =
+      ownerId === -1
+        ? '#c4b89a'
+        : world.factions[ownerId]?.color ?? '#c4b89a';
     const anchor = {
       x: (t.bbox.x0 + t.bbox.x1) / 2,
       y: t.bbox.y0 + (t.bbox.y1 - t.bbox.y0) * 0.12,
     };
     const sp = toScreen(anchor.x, anchor.y);
-    const name = t.name.toUpperCase();
+    const name = t.name;
     const income = theater ? '' : `+${t.income}`;
     const tw = ctx.measureText(name).width;
     const iw = income ? ctx.measureText(income).width + 7 : 0;
@@ -225,7 +237,7 @@ export function drawLabels(
       ctx.strokeStyle = 'rgba(255,255,255,0.1)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = owner.color;
+      ctx.fillStyle = ownerColor;
       ctx.globalAlpha = (theater ? 0.92 : 1) * 0.85;
       ctx.fillRect(r.x + 2, r.y + 3, 2, r.h - 6);
       ctx.globalAlpha = theater ? Math.min(0.92, mix * 0.95) : Math.min(1, mix * 1.4);
@@ -234,7 +246,7 @@ export function drawLabels(
     } else {
       ctx.fillStyle = 'rgba(14,19,23,0.9)';
       ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.fillStyle = owner.color;
+      ctx.fillStyle = ownerColor;
       ctx.fillRect(r.x, r.y, 3, r.h);
       ctx.strokeStyle = 'rgba(255,255,255,0.14)';
       ctx.lineWidth = 1;

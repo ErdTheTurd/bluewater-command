@@ -108,6 +108,16 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Set rounds per salvo. Use /guns reset for the default.',
   },
   {
+    label: '/grow',
+    fill: '/grow',
+    desc: 'Extend an island you own into nearby shallow water. Click the map after you run it. Needs fill materials from the shop, or enough treasury.',
+  },
+  {
+    label: '/island',
+    fill: '/island',
+    desc: 'Raise a small new cay in open sea. Click a wide stretch of water after you run it.',
+  },
+  {
     label: '/help',
     fill: '/help',
     desc: 'List every command.',

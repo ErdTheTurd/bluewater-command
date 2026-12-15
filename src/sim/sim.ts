@@ -1,16 +1,21 @@
 import {
   DIFFICULTIES,
   DT,
+  emptyMaterials,
   FACTION_COLORS,
   FACTION_INK,
   FACTION_NAMES,
   INCOME_INTERVAL,
   MAP_H,
   MAP_W,
+  NEUTRAL_ISLAND_MAX,
+  NEUTRAL_ISLAND_MIN,
+  NEUTRAL_OWNER,
   TICK_HZ,
   WIN_SHARE,
 } from './constants';
 import { clampCommand, emptyCommand } from './commands';
+import { seedStartingGarrisons } from './garrison';
 import { buildTheater, isLandKind, landAt } from './map';
 import { angleDiff, clamp, dist } from './math';
 import { wrapBearing, wrapDist, wrapPos } from './wrap';
@@ -41,6 +46,8 @@ import type {
   TerritoryDef,
   DifficultyId,
   FactionId,
+  MaterialStock,
+  OwnerId,
   UnitCommand,
   UnitKind,
   UnitState,
@@ -76,7 +83,8 @@ export function createWorld(
   };
 
   const rng = new Rng(seed);
-  const territories = buildTheater();
+  // Clone so runtime coast edits never mutate the shared buildTheater() cache.
+  const territories = cloneTheater();
   const factionCount = rivals + 1;
 
   const factions = [];
@@ -93,7 +101,7 @@ export function createWorld(
   }
 
   // Assign starting territories — each hub claims itself + neighbors, rest → nearest hub
-  const ownership = new Array<FactionId>(territories.length);
+  const ownership = new Array<OwnerId>(territories.length);
   for (let i = 0; i < territories.length; i++) ownership[i] = 0;
   const hubs = pickStartingHubs(territories, factionCount, rng);
   const claimed = new Set<number>();
@@ -134,6 +142,7 @@ export function createWorld(
     ensureStarterAssets(territories, ownership, f as FactionId, rng);
   }
   ensureAirbaseCoverage(territories, ownership, factionCount);
+  assignNeutralIslands(territories, ownership, hubs, factionCount, rng);
 
   const coins =
     typeof localStorage !== 'undefined'
@@ -141,6 +150,7 @@ export function createWorld(
       : { homing: 0, pathing: false, upgrades: {} as Record<string, number> };
   const challengeIds =
     typeof localStorage !== 'undefined' ? loadNextChallengeIds() : ['gun3', 'sup8', 'survive120'];
+  const materials = materialsFromUpgrades(coins.upgrades ?? {});
 
   const world: WorldState = {
     config,
@@ -164,8 +174,9 @@ export function createWorld(
     strategicView: false,
     winner: null,
     incomeTimer: INCOME_INTERVAL * 0.5,
-    message: 'The match has started. Capture ports to take control of the islands.',
-    messageT: 4,
+    message:
+      'The match has started. Clear the soldiers on an island, then hold Shift+C to claim it.',
+    messageT: 4.5,
     weather: 'calm',
     wind: {
       angle: rng.range(0, Math.PI * 2),
@@ -189,17 +200,95 @@ export function createWorld(
     upgradeTimer: 35 + rng.range(0, 20),
     builds: [],
     aaTimer: new Array(territories.length).fill(0),
+    materials,
+    builtIslands: 0,
+    capturePromptId: -1,
   };
 
-  // Spawn starting fleets
+  // Spawn starting fleets, then island garrisons.
   for (let f = 0; f < factionCount; f++) {
     spawnStartingForce(world, rng, f as FactionId);
   }
+  seedStartingGarrisons(world, rng);
 
   const playerUnits = friendlyUnits(world, 0);
   world.controlId = playerUnits[0]?.id ?? 0;
   world.rngSeed = rng.seed();
   return world;
+}
+
+function materialsFromUpgrades(up: Record<string, number>): MaterialStock {
+  const m = emptyMaterials();
+  m.sand = Math.max(0, Math.floor(up.materialSand ?? 0));
+  m.rock = Math.max(0, Math.floor(up.materialRock ?? 0));
+  m.metal = Math.max(0, Math.floor(up.materialMetal ?? 0));
+  m.concrete = Math.max(0, Math.floor(up.materialConcrete ?? 0));
+  m.water = Math.max(0, Math.floor(up.materialWater ?? 0));
+  return m;
+}
+
+function cloneTheater(): TerritoryDef[] {
+  return buildTheater().map((t) => ({
+    ...t,
+    poly: t.poly.map((p) => ({ x: p.x, y: p.y })),
+    neighbors: t.neighbors.slice(),
+    depot: { ...t.depot },
+    dock: { ...t.dock },
+    quay: { ...t.quay },
+    bbox: { ...t.bbox },
+    bornAt: 0,
+    growthCount: 0,
+  }));
+}
+
+/**
+ * Peel 8–12 smaller land islands into neutral ownership after hubs are secure.
+ * Ports and airbases stay claimed so every navy still has a dock and field.
+ */
+function assignNeutralIslands(
+  territories: TerritoryDef[],
+  ownership: OwnerId[],
+  hubs: number[],
+  factionCount: number,
+  rng: Rng,
+): void {
+  const hubSet = new Set(hubs);
+  const area = (t: TerritoryDef) =>
+    Math.max(1, (t.bbox.x1 - t.bbox.x0) * (t.bbox.y1 - t.bbox.y0));
+  const candidates = territories
+    .filter(
+      (t) =>
+        t.kind === 'land' &&
+        !hubSet.has(t.id) &&
+        ownership[t.id] !== NEUTRAL_OWNER,
+    )
+    .sort((a, b) => area(a) - area(b));
+  const want = rng.int(NEUTRAL_ISLAND_MIN, NEUTRAL_ISLAND_MAX);
+  let made = 0;
+  for (const t of candidates) {
+    if (made >= want) break;
+    const owner = ownership[t.id]!;
+    if (owner === NEUTRAL_OWNER) continue;
+    // Never strip a navy of its last land tile.
+    let landN = 0;
+    for (let i = 0; i < ownership.length; i++) {
+      if (ownership[i] === owner && isLandKind(territories[i]!.kind)) landN++;
+    }
+    if (landN <= 2) continue;
+    ownership[t.id] = NEUTRAL_OWNER;
+    made++;
+  }
+  // If we undershot (tight maps), allow a few more small lands even from richer navies.
+  if (made < NEUTRAL_ISLAND_MIN) {
+    for (const t of candidates) {
+      if (made >= NEUTRAL_ISLAND_MIN) break;
+      if (ownership[t.id] === NEUTRAL_OWNER) continue;
+      if (hubSet.has(t.id)) continue;
+      ownership[t.id] = NEUTRAL_OWNER;
+      made++;
+    }
+  }
+  void factionCount;
 }
 
 function pickStartingHubs(
@@ -248,7 +337,7 @@ function pickStartingHubs(
 /** Move border territories from the largest faction to the smallest until starts are within one of each other. */
 function balanceStart(
   territories: TerritoryDef[],
-  ownership: FactionId[],
+  ownership: OwnerId[],
   hubs: number[],
   factionCount: number,
 ): void {
@@ -258,7 +347,10 @@ function balanceStart(
   });
   for (let guard = 0; guard < 60; guard++) {
     const counts = new Array<number>(factionCount).fill(0);
-    for (const o of ownership) counts[o]!++;
+    for (const o of ownership) {
+      if (o === NEUTRAL_OWNER) continue;
+      counts[o]!++;
+    }
     let big = 0;
     let small = 0;
     for (let f = 1; f < factionCount; f++) {
@@ -285,18 +377,22 @@ function balanceStart(
 
 function ensureStarterAssets(
   territories: WorldState['territories'],
-  ownership: FactionId[],
+  ownership: OwnerId[],
   f: FactionId,
   rng: Rng,
 ): void {
   const hasPort = territories.some((t) => t.kind === 'port' && ownership[t.id] === f);
   const hasLand = territories.some((t) => isLandKind(t.kind) && ownership[t.id] === f);
   if (!hasPort) {
-    const port = territories.find((t) => t.kind === 'port' && ownership[t.id] !== f);
+    const port = territories.find(
+      (t) => t.kind === 'port' && ownership[t.id] !== f && ownership[t.id] !== NEUTRAL_OWNER,
+    );
     if (port) ownership[port.id] = f;
   }
   if (!hasLand) {
-    const land = territories.find((t) => t.kind === 'land' && ownership[t.id] !== f);
+    const land = territories.find(
+      (t) => t.kind === 'land' && ownership[t.id] !== f && ownership[t.id] !== NEUTRAL_OWNER,
+    );
     if (land) ownership[land.id] = f;
   }
   void rng;
@@ -305,18 +401,23 @@ function ensureStarterAssets(
 /** Give every navy an airfield when the map has enough; extras stay with whoever held them. */
 function ensureAirbaseCoverage(
   territories: WorldState['territories'],
-  ownership: FactionId[],
+  ownership: OwnerId[],
   factionCount: number,
 ): void {
   const airs = territories.filter((t) => t.kind === 'airbase');
   if (airs.length === 0) return;
   const have = new Set<number>();
-  for (const a of airs) have.add(ownership[a.id]!);
+  for (const a of airs) {
+    const o = ownership[a.id]!;
+    if (o !== NEUTRAL_OWNER) have.add(o);
+  }
   for (let f = 0; f < factionCount; f++) {
     if (have.has(f)) continue;
-    // Prefer a duplicate field from the richest navy.
     const counts = new Array(factionCount).fill(0);
-    for (const a of airs) counts[ownership[a.id]!]!++;
+    for (const a of airs) {
+      const o = ownership[a.id]!;
+      if (o !== NEUTRAL_OWNER) counts[o]!++;
+    }
     let donor = -1;
     let donorN = 1;
     for (let i = 0; i < factionCount; i++) {
@@ -586,7 +687,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
         faction: p.faction,
       });
       for (const u of world.units) {
-        if (projectileSkipsUnit(p, u)) continue;
+        if (projectileSkipsUnit(world, p, u)) continue;
         if (dist(p.x, p.y, u.x, u.y) > blast) continue;
         damageUnit(world, u, p.damage, p.ownerId, 5, rng, p.ownerBranch);
       }
@@ -613,7 +714,7 @@ function tickProjectiles(world: WorldState, rng: Rng): void {
     getSpatialHash().queryRadius(p.x, p.y, 200, projectileHitScratch);
     projectileHitScratch.sort((a, b) => a.id - b.id);
     for (const u of projectileHitScratch) {
-      if (projectileSkipsUnit(p, u)) continue;
+      if (projectileSkipsUnit(world, p, u)) continue;
       const st = effectiveStats(u, world.shopHoming, world.shopPathing);
       const r = st.radius + 6;
       if (dist(p.x, p.y, u.x, u.y) >= r) continue;
@@ -663,7 +764,12 @@ export function summarizeFactions(world: WorldState) {
     color: f.color,
     treasury: f.treasury,
     territories: countOwned(world, f.id),
-    units: world.units.filter((u) => u.alive && u.faction === f.id).length,
+    units: world.units.filter((u) => {
+      if (!u.alive || u.faction !== f.id) return false;
+      // Neutral island defenders wear a navy tint for art but do not count as that navy.
+      if (u.kind === 'soldier' && world.ownership[u.homeTerritory] === NEUTRAL_OWNER) return false;
+      return true;
+    }).length,
     alive: f.alive,
     isPlayer: f.isPlayer,
   }));

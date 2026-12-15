@@ -1,3 +1,4 @@
+import { MATERIAL_PACK, MATERIAL_PACK_COST } from '../sim/constants';
 import {
   buyIcbmPack,
   HOMING_BASE_COST,
@@ -5,10 +6,12 @@ import {
   ICBM_PACK_COST,
   ICBM_PACK_USES,
   loadCoins,
+  materialUpgradeKey,
   saveCoins,
   spendCoins,
   type CoinSave,
 } from '../sim/powers/coins';
+import type { MaterialKind } from '../sim/types';
 
 export interface ShopApi {
   open(): void;
@@ -118,9 +121,26 @@ export function mountShop(root: HTMLElement): ShopApi {
           <span class="shop-blurb">One more jet at match start (${jets} of ${JET_STOCK_MAX}).</span>
           <span class="shop-price">${jets >= JET_STOCK_MAX ? 'Max' : fmt(JET_STOCK_COST)}</span>
         </button>
+        ${materialRow(s, 'sand', 'Sand', 'Soft fill for a natural beach when you push a coastline out.')}
+        ${materialRow(s, 'rock', 'Rock fill', 'Heavier fill that holds a new cape in place.')}
+        ${materialRow(s, 'metal', 'Metal', 'Rebar and plate for a brand new cay in open water.')}
+        ${materialRow(s, 'concrete', 'Concrete', 'Sets the core of grown shore and new islands.')}
+        ${materialRow(s, 'water', 'Fresh water', 'For desalination gear and crops on young land.')}
       `;
     },
   };
+
+  function materialRow(s: CoinSave, kind: MaterialKind, title: string, blurb: string): string {
+    const key = materialUpgradeKey(kind);
+    const have = lvl(s, key);
+    const pack = MATERIAL_PACK[kind];
+    const cost = MATERIAL_PACK_COST[kind];
+    return `<button type="button" class="shop-row" data-buy="mat-${kind}">
+          <span class="shop-name">${title}</span>
+          <span class="shop-blurb">${blurb} You have ${have}; this pack adds ${pack}.</span>
+          <span class="shop-price">${fmt(cost)}</span>
+        </button>`;
+  }
 
   rows.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-buy]') as HTMLButtonElement | null;
@@ -168,6 +188,15 @@ export function mountShop(root: HTMLElement): ShopApi {
       const next = spendCoins(JET_STOCK_COST);
       if (!next) return;
       next.upgrades.jetStock = n + 1;
+      saveCoins(next);
+      s = next;
+    } else if (buy?.startsWith('mat-')) {
+      const kind = buy.slice(4) as MaterialKind;
+      if (!(kind in MATERIAL_PACK)) return;
+      const next = spendCoins(MATERIAL_PACK_COST[kind]);
+      if (!next) return;
+      const key = materialUpgradeKey(kind);
+      next.upgrades[key] = lvl(next, key) + MATERIAL_PACK[kind];
       saveCoins(next);
       s = next;
     }

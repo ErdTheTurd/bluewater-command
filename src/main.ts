@@ -5,9 +5,12 @@ import type { SessionStatus } from './net/session';
 import { addShake, createCamera, strategicRot, strategicZoom, tacticalZoom, updateCamera } from './render/camera';
 import { createQuality, noteFps, setQualityLevel } from './render/quality';
 import { renderWorld, resizeRenderer, type RenderContext } from './render/renderer';
-import { buildTerrain, getTerrain } from './render/terrain';
+import { bakeNewIsland, buildTerrain, getTerrain, rebakeIsland } from './render/terrain';
+import { clearTheaterChart } from './render/theaterChart';
 import { clearTrails } from './render/trails';
 import { clearSpriteCache } from './render/unitArt';
+import { isLandKind } from './sim/map';
+import { wrapDist } from './sim/wrap';
 import {
   assignGroup,
   emptyControlGroups,
@@ -26,18 +29,24 @@ import {
   type ChallengeProgress,
   type ChallengeTrack,
 } from './sim/powers/challenges';
-import { consumeIcbmUse, grantCoins, loadCoins, parseCoinAmount } from './sim/powers/coins';
+import {
+  consumeIcbmUse,
+  grantCoins,
+  loadCoins,
+  materialsFromSave,
+  parseCoinAmount,
+} from './sim/powers/coins';
 import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
 import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
 import { ownedJets, pickRandomOwnedJet } from './sim/units';
-import { wrapDist } from './sim/wrap';
 import { CommandBar } from './ui/commandBar';
 import { mountHelpPanel } from './ui/helpPanel';
 import { mountHud } from './ui/hud';
 import { mountIcbmChart } from './ui/icbmChart';
 import { mountMenu } from './ui/menu';
 import { resolveSlash } from './ui/runCommand';
+import { clearMinimapLandCache } from './ui/minimap';
 import { mountShop } from './ui/shop';
 import { mountTpChart } from './ui/tpChart';
 
@@ -96,6 +105,8 @@ function main(): void {
   let pendingGroupJump = 0;
   /** Pending jumpId for J / group select; 0 = none. */
   let pendingJumpId = 0;
+  /** Click-to-place mode after /grow or /island. */
+  let placeMode: null | 'grow' | 'island' = null;
   let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
   let challengeList: ChallengeProgress[] = [];
@@ -133,6 +144,7 @@ function main(): void {
     pendingJump = true;
   };
   hud.onJetJump = () => requestJetJump();
+  hud.onCapture = () => requestCapture();
   hud.onGroupSelect = (slot) => {
     pendingGroupJump = slot;
   };
@@ -158,6 +170,7 @@ function main(): void {
       world.shopTankPlate = Math.max(0, Math.min(3, Math.floor(s.upgrades?.tankPlate ?? 0)));
       world.shopRockets = Math.max(0, Math.min(2, Math.floor(s.upgrades?.rockets ?? 0)));
       world.shopJetStock = Math.max(0, Math.min(4, Math.floor(s.upgrades?.jetStock ?? 0)));
+      world.materials = materialsFromSave(s);
     }
   };
 
@@ -260,6 +273,22 @@ function main(): void {
       icbmChart.open(world, save.icbmUses, !!u.godMode);
       return { ok: true, message: 'Opened the strike map.' };
     }
+    if (action.kind === 'placeGrow') {
+      if (!world) return { ok: false, message: 'Start a match first.' };
+      placeMode = 'grow';
+      return {
+        ok: true,
+        message: 'Click shallow water next to an island you own to push the coast out.',
+      };
+    }
+    if (action.kind === 'placeIsland') {
+      if (!world) return { ok: false, message: 'Start a match first.' };
+      placeMode = 'island';
+      return {
+        ok: true,
+        message: 'Click a wide stretch of open sea to raise a small new cay.',
+      };
+    }
     if (action.kind === 'world') {
       if (!u) return { ok: false, message: 'You need a unit for that.' };
       if (online && lastNetStatus?.phase === 'playing') {
@@ -294,6 +323,10 @@ function main(): void {
   menuCmd?.addEventListener('click', () => openCommand('/'));
 
   input.attach();
+  canvas.addEventListener('click', () => {
+    if (!placeMode || !world || paused || cmdBar.isOpen()) return;
+    applyPlaceAt(input.pointerWorld.x, input.pointerWorld.y);
+  });
 
   function newDemo(): void {
     demo = createWorld((Math.random() * 0xffffffff) >>> 0, 'war');
@@ -319,6 +352,74 @@ function main(): void {
     w.shopTankPlate = Math.max(0, Math.min(3, Math.floor(coins.upgrades?.tankPlate ?? 0)));
     w.shopRockets = Math.max(0, Math.min(2, Math.floor(coins.upgrades?.rockets ?? 0)));
     w.shopJetStock = Math.max(0, Math.min(4, Math.floor(coins.upgrades?.jetStock ?? 0)));
+    w.materials = materialsFromSave(coins);
+  }
+
+  function requestCapture(): void {
+    if (!world || world.phase !== 'playing') return;
+    const u = getControlled(world);
+    if (!u) return;
+    const tid = world.capturePromptId;
+    if (tid < 0) {
+      world.message = 'No clear island is close enough to claim yet.';
+      world.messageT = 2.2;
+      return;
+    }
+    const cmd = { k: 'capture' as const, territoryId: tid };
+    if (online && lastNetStatus?.phase === 'playing') {
+      online.requestWorldCmd(u.id, cmd);
+    } else {
+      queueWorldCmd(u.id, cmd);
+    }
+  }
+
+  function applyPlaceAt(x: number, y: number): void {
+    if (!world || !placeMode) return;
+    const u = getControlled(world);
+    if (!u) {
+      world.message = 'You need a unit before you shape the coast.';
+      world.messageT = 2;
+      placeMode = null;
+      return;
+    }
+    if (placeMode === 'island') {
+      const cmd = { k: 'newIsland' as const, x, y };
+      if (online && lastNetStatus?.phase === 'playing') online.requestWorldCmd(u.id, cmd);
+      else queueWorldCmd(u.id, cmd);
+      placeMode = null;
+      return;
+    }
+    // Grow: pick nearest owned land island to the click.
+    let bestId = -1;
+    let bestD = Infinity;
+    for (const t of world.territories) {
+      if (!isLandKind(t.kind)) continue;
+      if (world.ownership[t.id] !== world.playerFaction) continue;
+      const d = wrapDist(x, y, t.depot.x, t.depot.y);
+      if (d < bestD) {
+        bestD = d;
+        bestId = t.id;
+      }
+    }
+    if (bestId < 0) {
+      world.message = 'You do not own any land to extend yet.';
+      world.messageT = 2.2;
+      placeMode = null;
+      return;
+    }
+    const cmd = { k: 'growLand' as const, territoryId: bestId, x, y };
+    if (online && lastNetStatus?.phase === 'playing') online.requestWorldCmd(u.id, cmd);
+    else queueWorldCmd(u.id, cmd);
+    placeMode = null;
+  }
+
+  function syncLandVisuals(w: WorldState, territoryId: number): void {
+    const t = w.territories[territoryId];
+    if (!t || t.kind === 'sea') return;
+    if (getTerrain()?.islands.some((a) => a.t.id === t.id)) rebakeIsland(t);
+    else bakeNewIsland(t);
+    clearTheaterChart();
+    clearMinimapLandCache();
   }
 
   function enterMatch(w: WorldState): void {
@@ -354,13 +455,14 @@ function main(): void {
     }
   }
 
-  function startGame(difficulty: DifficultyId): void {
+  function startGame(difficulty: DifficultyId, seedOverride?: number): void {
     if (!getTerrain()) return;
     sfx.resume();
     clearTrails();
     onlineHost = false;
     hud.setNet(null);
-    const seed = (Math.random() * 0xffffffff) >>> 0;
+    const seed =
+      seedOverride !== undefined ? seedOverride >>> 0 : (Math.random() * 0xffffffff) >>> 0;
     enterMatch(createWorld(seed, difficulty));
   }
 
@@ -552,7 +654,7 @@ function main(): void {
 
   window.__BWC = {
     world: () => (running ? world : demo),
-    start: (d = 'fleet') => startGame(d),
+    start: (d = 'fleet', seed) => startGame(d, seed),
     setQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();
@@ -571,6 +673,14 @@ function main(): void {
       const text = raw.trim().replace(/^\/+/, '');
       const [c = '', ...a] = text.toLowerCase().split(/\s+/);
       return cmdBar.onCommand?.(c, a);
+    },
+    /** Queue a WorldCmd on the controlled unit (local / screenshot helpers). */
+    queue: (cmd) => {
+      if (!world || world.phase !== 'playing') return { ok: false, message: 'No match.' };
+      const u = getControlled(world);
+      if (!u) return { ok: false, message: 'No unit.' };
+      queueWorldCmd(u.id, cmd);
+      return { ok: true, message: '' };
     },
     openCmd: () => openCommand('/'),
     openShop: () => shop.open(),
@@ -603,6 +713,10 @@ function main(): void {
         if (near < 700) addShake(cam, near < 220 ? 5 : 2.4);
       } else if (ev.type === 'capture') {
         if (running) sfx.capture();
+        clearTheaterChart();
+        clearMinimapLandCache();
+      } else if (ev.type === 'landgrow' || ev.type === 'landnew') {
+        if (ev.territoryId != null) syncLandVisuals(w, ev.territoryId);
       } else if (ev.type === 'jump') {
         if (running) sfx.jump();
       } else if (ev.type === 'splash') {
@@ -707,6 +821,7 @@ function main(): void {
         const selectSlot = input.consumeGroupSelect();
         if (selectSlot) bindOrSelectGroup(selectSlot, false);
         if (input.consumeJetJump()) requestJetJump();
+        if (input.consumeCapture()) requestCapture();
       }
 
       const touch = input.touchActive || coarsePointer;

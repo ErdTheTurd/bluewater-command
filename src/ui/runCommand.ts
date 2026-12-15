@@ -33,6 +33,8 @@ export type CommandAction =
   | { kind: 'prompt'; res: CommandResult }
   | { kind: 'openTp' }
   | { kind: 'openIcbm' }
+  | { kind: 'placeGrow' }
+  | { kind: 'placeIsland' }
   | { kind: 'help' };
 
 export function resolveSlash(
@@ -178,6 +180,12 @@ export function resolveSlash(
       cmd: { k: 'guns', n },
       res: { ok: true, message: n ? 'Firing ' + n + ' rounds per salvo.' : 'Guns are back to the default salvo.' },
     };
+  }
+  if (cmd === 'grow' || cmd === 'fill' || cmd === 'coast') {
+    return { kind: 'placeGrow' };
+  }
+  if (cmd === 'island' || cmd === 'cay' || cmd === 'newisland') {
+    return { kind: 'placeIsland' };
   }
 
   void loadCoins;

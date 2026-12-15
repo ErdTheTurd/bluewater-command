@@ -1,5 +1,8 @@
 /** Shop coins + ICBM uses in localStorage. Progress survives reloads. */
 
+import type { MaterialKind, MaterialStock } from '../types';
+import { emptyMaterials } from '../constants';
+
 export const COINS_KEY = 'bwc_coins_v1';
 export const MAX_COIN_AMOUNT = 999_999_999_999;
 export const ICBM_PACK_COST = 1_000_000;
@@ -7,6 +10,21 @@ export const ICBM_PACK_USES = 5;
 export const ICBM_USES_MAX = 99_999;
 export const HOMING_SHOP_MAX = 8;
 export const HOMING_BASE_COST = 1_000_000;
+
+export function materialUpgradeKey(kind: MaterialKind): string {
+  switch (kind) {
+    case 'sand':
+      return 'materialSand';
+    case 'rock':
+      return 'materialRock';
+    case 'metal':
+      return 'materialMetal';
+    case 'concrete':
+      return 'materialConcrete';
+    case 'water':
+      return 'materialWater';
+  }
+}
 
 export interface CoinSave {
   coins: number;
@@ -17,6 +35,17 @@ export interface CoinSave {
   pathing: boolean;
   /** Permanent upgrade levels. */
   upgrades: Record<string, number>;
+}
+
+export function materialsFromSave(s: CoinSave): MaterialStock {
+  const m = emptyMaterials();
+  const up = s.upgrades ?? {};
+  m.sand = Math.max(0, Math.floor(up.materialSand ?? 0));
+  m.rock = Math.max(0, Math.floor(up.materialRock ?? 0));
+  m.metal = Math.max(0, Math.floor(up.materialMetal ?? 0));
+  m.concrete = Math.max(0, Math.floor(up.materialConcrete ?? 0));
+  m.water = Math.max(0, Math.floor(up.materialWater ?? 0));
+  return m;
 }
 
 const DEFAULT: CoinSave = {

@@ -2,7 +2,11 @@
  * Shared spare list for every damaging power (guns, missiles, rams, mines,
  * god aura, nuke, ICBM, freeze). One rule: skip self, escorts, same faction,
  * ghost, and spawn-shielded targets. Friendly fire is always off.
+ *
+ * Exception: garrison soldiers on neutral islands fight every navy, so the
+ * faction id they wear for art does not spare them from anyone else's fire.
  */
+import { NEUTRAL_OWNER } from '../constants';
 import type { FactionId, Projectile, UnitState, WorldState } from '../types';
 
 export interface SpareContext {
@@ -14,9 +18,19 @@ export interface SpareContext {
   escortIds?: ReadonlySet<number>;
 }
 
+/** Soldiers holding an unowned island — hostile to every navy. */
+export function isNeutralDefender(world: WorldState, u: UnitState): boolean {
+  return (
+    u.alive &&
+    u.kind === 'soldier' &&
+    u.homeTerritory >= 0 &&
+    world.ownership[u.homeTerritory] === NEUTRAL_OWNER
+  );
+}
+
 /** True when victim must not take this attacker's damage. */
 export function isSpared(
-  _world: WorldState,
+  world: WorldState,
   ctx: SpareContext,
   victim: UnitState,
 ): boolean {
@@ -25,7 +39,10 @@ export function isSpared(
   if (ctx.escortIds?.has(victim.id)) return true;
   if (victim.ghost) return true;
   if (victim.invuln > 0) return true;
-  if (victim.faction === ctx.attackerFaction) return true;
+  if (victim.faction === ctx.attackerFaction) {
+    if (isNeutralDefender(world, victim)) return false;
+    return true;
+  }
   return false;
 }
 
@@ -33,11 +50,19 @@ export function isSpared(
  * Projectile hit/splash skip: same-faction units (and the shooter) are never
  * struck, so shots pass through instead of detonating on friendlies.
  * Uses projectile.faction so AA (ownerId 0) and dead shooters still work.
+ * Neutral-island defenders are never skipped for faction match.
  */
-export function projectileSkipsUnit(p: Projectile, victim: UnitState): boolean {
+export function projectileSkipsUnit(
+  world: WorldState,
+  p: Projectile,
+  victim: UnitState,
+): boolean {
   if (!victim.alive || victim.isEscort) return true;
   if (victim.id === p.ownerId) return true;
-  if (victim.faction === p.faction) return true;
+  if (victim.faction === p.faction) {
+    if (isNeutralDefender(world, victim)) return false;
+    return true;
+  }
   return false;
 }
 

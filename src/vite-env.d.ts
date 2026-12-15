@@ -3,12 +3,13 @@
 interface Window {
   __BWC?: {
     world: () => import('./sim/types').WorldState | null;
-    start: (difficulty?: import('./sim/types').DifficultyId) => void;
+    start: (difficulty?: import('./sim/types').DifficultyId, seed?: number) => void;
     setQuality: (q: import('./render/quality').QualityLevel) => void;
     ready: () => boolean;
     camera: () => import('./render/camera').Camera;
     focus: (x: number, y: number, zoom?: number) => void;
     cmd?: (raw: string) => unknown;
+    queue?: (cmd: import('./sim/types').WorldCmd) => { ok: boolean; message: string };
     openCmd?: () => void;
     openShop?: () => void;
     openHelp?: () => void;

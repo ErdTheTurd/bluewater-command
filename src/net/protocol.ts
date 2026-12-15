@@ -80,11 +80,19 @@ export interface SnapshotMsg {
   nextId: number;
   incomeCenti: number;
   winner: number; // -1 none
-  ownership: number[]; // FactionId per territory
+  ownership: number[]; // FactionId per territory (-1 = neutral)
   factions: FactionTuple[];
   units: UnitTuple[];
   projectiles: ProjectileTuple[];
   controlIds: number[]; // per-faction controlled unit (future multiplayer)
+  /**
+   * Runtime land edits (grown coasts + new cays). Empty when the theater is still stock.
+   * Each patch: [id, kindCode, income, bornAtCenti, growthCount, polyDoubles...]
+   * kindCode: 0 land, 1 port, 2 airbase (sea never patched).
+   */
+  landPatches?: number[][];
+  materials?: number[]; // sand, rock, metal, concrete, water
+  builtIslands?: number;
 }
 
 /** Periodic host broadcast — units/projectiles only. */
@@ -229,6 +237,7 @@ const UNIT_KINDS: UnitKind[] = [
   'amphib',
   'fighter',
   'tank',
+  'soldier',
 ];
 
 const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb', 'homing', 'icbm'] as const;
@@ -287,7 +296,39 @@ export function projectileToTuple(p: WorldState['projectiles'][number]): Project
   ];
 }
 
+const KIND_CODE: Record<string, number> = { land: 0, port: 1, airbase: 2 };
+
+function landPatchesFromWorld(world: WorldState): number[][] {
+  const out: number[][] = [];
+  for (const t of world.territories) {
+    if (t.kind === 'sea') continue;
+    if ((t.growthCount ?? 0) <= 0 && (t.bornAt ?? 0) <= 0) continue;
+    const row: number[] = [
+      t.id,
+      KIND_CODE[t.kind] ?? 0,
+      t.income,
+      centi(t.bornAt ?? 0),
+      t.growthCount ?? 0,
+    ];
+    for (const p of t.poly) {
+      row.push(q1(p.x), q1(p.y));
+    }
+    out.push(row);
+  }
+  // Always include brand-new cays even if growthCount is 0 (bornAt set at create).
+  for (const t of world.territories) {
+    if (t.kind === 'sea') continue;
+    if (t.id < 61) continue;
+    if (out.some((r) => r[0] === t.id)) continue;
+    const row: number[] = [t.id, KIND_CODE[t.kind] ?? 0, t.income, centi(t.bornAt ?? 0), t.growthCount ?? 0];
+    for (const p of t.poly) row.push(q1(p.x), q1(p.y));
+    out.push(row);
+  }
+  return out;
+}
+
 export function worldToSnapshot(world: WorldState, controlIds: number[] = []): SnapshotMsg {
+  const patches = landPatchesFromWorld(world);
   return {
     v: PROTOCOL_VERSION,
     kind: 'snapshot',
@@ -306,6 +347,15 @@ export function worldToSnapshot(world: WorldState, controlIds: number[] = []): S
     units: world.units.filter((u) => u.alive).map(unitToTuple),
     projectiles: world.projectiles.map(projectileToTuple),
     controlIds: controlIds.length ? controlIds : [world.controlId],
+    landPatches: patches.length ? patches : undefined,
+    materials: [
+      world.materials.sand,
+      world.materials.rock,
+      world.materials.metal,
+      world.materials.concrete,
+      world.materials.water,
+    ],
+    builtIslands: world.builtIslands,
   };
 }
 
