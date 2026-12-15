@@ -16,7 +16,7 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
     <div class="dialog chart-dialog">
       <div class="p-head">Strike<span class="r" id="icbm-uses">0</span></div>
       <div class="d-body chart-body">
-        <p class="sub">Lock a target.</p>
+        <p class="sub">Pick a target to lock and launch.</p>
         <canvas id="icbm-canvas" width="480" height="280"></canvas>
         <div id="icbm-list" class="icbm-list"></div>
         <button type="button" class="btn" id="icbm-close">Close</button>

@@ -52,120 +52,132 @@ export function resolveSlash(
 
   if (cmd === 'god-mode' || cmd === 'godmode' || cmd === 'god') {
     const on = parseGodModeArgs(args, flags.god);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /god-mode [on|off]' } };
-    return { kind: 'world', cmd: { k: 'god', on }, res: { ok: true, message: on ? 'God mode on' : 'God mode off' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /god-mode on or /god-mode off.' } };
+    return { kind: 'world', cmd: { k: 'god', on }, res: { ok: true, message: on ? 'God mode is on.' : 'God mode is off.' } };
   }
   if (cmd === 'angel') {
     const on = parseAngelArgs(args, flags.angel);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /angel [on|off]' } };
-    return { kind: 'world', cmd: { k: 'angel', on }, res: { ok: true, message: on ? 'Angel on' : 'Angel off' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /angel on or /angel off.' } };
+    return { kind: 'world', cmd: { k: 'angel', on }, res: { ok: true, message: on ? 'Angel mode is on.' : 'Angel mode is off.' } };
   }
   if (cmd === 'autodrive' || cmd === 'auto-drive') {
     const on = parseAutoDriveArgs(args, flags.autoDrive);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /autodrive [on|off]' } };
-    if (on && !flags.god) return { kind: 'notice', res: { ok: false, message: 'Needs god mode' } };
-    return { kind: 'world', cmd: { k: 'autodrive', on }, res: { ok: true, message: on ? 'Autodrive on' : 'Autodrive off' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /autodrive on or /autodrive off.' } };
+    if (on && !flags.god) return { kind: 'notice', res: { ok: false, message: 'That needs god mode first.' } };
+    return { kind: 'world', cmd: { k: 'autodrive', on }, res: { ok: true, message: on ? 'Autodrive is on.' : 'Autodrive is off.' } };
   }
   if (cmd === 'friendly') {
     const on = parseFriendlyArgs(args, flags.friendly);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /friendly [on|off]' } };
-    return { kind: 'world', cmd: { k: 'friendly', on }, res: { ok: true, message: on ? 'Friendly fire off' : 'Friendly fire on' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /friendly on or /friendly off.' } };
+    return {
+      kind: 'world',
+      cmd: { k: 'friendly', on },
+      res: { ok: true, message: on ? 'Friendly fire is off.' : 'Friendly fire is on.' },
+    };
   }
   if (cmd === 'ghost') {
     const on = parseGhostArgs(args, flags.ghost);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /ghost [on|off]' } };
-    return { kind: 'world', cmd: { k: 'ghost', on }, res: { ok: true, message: on ? 'Ghost on' : 'Ghost off' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /ghost on or /ghost off.' } };
+    return { kind: 'world', cmd: { k: 'ghost', on }, res: { ok: true, message: on ? 'Ghost mode is on.' : 'Ghost mode is off.' } };
   }
   if (cmd === 'speed') {
     const p = parseMultiplier(args, 'speed');
     if (p.kind === 'prompt') return { kind: 'prompt', res: { ok: true, message: '', prompt: 'speed' } };
-    if (p.kind === 'invalid') return { kind: 'notice', res: { ok: false, message: 'Bad speed' } };
+    if (p.kind === 'invalid') return { kind: 'notice', res: { ok: false, message: "That speed value isn't valid." } };
     return {
       kind: 'world',
       cmd: { k: 'speed', v: p.value },
-      res: { ok: true, message: 'Speed ' + formatMultiplier(p.value) },
+      res: { ok: true, message: 'Speed set to ' + formatMultiplier(p.value) + '.' },
     };
   }
   if (cmd === 'size') {
     const p = parseMultiplier(args, 'size');
     if (p.kind === 'prompt') return { kind: 'prompt', res: { ok: true, message: '', prompt: 'size' } };
-    if (p.kind === 'invalid') return { kind: 'notice', res: { ok: false, message: 'Bad size' } };
+    if (p.kind === 'invalid') return { kind: 'notice', res: { ok: false, message: "That size value isn't valid." } };
     return {
       kind: 'world',
       cmd: { k: 'size', v: p.value },
-      res: { ok: true, message: 'Size ' + formatMultiplier(p.value) },
+      res: { ok: true, message: 'Size set to ' + formatMultiplier(p.value) + '.' },
     };
   }
 
   const give = parseGiveCoins([cmd, ...args]);
   if (give.kind === 'prompt') return { kind: 'prompt', res: { ok: true, message: '', prompt: 'deposit' } };
-  if (give.kind === 'invalid') return { kind: 'notice', res: { ok: false, message: 'Bad amount' } };
+  if (give.kind === 'invalid') return { kind: 'notice', res: { ok: false, message: "That coin amount isn't valid." } };
   if (give.kind === 'amount') {
     grantCoins(give.amount);
-    return { kind: 'notice', res: { ok: true, message: 'Coins +' + give.amount } };
+    return { kind: 'notice', res: { ok: true, message: 'Added ' + give.amount + ' coins.' } };
   }
 
   if (cmd === 'tp' || cmd === 'teleport') {
     const p = parseTpArgs(args);
     if (p.kind === 'chart') return { kind: 'openTp' };
     if (p.kind === 'error') return { kind: 'notice', res: { ok: false, message: p.message } };
-    if (p.kind === 'leader') return { kind: 'world', cmd: { k: 'tpLeader' }, res: { ok: true, message: 'Warping' } };
-    if (p.kind === 'here') return { kind: 'world', cmd: { k: 'tpHere' }, res: { ok: true, message: 'Pulling' } };
-    return { kind: 'world', cmd: { k: 'tpHereNamed', name: p.name }, res: { ok: true, message: 'Pulling' } };
+    if (p.kind === 'leader') return { kind: 'world', cmd: { k: 'tpLeader' }, res: { ok: true, message: 'Warping near the leader.' } };
+    if (p.kind === 'here') return { kind: 'world', cmd: { k: 'tpHere' }, res: { ok: true, message: 'Pulling units over to you.' } };
+    return { kind: 'world', cmd: { k: 'tpHereNamed', name: p.name }, res: { ok: true, message: 'Pulling that unit over to you.' } };
   }
   if (cmd === 'magnet') {
     const on = parseToggleArgs(args, flags.magnet);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /magnet [on|off]' } };
-    return { kind: 'world', cmd: { k: 'magnet', on }, res: { ok: true, message: on ? 'Magnet on' : 'Magnet off' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /magnet on or /magnet off.' } };
+    return { kind: 'world', cmd: { k: 'magnet', on }, res: { ok: true, message: on ? 'Supply magnet is on.' : 'Supply magnet is off.' } };
   }
-  if (cmd === 'freeze') return { kind: 'world', cmd: { k: 'freeze' }, res: { ok: true, message: 'Freeze' } };
+  if (cmd === 'freeze') return { kind: 'world', cmd: { k: 'freeze' }, res: { ok: true, message: 'Freezing enemies.' } };
   if (cmd === 'fleet' || cmd === 'clone') {
     const on = parseToggleArgs(args, flags.fleet);
-    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Use /fleet [on|off]' } };
-    return { kind: 'world', cmd: { k: 'fleet', on }, res: { ok: true, message: on ? 'Fleet on' : 'Fleet off' } };
+    if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /fleet on or /fleet off.' } };
+    return { kind: 'world', cmd: { k: 'fleet', on }, res: { ok: true, message: on ? 'Your escort fleet is on.' : 'Your escort fleet is off.' } };
   }
   if (cmd === 'weather') {
     if (!args.length) return { kind: 'prompt', res: { ok: true, message: '', prompt: 'weather' } };
     const w = parseWeather(args.join(' '));
-    if (!w) return { kind: 'notice', res: { ok: false, message: 'calm, storm, or whirlpool' } };
-    return { kind: 'world', cmd: { k: 'weather', kind: w }, res: { ok: true, message: 'Weather set' } };
+    if (!w) return { kind: 'notice', res: { ok: false, message: 'Use calm, storm, or whirlpool.' } };
+    return { kind: 'world', cmd: { k: 'weather', kind: w }, res: { ok: true, message: 'Weather updated.' } };
   }
   if (cmd === 'wind') {
     const p = parseWindArgs(args);
     if (p.kind === 'error') return { kind: 'notice', res: { ok: false, message: p.message } };
-    return { kind: 'world', cmd: { k: 'wind', w: p.value }, res: { ok: true, message: 'Wind set' } };
+    return { kind: 'world', cmd: { k: 'wind', w: p.value }, res: { ok: true, message: 'Wind updated.' } };
   }
   if (cmd === 'nuke' || cmd === 'nukeall' || cmd === 'nuke-all') {
-    return { kind: 'world', cmd: { k: 'nuke' }, res: { ok: true, message: 'Nuke' } };
+    return { kind: 'world', cmd: { k: 'nuke' }, res: { ok: true, message: 'Nuke launched.' } };
   }
   if (cmd === 'icbm') return { kind: 'openIcbm' };
   if (cmd === 'mines' || cmd === 'mine') {
     const p = parseMinesArgs(args);
     if (p.kind === 'error') return { kind: 'notice', res: { ok: false, message: p.message } };
-    if (p.value === 'clear') return { kind: 'world', cmd: { k: 'minesClear' }, res: { ok: true, message: 'Clear mines' } };
-    return { kind: 'world', cmd: { k: 'mines', n: p.value.n }, res: { ok: true, message: 'Mines' } };
+    if (p.value === 'clear') return { kind: 'world', cmd: { k: 'minesClear' }, res: { ok: true, message: 'Clearing your mines.' } };
+    return { kind: 'world', cmd: { k: 'mines', n: p.value.n }, res: { ok: true, message: 'Laying mines.' } };
   }
   if (cmd === 'swap') {
     const p = parseSwapArgs(args);
     if (p.kind === 'error') return { kind: 'notice', res: { ok: false, message: p.message } };
     if (p.value.name) {
-      return { kind: 'world', cmd: { k: 'swapNamed', name: p.value.name }, res: { ok: true, message: 'Swap' } };
+      return { kind: 'world', cmd: { k: 'swapNamed', name: p.value.name }, res: { ok: true, message: 'Swapping places.' } };
     }
-    return { kind: 'world', cmd: { k: 'swap' }, res: { ok: true, message: 'Swap' } };
+    return { kind: 'world', cmd: { k: 'swap' }, res: { ok: true, message: 'Swapping places.' } };
   }
   if (cmd === 'boss' || cmd === 'kraken') {
     const p = parseBossArgs(args);
     if (p.kind === 'error') return { kind: 'notice', res: { ok: false, message: p.message } };
-    return { kind: 'world', cmd: { k: 'boss', on: p.value }, res: { ok: true, message: p.value ? 'Boss' : 'Boss clear' } };
+    return {
+      kind: 'world',
+      cmd: { k: 'boss', on: p.value },
+      res: { ok: true, message: p.value ? 'Calling in the boss group.' : 'Clearing the boss group.' },
+    };
   }
   if (cmd === 'guns' || cmd === 'cannon' || cmd === 'cannons') {
     if (!args.length) return { kind: 'prompt', res: { ok: true, message: '', prompt: 'guns' } };
     const n = parseGunsCount(args.join(' '));
-    if (n === null) return { kind: 'notice', res: { ok: false, message: 'Use 1-20 or reset' } };
-    return { kind: 'world', cmd: { k: 'guns', n }, res: { ok: true, message: n ? n + ' guns' : 'Guns reset' } };
+    if (n === null) return { kind: 'notice', res: { ok: false, message: 'Use a number from 1 to 20, or reset.' } };
+    return {
+      kind: 'world',
+      cmd: { k: 'guns', n },
+      res: { ok: true, message: n ? 'Firing ' + n + ' rounds per salvo.' : 'Guns are back to the default salvo.' },
+    };
   }
 
   void loadCoins;
   void consumeIcbmUse;
-  return { kind: 'notice', res: { ok: false, message: 'Unknown command' } };
+  return { kind: 'notice', res: { ok: false, message: "That command isn't recognized." } };
 }

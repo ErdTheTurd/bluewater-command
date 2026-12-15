@@ -81,10 +81,10 @@ export function damageUnit(
   if (attacker && attacker.faction === world.playerFaction) {
     world.message =
       victim.branch === 'sea'
-        ? `${victim.name} sunk.`
+        ? `${victim.name} was sunk.`
         : victim.branch === 'air'
-          ? `${victim.name} down.`
-          : `${victim.name} knocked out.`;
+          ? `${victim.name} was shot down.`
+          : `${victim.name} was knocked out.`;
     world.messageT = 2.5;
   }
 
@@ -92,7 +92,7 @@ export function damageUnit(
     const left = world.boss.unitIds.filter((id) => world.units.some((u) => u.id === id && u.alive));
     if (left.length === 0) {
       world.boss.alive = false;
-      world.message = 'Strike group down.';
+      world.message = 'The strike group is gone.';
       world.messageT = 3;
     }
   }

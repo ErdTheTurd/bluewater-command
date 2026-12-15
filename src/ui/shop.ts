@@ -55,7 +55,7 @@ export function mountShop(root: HTMLElement): ShopApi {
     <div class="dialog shop-dialog">
       <div class="p-head">Shop<span class="r" id="shop-coins">0</span></div>
       <div class="d-body">
-        <p class="sub">Spend coins on strike gear.</p>
+        <p class="sub">Buy upgrades and strike gear with the coins you've earned.</p>
         <div class="shop-rows" id="shop-rows"></div>
         <button type="button" class="btn" id="shop-close">Close</button>
       </div>
@@ -88,32 +88,32 @@ export function mountShop(root: HTMLElement): ShopApi {
       rows.innerHTML = `
         <button type="button" class="shop-row" data-buy="icbm">
           <span class="shop-name">ICBM pack</span>
-          <span class="shop-blurb">${ICBM_PACK_USES} launches · held ${s.icbmUses}</span>
+          <span class="shop-blurb">Adds ${ICBM_PACK_USES} launches (you have ${s.icbmUses}).</span>
           <span class="shop-price">${fmt(ICBM_PACK_COST)}</span>
         </button>
         <button type="button" class="shop-row" data-buy="homing" ${s.homing >= HOMING_SHOP_MAX ? 'disabled' : ''}>
           <span class="shop-name">Homing missiles</span>
-          <span class="shop-blurb">Level ${s.homing}/${HOMING_SHOP_MAX}</span>
+          <span class="shop-blurb">Missile tracking, level ${s.homing} of ${HOMING_SHOP_MAX}.</span>
           <span class="shop-price">${s.homing >= HOMING_SHOP_MAX ? 'Max' : fmt(homingCost)}</span>
         </button>
         <button type="button" class="shop-row" data-buy="path" ${s.pathing ? 'disabled' : ''}>
           <span class="shop-name">Pathing missiles</span>
-          <span class="shop-blurb">Steer around islands</span>
+          <span class="shop-blurb">Missiles steer around islands.</span>
           <span class="shop-price">${s.pathing ? 'Owned' : fmt(PATH_COST)}</span>
         </button>
         <button type="button" class="shop-row" data-buy="rockets" ${rockets >= ROCKET_MAX ? 'disabled' : ''}>
           <span class="shop-name">Rocket pods</span>
-          <span class="shop-blurb">Jet strike · ${rockets}/${ROCKET_MAX}</span>
+          <span class="shop-blurb">Stronger jet rockets, level ${rockets} of ${ROCKET_MAX}.</span>
           <span class="shop-price">${rockets >= ROCKET_MAX ? 'Max' : fmt(ROCKET_COST * Math.pow(2, rockets))}</span>
         </button>
         <button type="button" class="shop-row" data-buy="plate" ${plate >= TANK_PLATE_MAX ? 'disabled' : ''}>
           <span class="shop-name">Tank plate</span>
-          <span class="shop-blurb">Armor · ${plate}/${TANK_PLATE_MAX}</span>
+          <span class="shop-blurb">Extra tank armor, level ${plate} of ${TANK_PLATE_MAX}.</span>
           <span class="shop-price">${plate >= TANK_PLATE_MAX ? 'Max' : fmt(TANK_PLATE_COST * Math.pow(2, plate))}</span>
         </button>
         <button type="button" class="shop-row" data-buy="jet" ${jets >= JET_STOCK_MAX ? 'disabled' : ''}>
           <span class="shop-name">Extra jet</span>
-          <span class="shop-blurb">Start +1 · ${jets}/${JET_STOCK_MAX}</span>
+          <span class="shop-blurb">One more jet at match start (${jets} of ${JET_STOCK_MAX}).</span>
           <span class="shop-price">${jets >= JET_STOCK_MAX ? 'Max' : fmt(JET_STOCK_COST)}</span>
         </button>
       `;

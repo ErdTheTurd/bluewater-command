@@ -185,7 +185,7 @@ function stepMagnet(world: WorldState): void {
       else if (s.kind === 'repair') u.hp = Math.min(u.maxHp, u.hp + s.value);
       else if (s.kind === 'coins' && u.faction === world.playerFaction) {
         grantCoins(s.value);
-        world.message = '+' + s.value + ' coins';
+        world.message = 'Picked up ' + s.value + ' coins.';
         world.messageT = 1.4;
       }
       world.events.push({
@@ -251,12 +251,12 @@ function stepBossAuto(world: WorldState, rng: Rng): void {
 }
 
 const UPGRADE_MSGS = [
-  'Reload kit',
-  'Hull plate',
-  'Speed kit',
-  'Extra rounds',
-  'Sensor pack',
-  'Repair drip',
+  'You picked up a reload kit.',
+  'You picked up some hull plate.',
+  'You picked up a speed kit.',
+  'You picked up extra rounds.',
+  'You picked up a sensor pack.',
+  'You picked up a repair drip.',
 ];
 
 function stepUpgrades(world: WorldState, rng: Rng): void {
