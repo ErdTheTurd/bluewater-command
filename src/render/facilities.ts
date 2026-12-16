@@ -24,6 +24,22 @@ export function clearings(t: TerritoryDef): Clearing[] {
     out.push({ x: t.depot.x, y: t.depot.y, r: 78 });
     out.push({ x: t.depot.x - 48, y: t.depot.y - 36, r: 22 });
     out.push({ x: t.depot.x + 50, y: t.depot.y + 30, r: 22 });
+    if (t.hasRunway) {
+      const ax = Math.cos(t.axis);
+      const ay = Math.sin(t.axis);
+      for (let k = -70; k <= 70; k += 28) out.push({ x: t.depot.x + ax * k, y: t.depot.y + ay * k, r: 26 });
+    }
+  }
+  if (t.kind === 'port' && t.hasRunway) {
+    const ax = Math.cos(t.axis);
+    const ay = Math.sin(t.axis);
+    for (let k = -70; k <= 70; k += 28) {
+      out.push({
+        x: t.depot.x + ax * k - ay * 36,
+        y: t.depot.y + ay * k + ax * 36,
+        r: 26,
+      });
+    }
   }
   return out;
 }
@@ -83,6 +99,7 @@ function drawFlag(ctx: CanvasRenderingContext2D, x: number, y: number, color: st
 }
 
 function drawPort(ctx: CanvasRenderingContext2D, t: TerritoryDef, time: number): void {
+  if (t.hasRunway) drawShortRunway(ctx, t, 42);
   frame(ctx, t.quay.x, t.quay.y, t.dockAngle, () => {
     // Quay apron
     ctx.fillStyle = 'rgba(8,14,10,0.25)';
@@ -321,7 +338,44 @@ function drawAaNest(ctx: CanvasRenderingContext2D, x: number, y: number, ang: nu
   });
 }
 
+/** Compact asphalt strip shared by ports and large land islands. */
+function drawShortRunway(
+  ctx: CanvasRenderingContext2D,
+  t: TerritoryDef,
+  offsetY: number,
+): void {
+  frame(ctx, t.depot.x, t.depot.y, t.axis, () => {
+    ctx.save();
+    ctx.translate(0, offsetY);
+    // Shoulders + asphalt + centerline — same language as the airbase strip, just shorter.
+    ctx.fillStyle = 'rgba(8,14,10,0.26)';
+    ctx.fillRect(-78 + 1.4, -11 + 2.2, 156, 22);
+    ctx.fillStyle = '#6a7076';
+    ctx.fillRect(-78, -11, 156, 22);
+    ctx.fillStyle = '#383e44';
+    ctx.fillRect(-76, -8, 152, 16);
+    ctx.fillStyle = '#41474d';
+    ctx.fillRect(-76, -8, 152, 2.4);
+    ctx.fillStyle = '#e9ecee';
+    for (let x = -58; x < 58; x += 12) ctx.fillRect(x, -0.55, 7, 1.1);
+    for (const s of [-1, 1]) {
+      const edgeX = s * 72;
+      for (let i = 0; i < 5; i++) {
+        const y = -6.6 + i * 3.2;
+        ctx.fillRect(s > 0 ? edgeX - 7 : edgeX + 1, y, 7, 1.5);
+      }
+    }
+    ctx.fillStyle = 'rgba(233,236,238,0.85)';
+    ctx.fillRect(-76, -8, 152, 0.55);
+    ctx.fillRect(-76, 7.45, 152, 0.55);
+    // Tiny tower stub so the strip reads as a real pad, not a road.
+    box(ctx, 52, 14, 6, 6, '#cfd4d7', '#80888d');
+    ctx.restore();
+  });
+}
+
 function drawDepot(ctx: CanvasRenderingContext2D, t: TerritoryDef): void {
+  if (t.hasRunway) drawShortRunway(ctx, t, -52);
   frame(ctx, t.depot.x, t.depot.y, 0.12 + (t.id % 4) * 0.35, () => {
     // Gravel yard
     ctx.fillStyle = 'rgba(8,14,10,0.2)';

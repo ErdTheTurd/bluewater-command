@@ -180,6 +180,10 @@ export function tickBingoDitch(world: WorldState, rng: Rng): void {
 export function tickTankSink(world: WorldState, _rng: Rng): void {
   for (const u of world.units) {
     if (!u.alive || u.kind !== 'tank') continue;
+    if (u.embarkedOn > 0) {
+      u.sinkTimer = 0;
+      continue;
+    }
     if (u.godMode) {
       u.sinkTimer = 0;
       continue;

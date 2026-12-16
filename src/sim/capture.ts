@@ -1,4 +1,5 @@
 import { CAPTURE_RANGE, NEUTRAL_OWNER } from './constants';
+import { ejectRunwayIntruders } from './embark';
 import { reseatGarrison } from './garrison';
 import { isLandKind, nearestShore, nearLandBBox, pointInTerritory } from './map';
 import { polyCentroid } from './math';
@@ -140,6 +141,7 @@ export function applyCapture(
     cap.progress = 0;
     cap.byFaction = taker;
   }
+  ejectRunwayIntruders(world, tid);
   reseatGarrison(world, rng, tid, taker);
   const c = polyCentroid(t.poly);
   world.events.push({

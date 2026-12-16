@@ -1,10 +1,34 @@
-import { MAX_FUEL, UNIT_STATS } from '../sim/constants';
+import { CARRIER_JET_CAP, MAX_FUEL, UNIT_STATS } from '../sim/constants';
 import type { ControlGroups } from '../sim/controlGroups';
+import { tankCapFor } from '../sim/embark';
 import { getControlled, summarizeFactions } from '../sim/sim';
 import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from '../render/camera';
 import type { Rect } from '../render/strategic';
 import { drawMinimap, sizeMinimap } from './minimap';
+
+function cargoLabel(unit: UnitState, world: WorldState): string {
+  if (unit.kind === 'fighter' && unit.embarkedOn > 0) {
+    return 'Parked on deck';
+  }
+  if (unit.kind === 'fighter' && unit.runwayId >= 0) {
+    const pad = world.territories[unit.runwayId];
+    return pad ? `Parked at <b>${pad.name}</b>` : 'Parked on runway';
+  }
+  if (unit.kind === 'tank' && unit.embarkedOn > 0) {
+    const host = world.units.find((u) => u.id === unit.embarkedOn);
+    return host ? `Aboard <b>${host.name}</b>` : 'Aboard ship';
+  }
+  if (unit.kind === 'carrier') {
+    return `Jets <b>${unit.cargo}/${CARRIER_JET_CAP}</b>`;
+  }
+  if (unit.branch === 'sea') {
+    const cap = tankCapFor(unit.kind);
+    if (cap <= 0) return '';
+    return `Tanks <b>${unit.cargo}/${cap}</b>`;
+  }
+  return '';
+}
 
 export interface StickState {
   active: boolean;
@@ -41,6 +65,8 @@ export interface HudApi {
   onCommand: (() => void) | null;
   /** True while touch Fire is held. */
   fireHeld: boolean;
+  /** One-shot Board / land / unload from the touch key strip. */
+  interactPending: boolean;
   setChips(labels: string[]): void;
   setChallenges(rows: Array<{ text: string; done: boolean; progress: string }>): void;
   /** Corner net badge: ping + direct/relay. Pass null to hide. */
@@ -121,6 +147,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <div class="m-keys">
         <button type="button" id="m-jump"><kbd>Tab</kbd>Next</button>
         <button type="button" id="m-jet"><kbd>J</kbd>Jet</button>
+        <button type="button" id="m-interact"><kbd>E</kbd>Board</button>
         <button type="button" id="m-capture"><kbd>Shift+C</kbd>Claim</button>
         <button type="button" id="m-map"><kbd>M</kbd>Map</button>
       </div>
@@ -142,6 +169,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Helm</span>
       <span><kbd>Mouse</kbd>Aim</span>
       <span><kbd>/</kbd>Cmd</span>
+      <span><kbd>E</kbd>Board</span>
       <span><kbd>J</kbd>Jet</span>
       <span><kbd>Shift</kbd><kbd>C</kbd>Claim</span>
       <span><kbd>1-9</kbd>Group</span>
@@ -266,6 +294,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     onGroupSelect: null,
     onCommand: null,
     fireHeld: false,
+    interactPending: false,
     setChips(labels) {
       el.chips.innerHTML = labels.map((l) => `<span>${l}</span>`).join('');
     },
@@ -328,8 +357,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.spd.textContent = String(Math.round(spd / 2));
         const hdg = (((unit.angle * 180) / Math.PI + 90) % 360 + 360) % 360;
         el.hdg.textContent = String(Math.round(hdg) % 360).padStart(3, '0');
-        el.extra.innerHTML =
-          unit.kind === 'amphib' || unit.kind === 'carrier' ? `Cargo <b>${unit.cargo}</b>` : '';
+        el.extra.innerHTML = cargoLabel(unit, world);
         el.pos.textContent = `${String(Math.round(unit.x / 10)).padStart(3, '0')}.${String(Math.round(unit.y / 10)).padStart(3, '0')}`;
       } else {
         el.name.textContent = 'None';
@@ -506,6 +534,9 @@ export function mountHud(parent: HTMLElement): HudApi {
   press('#m-jump', () => api.onJump?.());
   press('#m-jet', () => api.onJetJump?.());
   press('#m-capture', () => api.onCapture?.());
+  press('#m-interact', () => {
+    api.interactPending = true;
+  });
   press('#btn-map', () => api.onMap?.());
   press('#m-map', () => api.onMap?.());
   press('#btn-pause', () => api.onPause?.());

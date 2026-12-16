@@ -33,6 +33,11 @@ import {
   tickSupply,
   tryFire,
 } from './units';
+import {
+  applyEmbarkCommand,
+  tickCarrierCiws,
+  tickEmbark,
+} from './embark';
 import { getSpatialHash } from './spatial';
 import {
   noteLosses,
@@ -516,6 +521,7 @@ function driveHuman(
   faction: FactionId,
   controlId: number,
   playerCmd: UnitCommand | null,
+  rng: Rng,
 ): number {
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
   let nextControl = controlId;
@@ -588,6 +594,7 @@ function driveHuman(
     } else {
       cmd = { ...cmd, unitId: controlled.id };
     }
+    applyEmbarkCommand(world, controlled, cmd, rng);
     applyUnitCommand(world, controlled, cmd);
     if (cmd.fire) tryFire(world, controlled, cmd.aimX, cmd.aimY);
   }
@@ -614,12 +621,12 @@ export function stepWorld(
   getSpatialHash().rebuild(world.units);
 
   const skip = new Set<number>();
-  world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd);
+  world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd, rng);
   skip.add(world.controlId);
 
   if (opts?.remotes) {
     for (const remote of opts.remotes) {
-      remote.controlId = driveHuman(world, remote.faction, remote.controlId, remote.cmd);
+      remote.controlId = driveHuman(world, remote.faction, remote.controlId, remote.cmd, rng);
       skip.add(remote.controlId);
     }
   }
@@ -630,18 +637,21 @@ export function stepWorld(
     (u, c) => {
       if (u.ghost) return;
       if (u.freezeTimer > 0) return;
+      applyEmbarkCommand(world, u, c, rng);
       applyUnitCommand(world, u, c);
     },
     skip,
   );
 
   separateUnits(world); // rebuilds spatial hash after movement
+  tickEmbark(world, rng);
   tickSupply(world);
   tickLandings(world, rng);
   // Landed tanks must be in the hash before projectile queries this tick.
   getSpatialHash().rebuild(world.units);
   const aliveBefore = world.units.filter((u) => u.alive && (u.kind === 'fighter' || u.kind === 'tank'));
   tickAa(world, rng);
+  tickCarrierCiws(world, rng);
   tickProjectiles(world, rng);
   tickBingoDitch(world, rng);
   tickTankSink(world, rng);

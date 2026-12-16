@@ -49,9 +49,10 @@ run('command tuple round-trip preserves order and flags', () => {
   cmd.fire = true;
   cmd.secondary = true;
   cmd.jumpNext = true;
+  cmd.interact = true;
   cmd.jumpId = 99;
   const t = commandToTuple(cmd);
-  assert.deepEqual(t, [42, 55, -25, 12004, 8002, 1 | 2 | 4, 99]);
+  assert.deepEqual(t, [42, 55, -25, 12004, 8002, 1 | 2 | 4 | 16, 99]);
   const back = commandFromTuple(t);
   assert.equal(back.unitId, 42);
   assert.ok(Math.abs(back.throttle - 0.55) < 0.01);
@@ -59,6 +60,7 @@ run('command tuple round-trip preserves order and flags', () => {
   assert.equal(back.fire, true);
   assert.equal(back.secondary, true);
   assert.equal(back.jumpNext, true);
+  assert.equal(back.interact, true);
   assert.equal(back.jumpId, 99);
 });
 

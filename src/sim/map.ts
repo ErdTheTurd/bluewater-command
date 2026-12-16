@@ -309,6 +309,7 @@ export function buildTheater(): TerritoryDef[] {
         quay: { x: wrapCoordSafe(s.cx), y: wrapCoordSafeY(s.cy) },
         dockAngle: 0,
         axis: 0,
+        hasRunway: false,
         bbox,
         bornAt: 0,
         growthCount: 0,
@@ -357,6 +358,12 @@ export function buildTheater(): TerritoryDef[] {
       if (!pointInPoly(depot.x, depot.y, poly)) depot = c;
     }
 
+    // Airbases always have a strip. Ports and larger land masses get a shorter one.
+    const hasRunway =
+      s.kind === 'airbase' ||
+      s.kind === 'port' ||
+      (s.kind === 'land' && s.w * s.h >= 280_000);
+
     return {
       id: i,
       name: s.name,
@@ -369,6 +376,7 @@ export function buildTheater(): TerritoryDef[] {
       quay: bestQuay,
       dockAngle: bestAng,
       axis,
+      hasRunway,
       bbox,
       bornAt: 0,
       growthCount: 0,

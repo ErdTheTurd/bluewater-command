@@ -50,7 +50,12 @@ function blankUnit(t: UnitTuple): UnitState {
     hp: t[9],
     maxHp: t[10],
     reload: t[11] / 100,
-    cargo: 0,
+    cargo: t[14] ?? 0,
+    embarkedOn: t[15] ?? 0,
+    runwayId: t[17] ?? -1,
+    takeoffBoost: 0,
+    landingProgress: 0,
+    landingPad: 0,
     aiTimer: 0,
     aiTarget: 0,
     aiMode: kind === 'soldier' ? 'hold' : 'patrol',
@@ -110,6 +115,27 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   base.autoDrive = (flags & 4) !== 0;
   base.angel = (flags & 8) !== 0;
   base.ghost = (flags & 16) !== 0;
+  base.cargo = t[14] ?? 0;
+  base.embarkedOn = t[15] ?? 0;
+  base.runwayId = t[17] ?? -1;
+  if (base.landingPad === undefined) base.landingPad = 0;
+  const boost = (t[16] ?? 0) / 100;
+  if (kind === 'fighter') {
+    if (base.embarkedOn > 0 || base.runwayId >= 0) {
+      base.takeoffBoost = 0;
+      base.landingProgress = 1;
+    } else if (boost >= 10) {
+      base.takeoffBoost = boost - 10;
+      base.landingProgress = 0;
+    } else {
+      base.takeoffBoost = 0;
+      base.landingProgress = boost;
+    }
+  } else {
+    base.takeoffBoost = 0;
+    base.landingProgress = 0;
+    base.runwayId = -1;
+  }
   if (base.homeTerritory === undefined) base.homeTerritory = -1;
   if (base.commReadyAt === undefined) base.commReadyAt = 0;
   return base;
@@ -188,6 +214,7 @@ function applyLandPatches(world: WorldState, patches: number[][]): void {
         quay: { x: poly[0]!.x, y: poly[0]!.y },
         dockAngle: 0,
         axis: 0,
+        hasRunway: kind === 'airbase' || kind === 'port',
         bbox: { x0: 0, y0: 0, x1: 0, y1: 0 },
         bornAt,
         growthCount,

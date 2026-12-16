@@ -157,6 +157,7 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   if (!icons) {
     drawWakes(ctx, time);
     drawGroundUnits(rc, world, view, 'sea', fancy);
+    drawDeckCargo(rc, world, view, fancy);
     drawGroundUnits(rc, world, view, 'land', fancy);
     drawAirUnits(rc, world, view, time);
   } else {
@@ -307,6 +308,8 @@ function drawGroundUnits(
   const list: Array<{ u: UnitState; ox: number; oy: number }> = [];
   for (const u of world.units) {
     if (!u.alive || u.branch !== branch) continue;
+    // Embarked tanks ride the deck and are drawn with their host.
+    if (branch === 'land' && u.embarkedOn > 0) continue;
     for (const o of unitVisible(u, view, 80)) list.push({ u, ox: o.ox, oy: o.oy });
   }
   const off = SHADOW_OFF[branch];
@@ -348,6 +351,29 @@ function drawGroundUnits(
     // Garrison infantry skip fancy shade — many pads on screen, look unchanged.
     drawBody(ctx, sp, u, fancy && u.kind !== 'soldier');
     ctx.restore();
+  }
+}
+
+/** Small tank sprites riding on freighter decks. */
+function drawDeckCargo(
+  rc: RenderContext,
+  world: WorldState,
+  view: View,
+  fancy: boolean,
+): void {
+  const { ctx } = rc;
+  for (const u of world.units) {
+    if (!u.alive || u.kind !== 'tank' || u.embarkedOn <= 0) continue;
+    const accent = world.factions[u.faction]?.color ?? NEUTRAL_COLOR;
+    const sp = getSprite('tank', accent);
+    for (const { ox, oy } of unitVisible(u, view, 50)) {
+      ctx.save();
+      ctx.translate(u.x + ox, u.y + oy);
+      ctx.rotate(u.angle);
+      ctx.scale(0.55, 0.55);
+      drawBody(ctx, sp, u, fancy);
+      ctx.restore();
+    }
   }
 }
 
@@ -410,13 +436,14 @@ function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: nu
   for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;
     const sp = getSprite(u.kind, f.color);
+    const parked = u.embarkedOn > 0 || u.runwayId >= 0;
     ctx.save();
-    ctx.translate(u.x + ox + off[0], u.y + oy + off[1]);
+    ctx.translate(u.x + ox + (parked ? 1.2 : off[0]), u.y + oy + (parked ? 1.2 : off[1]));
     ctx.rotate(u.angle);
-    ctx.scale(0.92, 0.92);
+    ctx.scale(parked ? 0.72 : 0.92, parked ? 0.72 : 0.92);
     const sw = sp.shadow.width / sp.R;
     const sh = sp.shadow.height / sp.R;
-    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = parked ? 0.28 : 0.5;
     ctx.drawImage(sp.shadow, -sw / 2, -sh / 2, sw, sh);
     ctx.restore();
   }
@@ -427,10 +454,14 @@ function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: nu
     const sp = getSprite(u.kind, f.color);
     const stats = UNIT_STATS[u.kind];
     const speed = Math.hypot(u.vx, u.vy);
+    const parked = u.embarkedOn > 0 || u.runwayId >= 0;
+    const landing = u.landingProgress > 0 && u.embarkedOn <= 0 && u.runwayId < 0;
     ctx.save();
     ctx.translate(u.x + ox, u.y + oy);
     ctx.rotate(u.angle);
-    if (speed > stats.maxSpeed * 1.05) {
+    if (parked) ctx.scale(0.78, 0.78);
+    else if (landing) ctx.scale(0.88, 0.88);
+    if (!parked && speed > stats.maxSpeed * 1.05) {
       const flick = 0.75 + 0.25 * Math.sin(time * 60 + u.id);
       const g = ctx.createLinearGradient(-16, 0, -30 * flick, 0);
       g.addColorStop(0, 'rgba(255,244,214,0.95)');
@@ -444,7 +475,7 @@ function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: nu
       ctx.closePath();
       ctx.fill();
     }
-    drawBody(ctx, sp, u, fancy);
+    drawBody(ctx, sp, u, fancy && !parked);
     ctx.restore();
   }
 }

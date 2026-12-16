@@ -21,6 +21,8 @@ export interface InputManager {
   consumeJetJump(): boolean;
   /** True once after Shift+C (or Shift+Ctrl/Cmd+C) — claim a cleared island. */
   consumeCapture(): boolean;
+  /** True once after E — load/unload tanks or request a carrier landing/takeoff. */
+  consumeInteract(): boolean;
 }
 
 export function createInputManager(canvas: HTMLCanvasElement): InputManager {
@@ -38,6 +40,7 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   let groupSelect = 0;
   let jetJump = false;
   let capturePressed = false;
+  let interactPressed = false;
 
   let stickId = -1;
   let stickOrigin = { x: 0, y: 0 };
@@ -81,6 +84,10 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
       if (e.ctrlKey || e.metaKey) e.preventDefault();
       else e.preventDefault();
       capturePressed = true;
+    }
+    if (e.code === 'KeyE' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingTarget(e.target)) {
+      e.preventDefault();
+      interactPressed = true;
     }
     const slot = digitSlot(e.code);
     if (slot) {
@@ -210,6 +217,8 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
       cmd.aimY = pointerWorld.y;
       cmd.fire = fireHeld || keys.has('Space');
       cmd.secondary = secondaryHeld || keys.has('ShiftLeft') || keys.has('ShiftRight');
+      cmd.interact = interactPressed;
+      interactPressed = false;
       cmd.jumpNext = jumpNext;
       cmd.jumpPrev = jumpPrev;
       jumpNext = false;
@@ -244,6 +253,11 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     consumeCapture() {
       const v = capturePressed;
       capturePressed = false;
+      return v;
+    },
+    consumeInteract() {
+      const v = interactPressed;
+      interactPressed = false;
       return v;
     },
   };

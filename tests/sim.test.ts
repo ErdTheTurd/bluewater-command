@@ -1,17 +1,35 @@
 import assert from 'node:assert/strict';
 import { emptyCommand } from '../src/sim/commands';
 import {
+  CARRIER_JET_CAP,
   DIFFICULTIES,
   DT,
   MAP_H,
   MAP_W,
   MAX_FUEL,
   NEUTRAL_OWNER,
+  SHIP_TANK_CAP,
   UNIT_STATS,
 } from '../src/sim/constants';
 import { queueRebuild, tickBuilds } from '../src/sim/production';
 import { aiCommand } from '../src/sim/ai';
 import { nearFriendlyCarrier, tickSupply } from '../src/sim/units';
+import {
+  applyEmbarkCommand,
+  beginRunwayLanding,
+  embarkTank,
+  parkJet,
+  parkJetOnRunway,
+  parkedJetsOnRunway,
+  runwayCap,
+  shipCanLoad,
+  takeoffJet,
+  tanksAboard,
+  tickCarrierCiws,
+  tickEmbark,
+} from '../src/sim/embark';
+import { damageUnit } from '../src/sim/powers/damage';
+import { dist } from '../src/sim/math';
 import {
   assignGroup,
   fillDefaultGroups,
@@ -1029,6 +1047,231 @@ run('garrison sim step budget stays near main fleet baseline', () => {
   const ms = (performance.now() - t0) / steps;
   // Main fleet is ~5ms on this host; garrison overhead should stay within ~2ms (+CI slack).
   assert.ok(ms < 12, `stepWorld averaged ${ms.toFixed(2)}ms (perf regression)`);
+});
+
+run('friendly jet landing parks, repairs, and grants takeoff boost', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port')!;
+  w.ownership[port.id] = 0;
+  const carrier = createUnit(w, new Rng(21), 0, 'carrier', port.dock.x, port.dock.y, port.dockAngle);
+  const jet = createUnit(w, new Rng(22), 0, 'fighter', carrier.x, carrier.y, carrier.angle);
+  jet.fuel = 12;
+  jet.ammo = 4;
+  jet.hp = 20;
+  w.units.push(carrier, jet);
+  parkJet(w, jet, carrier);
+  assert.equal(jet.embarkedOn, carrier.id);
+  assert.equal(carrier.cargo, 1);
+  assert.ok(jet.fuel >= MAX_FUEL - 0.01);
+  assert.ok(jet.ammo >= jet.maxAmmo - 0.01);
+  assert.ok(jet.hp >= jet.maxHp - 0.01);
+  // Ride with the carrier for a few ticks.
+  carrier.vx = 40;
+  for (let i = 0; i < 30; i++) tickEmbark(w, new Rng(23));
+  assert.ok(Math.abs(jet.x - carrier.x) < 80, 'parked jet should stay on deck');
+  takeoffJet(w, jet);
+  assert.equal(jet.embarkedOn, 0);
+  assert.ok(jet.takeoffBoost > 0, 'expected takeoff boost');
+  assert.equal(carrier.cargo, 0);
+});
+
+run('enemy carriers fire CIWS at hovering jets and never at friendlies', () => {
+  const w = createWorld(42, 'patrol');
+  // Open water far from territory AA so only carrier CIWS is in play.
+  const foeCarrier = createUnit(w, new Rng(31), 1, 'carrier', 2000, 2000, 0);
+  const enemyJet = createUnit(w, new Rng(32), 0, 'fighter', foeCarrier.x + 20, foeCarrier.y, 0);
+  const friendJet = createUnit(w, new Rng(33), 1, 'fighter', foeCarrier.x - 15, foeCarrier.y, 0);
+  friendJet.ghost = true; // isolate the friendly-fire check from other sim systems
+  w.units = [foeCarrier, enemyJet, friendJet];
+  const before = enemyJet.hp;
+  let sawShot = false;
+  for (let i = 0; i < 60; i++) {
+    w.tick = i;
+    tickCarrierCiws(w, new Rng(40 + i));
+    if (w.projectiles.some((p) => p.ownerId === foeCarrier.id && p.targetId === enemyJet.id)) {
+      sawShot = true;
+    }
+    assert.ok(
+      !w.projectiles.some((p) => p.ownerId === foeCarrier.id && p.targetId === friendJet.id),
+      'friendly fire from carrier CIWS',
+    );
+  }
+  assert.ok(sawShot, 'expected CIWS fire at the enemy jet');
+  // Apply CIWS projectiles without a full AI tick that would invite other shooters.
+  for (let i = 0; i < 45; i++) {
+    w.tick++;
+    tickCarrierCiws(w, new Rng(90 + i));
+    for (const p of w.projectiles) {
+      p.x += p.vx * DT;
+      p.y += p.vy * DT;
+      p.life -= DT;
+      if (p.targetId === enemyJet.id && dist(p.x, p.y, enemyJet.x, enemyJet.y) < 20) {
+        damageUnit(w, enemyJet, p.damage, p.ownerId, 1, new Rng(3), p.ownerBranch);
+        p.life = 0;
+      }
+    }
+    w.projectiles = w.projectiles.filter((p) => p.life > 0);
+  }
+  assert.ok(enemyJet.hp < before || !enemyJet.alive, 'enemy jet should take CIWS damage');
+  assert.equal(friendJet.hp, friendJet.maxHp, 'friendly jet untouched');
+});
+
+run('carrier jet capacity is limited', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port')!;
+  const carrier = createUnit(w, new Rng(41), 0, 'carrier', port.dock.x, port.dock.y, 0);
+  w.units.push(carrier);
+  for (let i = 0; i < CARRIER_JET_CAP; i++) {
+    const jet = createUnit(w, new Rng(50 + i), 0, 'fighter', carrier.x, carrier.y, 0);
+    w.units.push(jet);
+    parkJet(w, jet, carrier);
+    assert.equal(jet.embarkedOn, carrier.id);
+  }
+  assert.equal(carrier.cargo, CARRIER_JET_CAP);
+  const extra = createUnit(w, new Rng(90), 0, 'fighter', carrier.x, carrier.y, 0);
+  w.units.push(extra);
+  parkJet(w, extra, carrier);
+  assert.equal(extra.embarkedOn, 0, 'over-capacity jet must stay airborne');
+  assert.equal(carrier.cargo, CARRIER_JET_CAP);
+});
+
+run('tanks load only when the ship is docked and unload at shore', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port' && w.ownership[t.id] === 0)!;
+  const ship = createUnit(w, new Rng(61), 0, 'destroyer', port.dock.x, port.dock.y, port.dockAngle);
+  const tank = createUnit(w, new Rng(62), 0, 'tank', port.quay.x, port.quay.y, 0);
+  w.units.push(ship, tank);
+  assert.ok(shipCanLoad(w, ship), 'ship at friendly dock should allow loading');
+  assert.ok(embarkTank(w, tank, ship));
+  assert.equal(tank.embarkedOn, ship.id);
+  assert.equal(tanksAboard(w, ship.id).length, 1);
+  // Open water: cannot unload.
+  ship.x += 800;
+  ship.y += 800;
+  tank.x = ship.x;
+  tank.y = ship.y;
+  const cmd = emptyCommand(tank.id);
+  cmd.interact = true;
+  applyEmbarkCommand(w, tank, cmd, new Rng(63));
+  assert.equal(tank.embarkedOn, ship.id, 'must stay aboard away from shore');
+  // Return to pier and unload.
+  ship.x = port.dock.x;
+  ship.y = port.dock.y;
+  tank.x = ship.x;
+  tank.y = ship.y;
+  applyEmbarkCommand(w, tank, cmd, new Rng(64));
+  assert.equal(tank.embarkedOn, 0);
+  assert.ok(landAt(w.territories, tank.x, tank.y), 'unloaded tank should be on land');
+});
+
+run('cargo tanks are lost when their ship sinks', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port')!;
+  w.ownership[port.id] = 0;
+  const ship = createUnit(w, new Rng(71), 0, 'cruiser', port.dock.x, port.dock.y, 0);
+  const tank = createUnit(w, new Rng(72), 0, 'tank', port.quay.x, port.quay.y, 0);
+  w.units.push(ship, tank);
+  assert.ok(embarkTank(w, tank, ship));
+  const attacker = createUnit(w, new Rng(73), 1, 'destroyer', ship.x + 200, ship.y, Math.PI);
+  w.units.push(attacker);
+  damageUnit(w, ship, 9999, attacker.id, 1, new Rng(74), 'sea');
+  assert.equal(ship.alive, false);
+  assert.equal(tank.alive, false, 'embarked tank must go down with the ship');
+});
+
+run('ship tank capacity follows class limits', () => {
+  const w = createWorld(42, 'patrol');
+  const port = w.territories.find((t) => t.kind === 'port')!;
+  w.ownership[port.id] = 0;
+  const ship = createUnit(w, new Rng(81), 0, 'frigate', port.dock.x, port.dock.y, 0);
+  w.units.push(ship);
+  const cap = SHIP_TANK_CAP.frigate;
+  for (let i = 0; i < cap; i++) {
+    const tank = createUnit(w, new Rng(100 + i), 0, 'tank', port.quay.x, port.quay.y, 0);
+    w.units.push(tank);
+    assert.ok(embarkTank(w, tank, ship));
+  }
+  const extra = createUnit(w, new Rng(120), 0, 'tank', port.quay.x, port.quay.y, 0);
+  w.units.push(extra);
+  assert.equal(embarkTank(w, extra, ship), false);
+  assert.equal(tanksAboard(w, ship.id).length, cap);
+});
+
+run('friendly runway parking repairs and grants takeoff boost', () => {
+  const w = createWorld(42, 'patrol');
+  const field = w.territories.find((t) => t.kind === 'airbase' && t.hasRunway)!;
+  w.ownership[field.id] = 0;
+  const jet = createUnit(w, new Rng(201), 0, 'fighter', field.depot.x, field.depot.y, field.axis);
+  jet.fuel = 10;
+  jet.ammo = 3;
+  jet.hp = 18;
+  w.units.push(jet);
+  parkJetOnRunway(w, jet, field);
+  assert.equal(jet.runwayId, field.id);
+  assert.ok(jet.fuel >= MAX_FUEL - 0.01);
+  assert.ok(jet.ammo >= jet.maxAmmo - 0.01);
+  assert.ok(jet.hp >= jet.maxHp - 0.01);
+  takeoffJet(w, jet);
+  assert.equal(jet.runwayId, -1);
+  assert.ok(jet.takeoffBoost > 0);
+});
+
+run('neutral runways refuse parking and give no pad benefits', () => {
+  const w = createWorld(42, 'patrol');
+  const field = w.territories.find((t) => t.hasRunway && t.kind === 'airbase')!;
+  w.ownership[field.id] = NEUTRAL_OWNER;
+  const jet = createUnit(w, new Rng(202), 0, 'fighter', field.depot.x, field.depot.y, field.axis);
+  jet.fuel = 8;
+  w.controlId = jet.id;
+  w.units.push(jet);
+  assert.equal(beginRunwayLanding(w, jet, field), false);
+  assert.equal(jet.landingProgress, 0);
+  assert.match(w.message, /cold|claims the island/i);
+  for (let i = 0; i < 60; i++) tickSupply(w);
+  assert.ok(jet.fuel < 20, 'neutral strip must not refuel');
+});
+
+run('enemy runways refuse parking while island AA can still engage', () => {
+  const w = createWorld(42, 'patrol');
+  const field = w.territories.find((t) => t.hasRunway && t.kind === 'airbase')!;
+  w.ownership[field.id] = 1;
+  const jet = createUnit(w, new Rng(203), 0, 'fighter', field.depot.x, field.depot.y, field.axis);
+  w.controlId = jet.id;
+  w.units.push(jet);
+  assert.equal(beginRunwayLanding(w, jet, field), false);
+  assert.match(w.message, /Enemy runways/i);
+  parkJetOnRunway(w, jet, field);
+  assert.equal(jet.runwayId, -1, 'enemy strip must not park the jet');
+});
+
+run('runway capacity is limited and capture ejects foreign jets', () => {
+  const w = createWorld(42, 'patrol');
+  const field = w.territories.find((t) => t.kind === 'land' && t.hasRunway)!;
+  w.ownership[field.id] = 0;
+  const cap = runwayCap(field);
+  for (let i = 0; i < cap; i++) {
+    const jet = createUnit(w, new Rng(210 + i), 0, 'fighter', field.depot.x, field.depot.y, 0);
+    w.units.push(jet);
+    parkJetOnRunway(w, jet, field);
+    assert.equal(jet.runwayId, field.id);
+  }
+  assert.equal(parkedJetsOnRunway(w, field.id).length, cap);
+  const extra = createUnit(w, new Rng(230), 0, 'fighter', field.depot.x, field.depot.y, 0);
+  w.units.push(extra);
+  parkJetOnRunway(w, extra, field);
+  assert.equal(extra.runwayId, -1);
+  // Flip ownership — parked friendlies are now intruders and must scramble.
+  w.ownership[field.id] = 1;
+  tickEmbark(w, new Rng(231));
+  assert.equal(parkedJetsOnRunway(w, field.id).length, 0);
+});
+
+run('theater marks airbases, ports, and large lands with runways', () => {
+  const w = createWorld(42, 'patrol');
+  assert.ok(w.territories.some((t) => t.kind === 'airbase' && t.hasRunway));
+  assert.ok(w.territories.some((t) => t.kind === 'port' && t.hasRunway));
+  assert.ok(w.territories.some((t) => t.kind === 'land' && t.hasRunway));
+  assert.ok(w.territories.some((t) => t.kind === 'land' && !t.hasRunway));
 });
 
 console.log('\nAll sim tests passed.');

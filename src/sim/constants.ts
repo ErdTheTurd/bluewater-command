@@ -15,8 +15,42 @@ export const INCOME_INTERVAL = 12; // seconds between payouts
 /** Fighter sortie fuel budget (seconds at cruise). */
 export const MAX_FUEL = 60;
 
-/** Landing-ship tank berths. */
+/** Landing-ship abstract invasion berths (spawned ashore). */
 export const AMPHIB_CARGO = 3;
+
+/** How many jets can sit parked on one carrier deck. */
+export const CARRIER_JET_CAP = 4;
+
+/** Real tanks a ship can carry when docked or beached at friendly shore. */
+export const SHIP_TANK_CAP: Record<
+  'carrier' | 'amphib' | 'cruiser' | 'destroyer' | 'frigate',
+  number
+> = {
+  carrier: 4,
+  amphib: 3,
+  cruiser: 2,
+  destroyer: 1,
+  frigate: 1,
+};
+
+/** Seconds of free afterburner speed after leaving a carrier deck. */
+export const TAKEOFF_BOOST_TIME = 5;
+
+/** Peak speed multiplier while the takeoff boost lasts. */
+export const TAKEOFF_BOOST_SPEED = 1.4;
+
+/** Deck radius for landing / hovering near a carrier. */
+export const CARRIER_DECK_RADIUS = 78;
+
+/** Enemy jets inside this ring get CIWS fire from the carrier. */
+export const CARRIER_CIWS_RADIUS = 130;
+
+/** Jets that can sit on one island runway (airbases get a bit more room). */
+export const RUNWAY_JET_CAP = 3;
+export const RUNWAY_JET_CAP_AIRBASE = 4;
+
+/** Approach / park radius around a runway depot. */
+export const RUNWAY_PAD_RADIUS = 88;
 
 /** Soft caps per faction before auto-rebuild pauses. */
 export const AIR_SOFT_CAP = 10;

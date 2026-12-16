@@ -16,7 +16,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 1 as const;
+export const PROTOCOL_VERSION = 2 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -44,6 +44,13 @@ export type UnitTuple = [
   reloadCenti: number,
   fuelCenti: number,
   flags: number, // bit0 alive, bit1 godMode, bit2 autoDrive, bit3 angel, bit4 ghost
+  cargo: number,
+  /** Carrier / ship host id while parked or embarked; 0 = free. */
+  embarkedOn: number,
+  /** Takeoff boost or landing progress centiseconds (fighters). */
+  boostCenti: number,
+  /** Island runway territory id while parked, or -1. */
+  runwayId: number,
 ];
 
 export type ProjectileTuple = [
@@ -274,6 +281,12 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
   if (u.autoDrive) flags |= 4;
   if (u.angel) flags |= 8;
   if (u.ghost) flags |= 16;
+  // Fighters: takeoff boost is offset by +10 so it never collides with 0..1 landing progress.
+  let boost = 0;
+  if (u.kind === 'fighter') {
+    if (u.takeoffBoost > 0) boost = u.takeoffBoost + 10;
+    else if (u.embarkedOn <= 0) boost = u.landingProgress;
+  }
   return [
     u.id,
     u.faction,
@@ -289,6 +302,10 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     centi(u.reload),
     centi(fuelOrSink),
     flags,
+    Math.round(u.cargo) | 0,
+    u.embarkedOn | 0,
+    centi(boost),
+    u.runwayId ?? -1,
   ];
 }
 

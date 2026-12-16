@@ -293,6 +293,7 @@ export function applyNewIsland(
     quay: { x: pos.x, y: pos.y },
     dockAngle: 0,
     axis: rot,
+    hasRunway: false,
     bbox: { x0: 0, y0: 0, x1: 0, y1: 0 },
     bornAt: world.time,
     growthCount: 0,
