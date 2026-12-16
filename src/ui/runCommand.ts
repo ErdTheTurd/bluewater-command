@@ -57,6 +57,25 @@ export function resolveSlash(
     if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /god-mode on or /god-mode off.' } };
     return { kind: 'world', cmd: { k: 'god', on }, res: { ok: true, message: on ? 'God mode is on.' : 'God mode is off.' } };
   }
+  if (cmd === 'all-god-mode' || cmd === 'all-godmode' || cmd === 'all-god') {
+    const on = parseGodModeArgs(args, flags.god);
+    if (on === null) {
+      return {
+        kind: 'notice',
+        res: { ok: false, message: 'Try /all-god-mode on or /all-god-mode off.' },
+      };
+    }
+    return {
+      kind: 'world',
+      cmd: { k: 'allGod', on },
+      res: {
+        ok: true,
+        message: on
+          ? 'God mode is on for your whole team.'
+          : 'God mode is off for your whole team.',
+      },
+    };
+  }
   if (cmd === 'angel') {
     const on = parseAngelArgs(args, flags.angel);
     if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /angel on or /angel off.' } };
@@ -65,8 +84,35 @@ export function resolveSlash(
   if (cmd === 'autodrive' || cmd === 'auto-drive') {
     const on = parseAutoDriveArgs(args, flags.autoDrive);
     if (on === null) return { kind: 'notice', res: { ok: false, message: 'Try /autodrive on or /autodrive off.' } };
-    if (on && !flags.god) return { kind: 'notice', res: { ok: false, message: 'That needs god mode first.' } };
-    return { kind: 'world', cmd: { k: 'autodrive', on }, res: { ok: true, message: on ? 'Autodrive is on.' : 'Autodrive is off.' } };
+    return {
+      kind: 'world',
+      cmd: { k: 'autodrive', on },
+      res: {
+        ok: true,
+        message: on
+          ? 'Autodrive is on. Your unit will keep going until you turn it off.'
+          : 'Autodrive is off.',
+      },
+    };
+  }
+  if (cmd === 'all-autodrive' || cmd === 'all-auto-drive') {
+    const on = parseAutoDriveArgs(args, flags.autoDrive);
+    if (on === null) {
+      return {
+        kind: 'notice',
+        res: { ok: false, message: 'Try /all-auto-drive on or /all-auto-drive off.' },
+      };
+    }
+    return {
+      kind: 'world',
+      cmd: { k: 'allAutodrive', on },
+      res: {
+        ok: true,
+        message: on
+          ? 'Autodrive is on for your whole team.'
+          : 'Autodrive is off for your whole team.',
+      },
+    };
   }
   if (cmd === 'friendly') {
     const on = parseFriendlyArgs(args, flags.friendly);
@@ -146,6 +192,16 @@ export function resolveSlash(
   }
   if (cmd === 'nuke' || cmd === 'nukeall' || cmd === 'nuke-all') {
     return { kind: 'world', cmd: { k: 'nuke' }, res: { ok: true, message: 'Nuke launched.' } };
+  }
+  if (cmd === 'all-nuke' || cmd === 'all-nukeall' || cmd === 'all-nuke-all') {
+    return {
+      kind: 'world',
+      cmd: { k: 'allNuke' },
+      res: {
+        ok: true,
+        message: 'Every ready teammate is launching a nuke.',
+      },
+    };
   }
   if (cmd === 'icbm') return { kind: 'openIcbm' };
   if (cmd === 'mines' || cmd === 'mine') {

@@ -61,6 +61,10 @@ import { damageUnit } from './powers/damage';
 import { loadCoins } from './powers/coins';
 import { loadNextChallengeIds } from './powers/challenges';
 import { applyWorldCmd } from './powers/worldCmd';
+import {
+  clearAutodriveIfNoUnits,
+  transferAutodrive,
+} from './powers/autodrive';
 import { autodriveCommand, stepPowers } from './powers/step';
 import { effectiveStats, GOD_AURA_RADIUS } from './powers/stats';
 
@@ -97,6 +101,7 @@ export function createWorld(
       treasury: 80 + rng.int(0, 40),
       alive: true,
       isPlayer: i === 0,
+      autoDrive: false,
     });
   }
 
@@ -177,6 +182,7 @@ export function createWorld(
     message:
       'The match has started. Clear the soldiers on an island, then press Shift+C to claim it.',
     messageT: 4.5,
+    comms: [],
     weather: 'calm',
     wind: {
       angle: rng.range(0, Math.PI * 2),
@@ -513,12 +519,14 @@ function driveHuman(
 ): number {
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
   let nextControl = controlId;
+  const prevControl = controlId;
   if (cmd.jumpNext) {
     nextControl = cycleControl(world, faction, nextControl, 1);
     world.events.push({ type: 'jump', x: 0, y: 0, unitId: nextControl, faction });
     const u = world.units.find((x) => x.id === nextControl);
     if (u) {
       u.controlLock = 0.15;
+      transferAutodrive(world, faction, prevControl, u);
       if (faction === world.playerFaction) {
         world.message = `You're now controlling ${u.name}.`;
         world.messageT = 2;
@@ -530,6 +538,7 @@ function driveHuman(
     const u = world.units.find((x) => x.id === nextControl);
     if (u) {
       u.controlLock = 0.15;
+      transferAutodrive(world, faction, prevControl, u);
       if (faction === world.playerFaction) {
         world.message = `You're now controlling ${u.name}.`;
         world.messageT = 2;
@@ -540,6 +549,7 @@ function driveHuman(
     if (target) {
       nextControl = target.id;
       target.controlLock = 0.15;
+      transferAutodrive(world, faction, prevControl, target);
       world.events.push({
         type: 'jump',
         x: target.x,
@@ -556,8 +566,17 @@ function driveHuman(
 
   let controlled = world.units.find((u) => u.id === nextControl && u.alive);
   if (!controlled) {
+    // Controlled unit died or vanished — keep autodrive sticky on the next hull.
     nextControl = cycleControl(world, faction, 0, 1);
     controlled = world.units.find((u) => u.id === nextControl && u.alive);
+    if (controlled) transferAutodrive(world, faction, prevControl, controlled);
+    else clearAutodriveIfNoUnits(world, faction);
+  } else {
+    // Sticky faction intent: keep the live control target driving.
+    const fac = world.factions[faction];
+    if (fac?.autoDrive && !controlled.autoDrive) {
+      transferAutodrive(world, faction, prevControl, controlled);
+    }
   }
 
   if (controlled) {

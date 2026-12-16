@@ -176,9 +176,110 @@ run('challenge progress and help list sync', () => {
   assert.ok(done.includes('gun3'));
   const cmds = HELP_COMMANDS.map((h) => h.fill);
   assert.ok(cmds.includes('/god-mode'));
+  assert.ok(cmds.includes('/all-god-mode'));
+  assert.ok(cmds.includes('/all-auto-drive'));
+  assert.ok(cmds.includes('/all-nuke'));
   assert.ok(cmds.includes('/boss'));
   assert.ok(cmds.includes('/guns'));
   assert.ok(cmds.includes('/help'));
+});
+
+run('autodrive stays on across control jumps', () => {
+  const w = createWorld(21, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId)!;
+  const other = w.units.find(
+    (u) => u.alive && u.faction === me.faction && u.id !== me.id && u.kind !== 'soldier',
+  );
+  assert.ok(other, 'need a second friendly unit');
+  const rng = new Rng(3);
+  applyWorldCmd(w, me.id, { k: 'autodrive', on: true }, rng);
+  assert.equal(me.autoDrive, true);
+  assert.equal(me.godMode, true);
+  assert.equal(w.factions[me.faction]!.autoDrive, true);
+
+  const jump = emptyCommand(me.id);
+  jump.jumpId = other!.id;
+  for (let i = 0; i < 30; i++) stepWorld(w, i === 0 ? jump : emptyCommand(w.controlId));
+  assert.equal(w.controlId, other!.id);
+  const now = w.units.find((u) => u.id === w.controlId)!;
+  assert.equal(now.autoDrive, true, 'autodrive should transfer on jump');
+  assert.equal(now.godMode, true);
+  assert.equal(w.factions[me.faction]!.autoDrive, true);
+
+  // Keep driving for a while — sticky intent must not time out.
+  for (let i = 0; i < 120; i++) stepWorld(w, emptyCommand(w.controlId));
+  const still = w.units.find((u) => u.id === w.controlId)!;
+  assert.equal(still.autoDrive, true);
+  assert.equal(w.factions[me.faction]!.autoDrive, true);
+});
+
+run('all-god-mode and all-auto-drive hit teammates only', () => {
+  const w = createWorld(33, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId)!;
+  const rng = new Rng(4);
+  applyWorldCmd(w, me.id, { k: 'allGod', on: true }, rng);
+  for (const u of w.units) {
+    if (!u.alive || u.kind === 'soldier') continue;
+    if (u.faction === me.faction) assert.equal(u.godMode, true, u.name);
+    else assert.equal(u.godMode, false, `enemy ${u.name} must stay mortal`);
+  }
+  applyWorldCmd(w, me.id, { k: 'allAutodrive', on: true }, rng);
+  for (const u of w.units) {
+    if (!u.alive || u.kind === 'soldier') continue;
+    if (u.faction === me.faction) {
+      assert.equal(u.autoDrive, true, u.name);
+      assert.equal(u.godMode, true, u.name);
+    } else {
+      assert.equal(u.autoDrive, false, `enemy ${u.name}`);
+      assert.equal(u.godMode, false, `enemy ${u.name}`);
+    }
+  }
+  const wire = encodeCommand({ k: 'allNuke' });
+  assert.equal(decodeCommand(wire)?.k, 'allNuke');
+  assert.equal(decodeCommand(encodeCommand({ k: 'allGod', on: true }))?.k, 'allGod');
+});
+
+run('all-nuke only spares same faction', () => {
+  const w = createWorld(44, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId)!;
+  const rng = new Rng(5);
+  const foeBefore = w.units.filter((u) => u.alive && u.faction !== me.faction).length;
+  assert.ok(foeBefore > 0);
+  applyWorldCmd(w, me.id, { k: 'allNuke' }, rng);
+  const nukes = w.projectiles.filter((p) => p.kind === 'icbm');
+  assert.ok(nukes.length > 0, 'team nukes should spawn');
+  for (const p of nukes) {
+    assert.equal(p.faction, me.faction);
+    const target = w.units.find((u) => u.id === p.targetId);
+    if (target) assert.notEqual(target.faction, me.faction);
+  }
+});
+
+run('autodrive captures a cleared island', () => {
+  const w = createWorld(55, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId && u.alive)!;
+  const land = w.territories.find(
+    (t) => t.kind === 'land' && w.ownership[t.id] !== me.faction,
+  );
+  assert.ok(land);
+  for (const u of w.units) {
+    if (u.homeTerritory === land!.id) u.alive = false;
+  }
+  w.units = w.units.filter((u) => u.alive);
+  // Park a tank on the depot and enable autodrive.
+  let tank = w.units.find((u) => u.alive && u.faction === me.faction && u.kind === 'tank');
+  if (!tank) {
+    tank = me;
+  }
+  tank.x = land!.depot.x;
+  tank.y = land!.depot.y;
+  w.controlId = tank.id;
+  const rng = new Rng(6);
+  applyWorldCmd(w, tank.id, { k: 'autodrive', on: true }, rng);
+  assert.equal(tank.autoDrive, true);
+  for (let i = 0; i < 20; i++) stepWorld(w, emptyCommand(w.controlId));
+  assert.equal(w.ownership[land!.id], me.faction, 'autodrive should claim the clear island');
+  assert.ok(w.comms.some((c) => c.faction === me.faction), 'team radio should speak');
 });
 
 run('coin persistence round-trip', () => {

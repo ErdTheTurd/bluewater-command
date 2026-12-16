@@ -80,6 +80,7 @@ export function createUnit(
     nukeReadyAt: 0,
     mineReadyAt: 0,
     swapReadyAt: 0,
+    commReadyAt: 0,
     sinceHit: 99,
     isBoss: false,
     isEscort: false,

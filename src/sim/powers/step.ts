@@ -1,6 +1,6 @@
 /** Continuous power effects: aura, mines, weather, magnet, escorts, supplies, boss, regen. */
 import { DT, MAP_H, MAP_W, UNIT_STATS } from '../constants';
-import { wrapBearing, wrapDelta } from '../wrap';
+import { wrapDelta } from '../wrap';
 import { dist } from '../math';
 import { landAt } from '../map';
 import type { Rng } from '../rng';
@@ -23,6 +23,11 @@ import {
 } from './stats';
 import { spawnBoss } from './worldCmd';
 import { damageUnit } from './damage';
+import {
+  autodriveCommand as runAutodrive,
+  pruneTeamComms,
+  stepAutodriveCapture,
+} from './autodrive';
 
 export function stepPowers(world: WorldState, rng: Rng): void {
   // Flush queued teleport events into this tick's event list
@@ -100,6 +105,8 @@ export function stepPowers(world: WorldState, rng: Rng): void {
   stepRegen(world);
   stepBossAuto(world, rng);
   stepUpgrades(world, rng);
+  stepAutodriveCapture(world, rng);
+  pruneTeamComms(world);
 }
 
 function stepGodAura(world: WorldState, rng: Rng): void {
@@ -304,48 +311,10 @@ function stepUpgrades(world: WorldState, rng: Rng): void {
   });
 }
 
-/** Autodrive: steer toward nearest supply while god is on. */
+/** Autodrive helm — conquest, team radio, then supply hunt. */
 export function autodriveCommand(
   world: WorldState,
   u: UnitState,
 ): { throttle: number; steer: number; aimX: number; aimY: number; fire: boolean } | null {
-  if (!u.autoDrive || !u.godMode || !u.alive) return null;
-  let best = world.supplies.find((s) => s.alive) ?? null;
-  let bestD = Infinity;
-  for (const s of world.supplies) {
-    if (!s.alive) continue;
-    const d = dist(u.x, u.y, s.x, s.y);
-    if (d < bestD) {
-      bestD = d;
-      best = s;
-    }
-  }
-  let tx = u.x + Math.cos(u.angle) * 200;
-  let ty = u.y + Math.sin(u.angle) * 200;
-  if (best) {
-    tx = best.x;
-    ty = best.y;
-  } else {
-    // Hunt nearest foe
-    for (const o of world.units) {
-      if (!o.alive || o.faction === u.faction || o.ghost) continue;
-      const d = dist(u.x, u.y, o.x, o.y);
-      if (d < bestD) {
-        bestD = d;
-        tx = o.x;
-        ty = o.y;
-      }
-    }
-  }
-  const want = wrapBearing(u.x, u.y, tx, ty);
-  let da = want - u.angle;
-  while (da > Math.PI) da -= Math.PI * 2;
-  while (da < -Math.PI) da += Math.PI * 2;
-  return {
-    throttle: 1,
-    steer: Math.max(-1, Math.min(1, da * 2)),
-    aimX: tx,
-    aimY: ty,
-    fire: bestD < 420,
-  };
+  return runAutodrive(world, u);
 }
