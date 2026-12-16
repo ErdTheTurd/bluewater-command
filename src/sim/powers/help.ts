@@ -13,6 +13,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'You cannot die, fire faster, get unlimited pathing missiles, and open the strike chart. Nearby foes take burn damage. Escorts and friendlies are spared.',
   },
   {
+    label: '/all-god-mode [on|off]',
+    fill: '/all-god-mode',
+    desc: 'Turns god mode on or off for every unit on your team, including human and AI teammates in your faction.',
+  },
+  {
     label: '/angel [on|off]',
     fill: '/angel',
     desc: 'Gives you a tougher hull, less damage taken, slow repair, more speed, stronger hits, and extra missiles. You can still be killed. Turns god mode off.',
@@ -20,7 +25,17 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
   {
     label: '/autodrive [on|off]',
     fill: '/autodrive',
-    desc: 'With god mode on, your unit hunts supply drops on its own.',
+    desc: 'Your unit drives itself, hunts supplies, clears and claims land, and talks on team radio. Works without god mode. Stays on across unit jumps until you turn it off.',
+  },
+  {
+    label: '/all-auto-drive [on|off]',
+    fill: '/all-auto-drive',
+    desc: 'Turns autodrive on or off for every unit on your team so the whole navy can conquer and coordinate together.',
+  },
+  {
+    label: 'Team radio',
+    fill: '',
+    desc: 'Type a message without a leading slash to talk on team radio. Autodrive teammates read it and can respond.',
   },
   {
     label: '/friendly [on|off]',
@@ -81,6 +96,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     label: '/nuke',
     fill: '/nuke',
     desc: 'Strike every enemy. You, escorts, and friendlies are spared. Also works as /nukeall.',
+  },
+  {
+    label: '/all-nuke',
+    fill: '/all-nuke',
+    desc: 'Every ready unit on your team launches its own nuke salvo at enemies. Friendlies are still spared.',
   },
   {
     label: '/icbm',

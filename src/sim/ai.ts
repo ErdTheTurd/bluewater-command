@@ -8,6 +8,7 @@ import { getSpatialHash } from './spatial';
 import type { Rng } from './rng';
 import { wrapBearing } from './wrap';
 import { isNeutralDefender } from './powers/spare';
+import { autodriveCommand } from './powers/autodrive';
 
 /** Drive a non-player unit through the shared command interface. */
 export function aiCommand(
@@ -423,6 +424,19 @@ export function tickAi(
       coast.aimY = u.y + Math.sin(u.turret) * 60;
       coast.throttle = Math.hypot(u.vx, u.vy) > 8 ? 0.15 : 0;
       applyCmd(u, coast);
+      continue;
+    }
+    // Autodrive units (including teammates from /all-auto-drive) use the same brain.
+    const auto = autodriveCommand(world, u);
+    if (auto) {
+      const cmd = emptyCommand(u.id);
+      cmd.throttle = auto.throttle;
+      cmd.steer = auto.steer;
+      cmd.aimX = auto.aimX;
+      cmd.aimY = auto.aimY;
+      cmd.fire = auto.fire;
+      applyCmd(u, cmd);
+      if (cmd.fire) tryFire(world, u, cmd.aimX, cmd.aimY);
       continue;
     }
     // Friendly AI for player's other units + rival AI

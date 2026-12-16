@@ -69,6 +69,14 @@ const RESUPPLY_LABEL: Record<UnitState['resupply'], string> = {
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => root.querySelector(sel) as T;
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function setBar(el: HTMLElement, frac: number, low: number): void {
   const f = Math.max(0, Math.min(1, frac));
   el.style.setProperty('--p', f.toFixed(3));
@@ -94,6 +102,10 @@ export function mountHud(parent: HTMLElement): HudApi {
       </div>
     </section>
     <div id="toast" class="hidden"></div>
+    <section class="panel" id="team-comms" aria-label="Team radio" aria-live="polite">
+      <div class="p-head">Team radio</div>
+      <div id="comms-rows"></div>
+    </section>
     <section class="panel" id="theater" aria-label="Score">
       <div class="p-head">Score<span class="r" id="t-clock">00:00</span></div>
       <div class="t-win">
@@ -193,6 +205,8 @@ export function mountHud(parent: HTMLElement): HudApi {
     hOwn: $(root, '#h-own'),
     hCash: $(root, '#h-cash'),
     toast: $(root, '#toast'),
+    teamComms: $(root, '#team-comms'),
+    commsRows: $(root, '#comms-rows'),
     clock: $(root, '#t-clock'),
     need: $(root, '#t-need'),
     winLabel: $(root, '#t-win-label'),
@@ -340,6 +354,22 @@ export function mountHud(parent: HTMLElement): HudApi {
       } else {
         el.toast.classList.remove('urgent');
         el.toast.classList.add('hidden');
+      }
+
+      // Team radio: only the local faction's lines, newest last.
+      if (frameN % 4 === 0) {
+        const lines = world.comms.filter((c) => c.faction === world.playerFaction).slice(-5);
+        el.teamComms.classList.toggle('empty', lines.length === 0);
+        if (lines.length) {
+          el.commsRows.innerHTML = lines
+            .map(
+              (c) =>
+                `<div class="comms-line"><span class="comms-who">${escapeHtml(c.name)}</span><span class="comms-text">${escapeHtml(c.text)}</span></div>`,
+            )
+            .join('');
+        } else {
+          el.commsRows.innerHTML = '';
+        }
       }
 
       if (frameN % 6 === 1 || rowCount === 0) {

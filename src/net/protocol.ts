@@ -43,7 +43,7 @@ export type UnitTuple = [
   maxHp: number,
   reloadCenti: number,
   fuelCenti: number,
-  flags: number, // bit0 alive
+  flags: number, // bit0 alive, bit1 godMode, bit2 autoDrive, bit3 angel, bit4 ghost
 ];
 
 export type ProjectileTuple = [
@@ -64,6 +64,8 @@ export type FactionTuple = [
   treasury: number,
   alive: number,
   isPlayer: number,
+  /** bit0 sticky autoDrive intent */
+  flags: number,
 ];
 
 /** Full join / host-handoff snapshot. Territory ownership sent once here, then deltas. */
@@ -93,6 +95,8 @@ export interface SnapshotMsg {
   landPatches?: number[][];
   materials?: number[]; // sand, rock, metal, concrete, water
   builtIslands?: number;
+  /** Recent team radio lines: [id, faction, unitId, timeCenti, name, text] */
+  comms?: Array<[number, number, number, number, string, string]>;
 }
 
 /** Periodic host broadcast — units/projectiles only. */
@@ -106,6 +110,8 @@ export interface DeltaMsg {
   removedUnits?: number[];
   removedProjectiles?: number[];
   controlId?: number;
+  /** Optional team radio sync for clients. */
+  comms?: Array<[number, number, number, number, string, string]>;
 }
 
 export type TerritoryEventKind = 'capture' | 'income' | 'spawn' | 'eliminated' | 'win';
@@ -263,6 +269,11 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
   // Tanks piggy-back sink remaining on the fuel slot so clients can fade/tilt
   // without a protocol bump (jets are the only units that use fuel).
   const fuelOrSink = u.kind === 'tank' && u.sinkTimer > 0 ? u.sinkTimer : u.fuel;
+  let flags = u.alive ? 1 : 0;
+  if (u.godMode) flags |= 2;
+  if (u.autoDrive) flags |= 4;
+  if (u.angel) flags |= 8;
+  if (u.ghost) flags |= 16;
   return [
     u.id,
     u.faction,
@@ -277,7 +288,7 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     Math.round(u.maxHp),
     centi(u.reload),
     centi(fuelOrSink),
-    u.alive ? 1 : 0,
+    flags,
   ];
 }
 
@@ -343,7 +354,13 @@ export function worldToSnapshot(world: WorldState, controlIds: number[] = []): S
     incomeCenti: centi(world.incomeTimer),
     winner: world.winner ?? -1,
     ownership: world.ownership.slice(),
-    factions: world.factions.map((f) => [f.id, Math.round(f.treasury), f.alive ? 1 : 0, f.isPlayer ? 1 : 0]),
+    factions: world.factions.map((f) => [
+      f.id,
+      Math.round(f.treasury),
+      f.alive ? 1 : 0,
+      f.isPlayer ? 1 : 0,
+      f.autoDrive ? 1 : 0,
+    ]),
     units: world.units.filter((u) => u.alive).map(unitToTuple),
     projectiles: world.projectiles.map(projectileToTuple),
     controlIds: controlIds.length ? controlIds : [world.controlId],
@@ -356,6 +373,14 @@ export function worldToSnapshot(world: WorldState, controlIds: number[] = []): S
       world.materials.water,
     ],
     builtIslands: world.builtIslands,
+    comms: world.comms.slice(-8).map((c) => [
+      c.id,
+      c.faction,
+      c.unitId,
+      centi(c.time),
+      c.name.slice(0, 40),
+      c.text.slice(0, 160),
+    ]),
   };
 }
 

@@ -73,6 +73,21 @@ export interface FactionState {
   treasury: number;
   alive: boolean;
   isPlayer: boolean;
+  /**
+   * Sticky autodrive intent for this navy. Survives unit jumps and rebuilds
+   * until the player turns it off or the faction has no units left.
+   */
+  autoDrive: boolean;
+}
+
+/** Short team radio line shown in the HUD comms feed. */
+export interface TeamComm {
+  id: number;
+  faction: FactionId;
+  unitId: number;
+  name: string;
+  text: string;
+  time: number;
 }
 
 export interface UnitState {
@@ -140,6 +155,8 @@ export interface UnitState {
   nukeReadyAt: number;
   mineReadyAt: number;
   swapReadyAt: number;
+  /** Next time this unit may post a team radio line. */
+  commReadyAt: number;
   /** Seconds since last hit (angel regen). */
   sinceHit: number;
   /** Boss group member. */
@@ -309,6 +326,10 @@ export type WorldCmd =
   | { k: 'ghost'; on: boolean }
   | { k: 'friendly'; on: boolean }
   | { k: 'autodrive'; on: boolean }
+  | { k: 'allGod'; on: boolean }
+  | { k: 'allAutodrive'; on: boolean }
+  | { k: 'allNuke' }
+  | { k: 'teamRadio'; text: string }
   | { k: 'speed'; v: number }
   | { k: 'size'; v: number }
   | { k: 'icbm'; targetId: number }
@@ -408,6 +429,8 @@ export interface WorldState {
   incomeTimer: number;
   message: string;
   messageT: number;
+  /** Recent team radio lines (per-faction feed; HUD filters to the local side). */
+  comms: TeamComm[];
   weather: WeatherKind;
   wind: WindState;
   whirlpools: Whirlpool[];

@@ -247,6 +247,19 @@ function main(): void {
     queueWorldCmd(u.id, { k: 'weather', kind: w });
     return { ok: true, message: 'Weather updated.' };
   };
+  cmdBar.onRadio = (text) => {
+    const u = world && getControlled(world);
+    if (!world || world.phase !== 'playing' || !u) {
+      return { ok: false, message: 'Start a match before using team radio.' };
+    }
+    const cmd = { k: 'teamRadio' as const, text };
+    if (online && lastNetStatus?.phase === 'playing') {
+      const r = online.requestWorldCmd(u.id, cmd);
+      return { ok: r.ok, message: r.message || 'Sent on team radio.' };
+    }
+    queueWorldCmd(u.id, cmd);
+    return { ok: true, message: 'Sent on team radio.' };
+  };
   cmdBar.onCommand = (cmd, args) => {
     const u = world && getControlled(world);
     const flags = {

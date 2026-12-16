@@ -78,6 +78,7 @@ function blankUnit(t: UnitTuple): UnitState {
     nukeReadyAt: 0,
     mineReadyAt: 0,
     swapReadyAt: 0,
+    commReadyAt: 0,
     sinceHit: 99,
     isBoss: false,
     isEscort: false,
@@ -103,9 +104,30 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   base.fuel = t[12] / 100;
   base.sinkTimer = kind === 'tank' && t[12] > 0 ? t[12] / 100 : 0;
   if (kind === 'tank' || kind === 'soldier') base.fuel = 0;
-  base.alive = (t[13] & 1) !== 0;
+  const flags = t[13] | 0;
+  base.alive = (flags & 1) !== 0;
+  base.godMode = (flags & 2) !== 0;
+  base.autoDrive = (flags & 4) !== 0;
+  base.angel = (flags & 8) !== 0;
+  base.ghost = (flags & 16) !== 0;
   if (base.homeTerritory === undefined) base.homeTerritory = -1;
+  if (base.commReadyAt === undefined) base.commReadyAt = 0;
   return base;
+}
+
+function applyComms(
+  world: WorldState,
+  rows: Array<[number, number, number, number, string, string]> | undefined,
+): void {
+  if (!rows) return;
+  world.comms = rows.map((r) => ({
+    id: r[0],
+    faction: r[1] as FactionId,
+    unitId: r[2],
+    time: r[3] / 100,
+    name: r[4],
+    text: r[5],
+  }));
 }
 
 function projectileFromTuple(t: ProjectileTuple): Projectile {
@@ -204,6 +226,7 @@ export function applySnapshot(world: WorldState, snap: SnapshotMsg, localFaction
     f.treasury = ft[1];
     f.alive = !!ft[2];
     f.isPlayer = !!ft[3];
+    f.autoDrive = !!ft[4];
   }
   if (snap.materials && snap.materials.length >= 5) {
     world.materials = {
@@ -228,6 +251,7 @@ export function applySnapshot(world: WorldState, snap: SnapshotMsg, localFaction
   } else if (snap.controlId) {
     world.controlId = snap.controlId;
   }
+  applyComms(world, snap.comms);
 }
 
 export function applyDelta(world: WorldState, delta: DeltaMsg): void {
@@ -252,6 +276,7 @@ export function applyDelta(world: WorldState, delta: DeltaMsg): void {
   }
   world.projectiles = [...pmap.values()];
   if (delta.controlId != null) world.controlId = delta.controlId;
+  applyComms(world, delta.comms);
 }
 
 export function parseInputCmd(tuple: CommandTuple) {

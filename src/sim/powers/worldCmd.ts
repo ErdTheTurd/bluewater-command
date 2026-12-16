@@ -37,6 +37,7 @@ import {
 import { applyCapture } from '../capture';
 import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
+import { pushTeamComm } from './autodrive';
 
 export interface CommandOutcome {
   ok: boolean;
@@ -89,6 +90,14 @@ export function encodeCommand(c: WorldCmd): string {
       return 'ff:' + (c.on ? 1 : 0);
     case 'autodrive':
       return 'ad:' + (c.on ? 1 : 0);
+    case 'allGod':
+      return 'agd:' + (c.on ? 1 : 0);
+    case 'allAutodrive':
+      return 'aad:' + (c.on ? 1 : 0);
+    case 'allNuke':
+      return 'ank';
+    case 'teamRadio':
+      return 'tr:' + c.text.slice(0, 120);
     case 'speed':
       return 'sp:' + c.v;
     case 'size':
@@ -154,6 +163,14 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
   if (head === 'gh') return { k: 'ghost', on: arg === '1' };
   if (head === 'ff') return { k: 'friendly', on: arg === '1' };
   if (head === 'ad') return { k: 'autodrive', on: arg === '1' };
+  if (head === 'agd') return { k: 'allGod', on: arg === '1' };
+  if (head === 'aad') return { k: 'allAutodrive', on: arg === '1' };
+  if (head === 'ank') return { k: 'allNuke' };
+  if (head === 'tr') {
+    const text = arg.trim().slice(0, 120);
+    if (!text) return null;
+    return { k: 'teamRadio', text };
+  }
   if (head === 'sp') {
     const v = Number(arg);
     if (!Number.isFinite(v)) return null;
@@ -579,9 +596,88 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         ok: true,
         message: 'Friendly fire stays off. Your weapons will not hurt your own side.',
       };
-    case 'autodrive':
+    case 'autodrive': {
       ship.autoDrive = cmd.on;
+      const fac = world.factions[ship.faction];
+      if (fac) {
+        if (cmd.on) fac.autoDrive = true;
+        else if (!world.units.some((u) => u.alive && u.faction === ship.faction && u.autoDrive && u.id !== ship.id)) {
+          fac.autoDrive = false;
+        }
+      }
       return { ok: true, message: cmd.on ? 'Autodrive is on.' : 'Autodrive is off.' };
+    }
+    case 'allGod': {
+      let n = 0;
+      for (const u of world.units) {
+        if (!u.alive || u.faction !== ship.faction || u.kind === 'soldier') continue;
+        u.godMode = cmd.on;
+        if (cmd.on) u.angel = false;
+        n++;
+      }
+      return {
+        ok: true,
+        message: cmd.on
+          ? n
+            ? `God mode is on for your whole team (${n} units).`
+            : 'No teammates to give god mode to.'
+          : n
+            ? `God mode is off for your whole team (${n} units).`
+            : 'No teammates to update.',
+      };
+    }
+    case 'allAutodrive': {
+      const fac = world.factions[ship.faction];
+      if (fac) fac.autoDrive = cmd.on;
+      let n = 0;
+      for (const u of world.units) {
+        if (!u.alive || u.faction !== ship.faction || u.kind === 'soldier') continue;
+        u.autoDrive = cmd.on;
+        n++;
+      }
+      return {
+        ok: true,
+        message: cmd.on
+          ? n
+            ? `Autodrive is on for your whole team (${n} units).`
+            : 'No teammates to put on autodrive.'
+          : n
+            ? `Autodrive is off for your whole team (${n} units).`
+            : 'No teammates to update.',
+      };
+    }
+    case 'teamRadio': {
+      const text = cmd.text.trim().slice(0, 120);
+      if (!text) return { ok: false, message: 'Say something on team radio.' };
+      pushTeamComm(world, ship, text);
+      return { ok: true, message: 'Sent on team radio.' };
+    }
+    case 'allNuke': {
+      // Each living controllable teammate fires its own nuke salvo at enemies.
+      let ships = 0;
+      let hits = 0;
+      for (const u of world.units) {
+        if (!u.alive || u.faction !== ship.faction || u.kind === 'soldier') continue;
+        if (u.isEscort) continue;
+        const left = Math.max(0, u.nukeReadyAt - world.time);
+        if (left > 0) continue;
+        const n = launchNukeAll(world, u);
+        if (n > 0) {
+          ships++;
+          hits += n;
+        }
+      }
+      if (!ships) {
+        return {
+          ok: false,
+          message: 'Nobody on your team could fire a nuke right now.',
+        };
+      }
+      return {
+        ok: true,
+        message: `${ships} teammate${ships === 1 ? '' : 's'} launched nukes covering ${hits} targets.`,
+      };
+    }
     case 'speed':
       ship.cmdSpeed = cmd.v;
       return { ok: true, message: 'Speed set to ' + cmd.v + 'x.' };

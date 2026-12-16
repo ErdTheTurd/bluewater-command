@@ -86,6 +86,9 @@ const CHEAT_KINDS = new Set<WorldCmd['k']>([
   'swap',
   'swapNamed',
   'autodrive',
+  'allGod',
+  'allAutodrive',
+  'allNuke',
 ]);
 
 export class MatchSession {
@@ -478,6 +481,14 @@ export class MatchSession {
       removedUnits: removedUnits.length ? removedUnits : undefined,
       removedProjectiles: removedProjectiles.length ? removedProjectiles : undefined,
       controlId: this.world.controlId,
+      comms: this.world.comms.slice(-8).map((c) => [
+        c.id,
+        c.faction,
+        c.unitId,
+        Math.round(c.time * 100),
+        c.name.slice(0, 40),
+        c.text.slice(0, 160),
+      ]),
     };
     this.transport.broadcast(delta);
     this.knownUnitIds = liveIds;
