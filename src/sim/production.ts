@@ -105,10 +105,7 @@ export function tickBuilds(world: WorldState, rng: Rng): void {
     const u = createUnit(world, rng, b.faction, b.kind, at.x, at.y, t.axis || rng.range(0, Math.PI * 2));
     // Sticky team autodrive carries onto replacement tanks and jets.
     const fac = world.factions[b.faction];
-    if (fac?.autoDrive) {
-      u.autoDrive = true;
-      u.godMode = true;
-    }
+    if (fac?.autoDrive) u.autoDrive = true;
     world.units.push(u);
     world.events.push({
       type: 'spawn',

@@ -1,5 +1,5 @@
 /**
- * Local slash-command bar. Never sent to other players. No chat.
+ * Local command bar. Slash tokens become WorldCmds; plain text is team radio.
  */
 import {
   CMD_SIZE_MAX,
@@ -69,6 +69,8 @@ export class CommandBar {
   private openState = false;
   private mode: BarMode = 'command';
   onCommand: ((cmd: string, args: string[]) => CommandResult) | null = null;
+  /** Plain text (no leading slash) goes out on team radio. */
+  onRadio: ((text: string) => CommandResult) | null = null;
   onDeposit: ((amountText: string) => CommandResult) | null = null;
   onMultiplier: ((kind: 'speed' | 'size', text: string) => CommandResult) | null = null;
   onPromptSubmit: ((mode: 'guns' | 'weather', text: string) => CommandResult) | null = null;
@@ -82,7 +84,7 @@ export class CommandBar {
     this.el.setAttribute('autocomplete', 'off');
     this.el.innerHTML = [
       '<label class="command-label" for="command-input">Command</label>',
-      '<input id="command-input" class="command-input" type="text" maxlength="48"',
+      '<input id="command-input" class="command-input" type="text" maxlength="120"',
       '  spellcheck="false" autocapitalize="off" autocomplete="off" enterkeyhint="go"',
       '  aria-label="Command" placeholder="" />',
       '<button type="submit" class="command-go">Run</button>',
@@ -163,8 +165,8 @@ export class CommandBar {
     const p = mode === 'command' ? null : PROMPTS[mode];
     this.el.classList.toggle('prompt-mode', !!p);
     this.label.textContent = p ? p.label : 'Command';
-    this.input.placeholder = p ? p.hint : '';
-    this.input.setAttribute('aria-label', p ? p.aria : 'Command');
+    this.input.placeholder = p ? p.hint : 'Slash for commands, or type to talk';
+    this.input.setAttribute('aria-label', p ? p.aria : 'Command or team radio');
     this.input.inputMode = p?.numeric ? 'decimal' : 'text';
     this.go.textContent = p ? p.go : 'Run';
     this.setError('');
@@ -204,7 +206,28 @@ export class CommandBar {
       this.onNotice?.(res.message);
       return;
     }
-    const text = raw.trim().replace(/^\/+/, '').trim();
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      this.close();
+      return;
+    }
+    // Plain text (no leading slash) is team radio, not a slash command.
+    if (!trimmed.startsWith('/')) {
+      const radio =
+        this.onRadio?.(trimmed) ?? {
+          ok: false,
+          message: 'Start a match before using team radio.',
+        };
+      if (!radio.ok) {
+        this.setError(radio.message);
+        this.input.select();
+        return;
+      }
+      this.close();
+      this.onNotice?.(radio.message);
+      return;
+    }
+    const text = trimmed.replace(/^\/+/, '').trim();
     if (!text) {
       this.close();
       return;

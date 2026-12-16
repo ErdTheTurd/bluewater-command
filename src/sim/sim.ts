@@ -571,12 +571,6 @@ function driveHuman(
     controlled = world.units.find((u) => u.id === nextControl && u.alive);
     if (controlled) transferAutodrive(world, faction, prevControl, controlled);
     else clearAutodriveIfNoUnits(world, faction);
-  } else {
-    // Sticky faction intent: keep the live control target driving.
-    const fac = world.factions[faction];
-    if (fac?.autoDrive && !controlled.autoDrive) {
-      transferAutodrive(world, faction, prevControl, controlled);
-    }
   }
 
   if (controlled) {

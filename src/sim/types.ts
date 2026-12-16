@@ -329,6 +329,7 @@ export type WorldCmd =
   | { k: 'allGod'; on: boolean }
   | { k: 'allAutodrive'; on: boolean }
   | { k: 'allNuke' }
+  | { k: 'teamRadio'; text: string }
   | { k: 'speed'; v: number }
   | { k: 'size'; v: number }
   | { k: 'icbm'; targetId: number }

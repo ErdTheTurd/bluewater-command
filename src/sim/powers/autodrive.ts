@@ -27,7 +27,7 @@ export type AutodriveHelm = {
   fire: boolean;
 };
 
-/** Copy sticky autodrive (+ god, so it stays usable) onto the newly controlled unit. */
+/** Copy sticky autodrive onto the newly controlled unit. Never touches god mode. */
 export function transferAutodrive(
   world: WorldState,
   faction: FactionId,
@@ -39,9 +39,6 @@ export function transferAutodrive(
   const sticky = !!fac?.autoDrive || !!from?.autoDrive;
   if (!sticky) return;
   to.autoDrive = true;
-  if (from?.godMode || fac?.autoDrive) to.godMode = true;
-  if (from?.godMode) from.angel = false;
-  to.angel = false;
   if (fac) fac.autoDrive = true;
 }
 
@@ -95,14 +92,21 @@ function recentComm(world: WorldState, u: UnitState): TeamComm | null {
   return null;
 }
 
-function canSpeak(u: UnitState, world: WorldState, topic?: string): boolean {
+function canSpeak(
+  u: UnitState,
+  world: WorldState,
+  topic?: string,
+  ignoreUnitId?: number,
+): boolean {
   if (world.time < u.commReadyAt) return false;
   if (!topic) return true;
-  // Suppress duplicate team chatter about the same subject.
+  // Suppress duplicate answers about the same subject, but ignore the
+  // inbound request (and our own lines, already gated by commReadyAt).
   for (let i = world.comms.length - 1; i >= 0; i--) {
     const c = world.comms[i]!;
     if (c.faction !== u.faction) continue;
     if (world.time - c.time > COMMS_COOLDOWN) break;
+    if (c.unitId === u.id || c.unitId === ignoreUnitId) continue;
     if (c.text.includes(topic)) return false;
   }
   return true;
@@ -230,77 +234,130 @@ function steerTo(
   };
 }
 
-function readHelpRequest(
-  world: WorldState,
-  u: UnitState,
-): { x: number; y: number; text: string } | null {
+type TeamOrder = {
+  x: number;
+  y: number;
+  text: string;
+  kind: 'help' | 'capture' | 'attack' | 'clear';
+  placeName?: string;
+};
+
+/** Loose match of recent team radio into a place or speaker to move toward. */
+function readTeamOrder(world: WorldState, u: UnitState): TeamOrder | null {
   const c = recentComm(world, u);
   if (!c) return null;
   const lower = c.text.toLowerCase();
-  if (
-    lower.includes('need help') ||
-    lower.includes('could use support') ||
-    lower.includes('under pressure') ||
-    lower.includes('join the attack') ||
-    lower.includes('please capture') ||
-    lower.includes('island is clear')
-  ) {
+
+  let named: { name: string; x: number; y: number } | null = null;
+  for (const t of world.territories) {
+    if (!isLandKind(t.kind)) continue;
+    if (lower.includes(t.name.toLowerCase())) {
+      const p = polyCentroid(t.poly);
+      named = { name: t.name, x: p.x, y: p.y };
+      break;
+    }
+  }
+
+  const wantsHelp =
+    /need help|help me|help us|backup|could use support|under pressure|assist|join (me|us|the attack)/.test(
+      lower,
+    );
+  const wantsCapture =
+    /please capture|capture |claim |take |go claim|go capture|island is clear/.test(lower);
+  const wantsAttack =
+    /attack |hit |push (to|on|toward|towards) |assault |clear (the |those )?soldiers|wipe (out )?/.test(
+      lower,
+    );
+
+  if (named && (wantsCapture || wantsAttack || wantsHelp)) {
+    const kind: TeamOrder['kind'] = wantsCapture
+      ? 'capture'
+      : wantsAttack
+        ? 'attack'
+        : wantsHelp
+          ? 'help'
+          : 'clear';
+    return {
+      x: named.x,
+      y: named.y,
+      text: c.text,
+      kind,
+      placeName: named.name,
+    };
+  }
+
+  if (wantsHelp || wantsCapture || wantsAttack || lower.includes('island is clear')) {
     const speaker = world.units.find((x) => x.id === c.unitId && x.alive);
-    if (speaker) return { x: speaker.x, y: speaker.y, text: c.text };
-    // Fall back to a named island mentioned in the line.
-    for (const t of world.territories) {
-      if (!isLandKind(t.kind)) continue;
-      if (c.text.includes(t.name)) {
-        const p = polyCentroid(t.poly);
-        return { x: p.x, y: p.y, text: c.text };
-      }
+    if (speaker) {
+      return {
+        x: speaker.x,
+        y: speaker.y,
+        text: c.text,
+        kind: wantsCapture ? 'capture' : wantsAttack ? 'attack' : 'help',
+        placeName: named?.name,
+      };
+    }
+    if (named) {
+      return {
+        x: named.x,
+        y: named.y,
+        text: c.text,
+        kind: wantsCapture ? 'capture' : wantsAttack ? 'attack' : 'help',
+        placeName: named.name,
+      };
     }
   }
   return null;
 }
 
 /**
- * Autodrive helm. Stays active while the unit flag is on (god preferred but
- * conquest still runs if god was transferred with sticky intent).
+ * Autodrive helm. Runs whenever the unit flag is on. God mode is optional
+ * and never granted by autodrive itself.
  */
 export function autodriveCommand(
   world: WorldState,
   u: UnitState,
 ): AutodriveHelm | null {
   if (!u.autoDrive || !u.alive) return null;
-  // God is required for the original hunt loop; sticky transfer keeps it on.
-  if (!u.godMode) return null;
 
-  const help = readHelpRequest(world, u);
+  const order = readTeamOrder(world, u);
   const conquest = findConquestTarget(world, u);
 
-  // Respond to teammates asking for help or a claim.
-  if (help && (!conquest || conquest.mode === 'expand')) {
-    const dHelp = wrapDist(u.x, u.y, help.x, help.y);
-    if (dHelp > 160) {
-      if (
-        canSpeak(u, world, 'on my way to support') &&
-        help.text.toLowerCase().includes('need help')
-      ) {
+  // Answer teammates (human or auto) asking for help, a claim, or an attack.
+  if (order && (!conquest || conquest.mode === 'expand' || order.kind !== 'help')) {
+    const dHelp = wrapDist(u.x, u.y, order.x, order.y);
+    const speakerId = recentComm(world, u)?.unitId;
+    if (
+      canSpeak(u, world, order.placeName ?? 'on my way', speakerId)
+    ) {
+      if (order.kind === 'help') {
         pushTeamComm(
           world,
           u,
-          `I am on my way to support you. Hang on a moment.`,
+          order.placeName
+            ? `I heard you. I am heading to ${order.placeName} to help.`
+            : `I am on my way to support you. Hang on a moment.`,
         );
-        spoke(u, world);
-      } else if (
-        canSpeak(u, world, 'Thanks for the heads up') &&
-        help.text.toLowerCase().includes('island is clear')
-      ) {
+      } else if (order.kind === 'capture') {
         pushTeamComm(
           world,
           u,
-          `Thanks for the heads up. I will move in and claim it if I can.`,
+          order.placeName
+            ? `Understood. I will move on ${order.placeName} and claim it if I can.`
+            : `Understood. I will move in and claim it if I can.`,
         );
-        spoke(u, world);
+      } else {
+        pushTeamComm(
+          world,
+          u,
+          order.placeName
+            ? `Copy that. I am pushing toward ${order.placeName} now.`
+            : `Copy that. I am moving to join the attack.`,
+        );
       }
-      return steerTo(u, help.x, help.y, 420);
+      spoke(u, world);
     }
+    if (dHelp > 140) return steerTo(u, order.x, order.y, 420);
   }
 
   if (conquest) {

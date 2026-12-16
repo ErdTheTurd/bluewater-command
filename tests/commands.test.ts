@@ -184,7 +184,7 @@ run('challenge progress and help list sync', () => {
   assert.ok(cmds.includes('/help'));
 });
 
-run('autodrive stays on across control jumps', () => {
+run('autodrive stays on across control jumps without granting god', () => {
   const w = createWorld(21, 'patrol');
   const me = w.units.find((u) => u.id === w.controlId)!;
   const other = w.units.find(
@@ -192,9 +192,10 @@ run('autodrive stays on across control jumps', () => {
   );
   assert.ok(other, 'need a second friendly unit');
   const rng = new Rng(3);
+  assert.equal(me.godMode, false);
   applyWorldCmd(w, me.id, { k: 'autodrive', on: true }, rng);
   assert.equal(me.autoDrive, true);
-  assert.equal(me.godMode, true);
+  assert.equal(me.godMode, false, 'autodrive must not grant god mode');
   assert.equal(w.factions[me.faction]!.autoDrive, true);
 
   const jump = emptyCommand(me.id);
@@ -203,14 +204,28 @@ run('autodrive stays on across control jumps', () => {
   assert.equal(w.controlId, other!.id);
   const now = w.units.find((u) => u.id === w.controlId)!;
   assert.equal(now.autoDrive, true, 'autodrive should transfer on jump');
-  assert.equal(now.godMode, true);
+  assert.equal(now.godMode, false, 'jump must not grant god mode');
   assert.equal(w.factions[me.faction]!.autoDrive, true);
 
   // Keep driving for a while — sticky intent must not time out.
   for (let i = 0; i < 120; i++) stepWorld(w, emptyCommand(w.controlId));
   const still = w.units.find((u) => u.id === w.controlId)!;
   assert.equal(still.autoDrive, true);
+  assert.equal(still.godMode, false);
   assert.equal(w.factions[me.faction]!.autoDrive, true);
+});
+
+run('autodrive off leaves an existing god mode alone', () => {
+  const w = createWorld(22, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId)!;
+  const rng = new Rng(8);
+  applyWorldCmd(w, me.id, { k: 'god', on: true }, rng);
+  applyWorldCmd(w, me.id, { k: 'autodrive', on: true }, rng);
+  assert.equal(me.godMode, true);
+  assert.equal(me.autoDrive, true);
+  applyWorldCmd(w, me.id, { k: 'autodrive', on: false }, rng);
+  assert.equal(me.autoDrive, false);
+  assert.equal(me.godMode, true, 'turning autodrive off must not clear god mode');
 });
 
 run('all-god-mode and all-auto-drive hit teammates only', () => {
@@ -223,12 +238,13 @@ run('all-god-mode and all-auto-drive hit teammates only', () => {
     if (u.faction === me.faction) assert.equal(u.godMode, true, u.name);
     else assert.equal(u.godMode, false, `enemy ${u.name} must stay mortal`);
   }
+  applyWorldCmd(w, me.id, { k: 'allGod', on: false }, rng);
   applyWorldCmd(w, me.id, { k: 'allAutodrive', on: true }, rng);
   for (const u of w.units) {
     if (!u.alive || u.kind === 'soldier') continue;
     if (u.faction === me.faction) {
       assert.equal(u.autoDrive, true, u.name);
-      assert.equal(u.godMode, true, u.name);
+      assert.equal(u.godMode, false, 'all-auto-drive must not grant god');
     } else {
       assert.equal(u.autoDrive, false, `enemy ${u.name}`);
       assert.equal(u.godMode, false, `enemy ${u.name}`);
@@ -237,6 +253,39 @@ run('all-god-mode and all-auto-drive hit teammates only', () => {
   const wire = encodeCommand({ k: 'allNuke' });
   assert.equal(decodeCommand(wire)?.k, 'allNuke');
   assert.equal(decodeCommand(encodeCommand({ k: 'allGod', on: true }))?.k, 'allGod');
+});
+
+run('human team radio syncs and autodrive answers', () => {
+  const w = createWorld(66, 'patrol');
+  const me = w.units.find((u) => u.id === w.controlId)!;
+  const buddy = w.units.find(
+    (u) => u.alive && u.faction === me.faction && u.id !== me.id && u.kind !== 'soldier',
+  );
+  assert.ok(buddy);
+  const land = w.territories.find(
+    (t) => t.kind === 'land' && w.ownership[t.id] !== me.faction,
+  );
+  assert.ok(land);
+  const rng = new Rng(9);
+  applyWorldCmd(w, buddy!.id, { k: 'autodrive', on: true }, rng);
+  assert.equal(buddy!.godMode, false);
+  const msg = `I need help at ${land!.name}. Please capture it if you can.`;
+  const sent = applyWorldCmd(w, me.id, { k: 'teamRadio', text: msg }, rng);
+  assert.equal(sent.ok, true);
+  assert.ok(w.comms.some((c) => c.unitId === me.id && c.text === msg));
+  const wire = encodeCommand({ k: 'teamRadio', text: msg });
+  assert.equal(decodeCommand(wire)?.k, 'teamRadio');
+
+  // Autodrive buddy should acknowledge and start moving toward the named island.
+  const x0 = buddy!.x;
+  const y0 = buddy!.y;
+  for (let i = 0; i < 90; i++) stepWorld(w, emptyCommand(w.controlId));
+  const replied = w.comms.some(
+    (c) => c.unitId === buddy!.id && /heading|Understood|pushing|move/i.test(c.text),
+  );
+  assert.ok(replied, 'autodrive should answer the human radio call');
+  const moved = Math.hypot(buddy!.x - x0, buddy!.y - y0) > 5 || buddy!.autoDrive;
+  assert.ok(moved, 'autodrive unit should keep acting after the radio call');
 });
 
 run('all-nuke only spares same faction', () => {

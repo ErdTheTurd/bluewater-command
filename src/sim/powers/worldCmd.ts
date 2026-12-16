@@ -37,6 +37,7 @@ import {
 import { applyCapture } from '../capture';
 import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
+import { pushTeamComm } from './autodrive';
 
 export interface CommandOutcome {
   ok: boolean;
@@ -95,6 +96,8 @@ export function encodeCommand(c: WorldCmd): string {
       return 'aad:' + (c.on ? 1 : 0);
     case 'allNuke':
       return 'ank';
+    case 'teamRadio':
+      return 'tr:' + c.text.slice(0, 120);
     case 'speed':
       return 'sp:' + c.v;
     case 'size':
@@ -163,6 +166,11 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
   if (head === 'agd') return { k: 'allGod', on: arg === '1' };
   if (head === 'aad') return { k: 'allAutodrive', on: arg === '1' };
   if (head === 'ank') return { k: 'allNuke' };
+  if (head === 'tr') {
+    const text = arg.trim().slice(0, 120);
+    if (!text) return null;
+    return { k: 'teamRadio', text };
+  }
   if (head === 'sp') {
     const v = Number(arg);
     if (!Number.isFinite(v)) return null;
@@ -591,10 +599,11 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
     case 'autodrive': {
       ship.autoDrive = cmd.on;
       const fac = world.factions[ship.faction];
-      if (fac) fac.autoDrive = cmd.on;
-      if (cmd.on) {
-        ship.godMode = true;
-        ship.angel = false;
+      if (fac) {
+        if (cmd.on) fac.autoDrive = true;
+        else if (!world.units.some((u) => u.alive && u.faction === ship.faction && u.autoDrive && u.id !== ship.id)) {
+          fac.autoDrive = false;
+        }
       }
       return { ok: true, message: cmd.on ? 'Autodrive is on.' : 'Autodrive is off.' };
     }
@@ -624,10 +633,6 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
       for (const u of world.units) {
         if (!u.alive || u.faction !== ship.faction || u.kind === 'soldier') continue;
         u.autoDrive = cmd.on;
-        if (cmd.on) {
-          u.godMode = true;
-          u.angel = false;
-        }
         n++;
       }
       return {
@@ -640,6 +645,12 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
             ? `Autodrive is off for your whole team (${n} units).`
             : 'No teammates to update.',
       };
+    }
+    case 'teamRadio': {
+      const text = cmd.text.trim().slice(0, 120);
+      if (!text) return { ok: false, message: 'Say something on team radio.' };
+      pushTeamComm(world, ship, text);
+      return { ok: true, message: 'Sent on team radio.' };
     }
     case 'allNuke': {
       // Each living controllable teammate fires its own nuke salvo at enemies.
