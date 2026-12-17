@@ -38,6 +38,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Type a message without a leading slash to talk on team radio. Autodrive teammates read it and can respond.',
   },
   {
+    label: 'E · Board',
+    fill: '',
+    desc: 'Line up over a friendly carrier or island runway and press E to land, or throttle up to take off with a short speed boost. Neutral strips stay cold until someone claims the island. At a friendly pier, press E to load nearby tanks onto your ship or unload them ashore.',
+  },
+  {
     label: '/friendly [on|off]',
     fill: '/friendly',
     desc: 'Friendly fire is always off. Your side never hurts its own units.',

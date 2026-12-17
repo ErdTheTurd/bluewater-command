@@ -1,4 +1,5 @@
 import { UNIT_STATS } from '../constants';
+import { loseEmbarkedWithHost } from '../embark';
 import type { Rng } from '../rng';
 import type { Branch, UnitState, WorldState } from '../types';
 import { sparedByOwner } from './spare';
@@ -55,6 +56,7 @@ export function damageUnit(
 
   victim.alive = false;
   victim.hp = 0;
+  if (victim.branch === 'sea') loseEmbarkedWithHost(world, victim);
   const big = UNIT_STATS[victim.kind].radius / 24;
   world.effects.push({
     id: world.nextId++,

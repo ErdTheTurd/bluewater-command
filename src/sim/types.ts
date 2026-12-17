@@ -55,6 +55,8 @@ export interface TerritoryDef {
   dockAngle: number;
   /** Runway / main axis heading for airbases, radians. */
   axis: number;
+  /** True when this island has a paved strip jets can park on. */
+  hasRunway: boolean;
   bbox: { x0: number; y0: number; x1: number; y1: number };
   /**
    * World time when this coast was created or last grown (0 = original theater).
@@ -106,8 +108,33 @@ export interface UnitState {
   hp: number;
   maxHp: number;
   reload: number;
-  /** Carrier / amphib embark capacity used. */
+  /**
+   * Amphib abstract invasion berths, or live count of embarked tanks / parked jets
+   * maintained by the embark pass (carriers and freighters).
+   */
   cargo: number;
+  /**
+   * Host unit id when a jet is parked on a carrier deck or a tank is aboard a ship.
+   * 0 means free / airborne / ashore.
+   */
+  embarkedOn: number;
+  /**
+   * Territory id of the island runway this jet is parked on, or -1 when free.
+   * Mutually exclusive with embarkedOn for fighters.
+   */
+  runwayId: number;
+  /** Seconds of takeoff speed left after leaving a friendly carrier or runway. */
+  takeoffBoost: number;
+  /**
+   * 0 = flying free. While lining up on a friendly deck or runway this climbs
+   * toward 1, then the jet parks. Unused for other kinds.
+   */
+  landingProgress: number;
+  /**
+   * While landingProgress > 0: positive = carrier unit id, negative = -(territoryId+1).
+   * 0 when not on approach.
+   */
+  landingPad: number;
   /** Seconds until next AI decision. */
   aiTimer: number;
   /** Current AI target unit id or territory id (encoded). */
@@ -383,6 +410,8 @@ export interface UnitCommand {
   aimY: number;
   fire: boolean;
   secondary: boolean;
+  /** Load / unload tanks, or request a carrier landing / takeoff. */
+  interact: boolean;
   jumpNext: boolean;
   jumpPrev: boolean;
   jumpId: number; // 0 = none

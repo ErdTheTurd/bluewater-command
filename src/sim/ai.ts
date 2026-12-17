@@ -1,9 +1,27 @@
-import { DIFFICULTIES, DT, UNIT_STATS } from './constants';
+import {
+  CARRIER_JET_CAP,
+  DIFFICULTIES,
+  DT,
+  MAX_FUEL,
+  RUNWAY_PAD_RADIUS,
+  UNIT_STATS,
+} from './constants';
 import { angleDiff, clamp, dist, normAngle, polyCentroid } from './math';
 import { isLandKind, landAt } from './map';
 import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
 import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
+import {
+  findLoadShip,
+  findUnloadShoreTarget,
+  nearFriendlyRunway,
+  parkedJetsOn,
+  parkedJetsOnRunway,
+  runwayCap,
+  shipCanUnload,
+  tanksAboard,
+  tankCapFor,
+} from './embark';
 import { getSpatialHash } from './spatial';
 import type { Rng } from './rng';
 import { wrapBearing } from './wrap';
@@ -19,6 +37,23 @@ export function aiCommand(
   const cmd = emptyCommand(u.id);
   if (u.sinkTimer > 0) {
     cmd.throttle = 0;
+    return cmd;
+  }
+  // Parked jet: finish pad work, then launch.
+  if (u.kind === 'fighter' && (u.embarkedOn > 0 || u.runwayId >= 0)) {
+    const ready = u.fuel >= MAX_FUEL - 1 && u.ammo >= u.maxAmmo - 1 && u.hp >= u.maxHp - 1;
+    if (ready && rng.chance(0.35)) cmd.throttle = 1;
+    return cmd;
+  }
+  // Embarked tank: wait for a docked drop near enemy land, then unload.
+  if (u.kind === 'tank' && u.embarkedOn > 0) {
+    const ship = world.units.find((s) => s.id === u.embarkedOn && s.alive);
+    if (ship && shipCanUnload(world, ship)) {
+      const drop = findUnloadShoreTarget(world, ship, u.faction);
+      if (drop && dist(ship.x, ship.y, drop.x, drop.y) < 220 && rng.chance(0.4)) {
+        cmd.interact = true;
+      }
+    }
     return cmd;
   }
   // Garrison infantry — including neutral island defenders — hold and shoot.
@@ -95,6 +130,46 @@ export function aiCommand(
   // Fighter bingo fuel → return to field or carrier
   if (u.kind === 'fighter' && u.fuel < 14) {
     u.aiMode = 'return';
+  }
+
+  // Request a pad landing once close and slow over a friendly carrier or runway.
+  if (u.kind === 'fighter' && u.aiMode === 'return' && u.landingProgress <= 0) {
+    const strip = nearFriendlyRunway(world, u, RUNWAY_PAD_RADIUS);
+    if (strip && parkedJetsOnRunway(world, strip.id).length < runwayCap(strip)) {
+      const sp = Math.hypot(u.vx, u.vy);
+      if (sp < 140 && rng.chance(0.55)) cmd.interact = true;
+    }
+    const deck = nearFriendlyCarrier(world, u, 90);
+    if (deck && parkedJetsOn(world, deck.id).length < CARRIER_JET_CAP) {
+      const sp = Math.hypot(u.vx, u.vy);
+      if (sp < 140 && rng.chance(0.55)) cmd.interact = true;
+    }
+  }
+
+  // Tanks board a docked friendly ship when headed for another island.
+  if (u.kind === 'tank' && u.embarkedOn <= 0 && (u.aiMode === 'capture' || u.aiMode === 'patrol')) {
+    const ship = findLoadShip(world, u);
+    if (ship && dist(u.x, u.y, ship.x, ship.y) < 80 && rng.chance(0.45)) {
+      cmd.interact = true;
+    } else if (ship && dist(u.x, u.y, ship.x, ship.y) < 360) {
+      // Steer toward the ramp.
+      const desired = wrapBearing(u.x, u.y, ship.x, ship.y);
+      cmd.steer = clamp(angleDiff(u.angle, desired) * 1.8, -1, 1);
+      cmd.throttle = 0.7;
+    }
+  }
+
+  // Transports with armor aboard sail toward enemy shores and unload.
+  if (u.branch === 'sea' && tanksAboard(world, u.id).length > 0) {
+    const drop = findUnloadShoreTarget(world, u, u.faction);
+    if (drop) {
+      const desired = wrapBearing(u.x, u.y, drop.x, drop.y);
+      cmd.steer = clamp(angleDiff(u.angle, desired) * 1.6, -1, 1);
+      cmd.throttle = dist(u.x, u.y, drop.x, drop.y) > 140 ? 0.85 : 0.2;
+      if (shipCanUnload(world, u) && dist(u.x, u.y, drop.x, drop.y) < 200 && rng.chance(0.5)) {
+        cmd.interact = true;
+      }
+    }
   }
 
   avoidTerrain(world, u, cmd);
@@ -197,7 +272,7 @@ function pickMode(
   const enemy = nearestEnemy(world, u, 900);
 
   if (u.kind === 'fighter') {
-    if (u.fuel < 16) {
+    if (u.fuel < 16 || u.hp < u.maxHp * 0.45) {
       u.aiMode = 'return';
       const home = owned.find((t) => t.kind === 'airbase') ?? owned[0];
       u.aiTarget = home ? home.id : 0;
@@ -294,10 +369,26 @@ function pickMode(
 
   // Ships
   if (u.kind === 'carrier') {
+    // Stay near a friendly port so jets can recover and tanks can board.
     u.aiMode = 'hold';
     const port = owned.find((t) => t.kind === 'port') ?? owned[0];
     u.aiTarget = port?.id ?? 0;
     return;
+  }
+
+  // Freighters with free tank space linger at friendly piers for embark.
+  // (Amphibs already returned above when empty or invading.)
+  if (
+    (u.kind === 'cruiser' || u.kind === 'destroyer' || u.kind === 'frigate') &&
+    tanksAboard(world, u.id).length < tankCapFor(u.kind) &&
+    rng.chance(0.2)
+  ) {
+    const port = owned.find((t) => t.kind === 'port');
+    if (port) {
+      u.aiMode = 'return';
+      u.aiTarget = port.id;
+      return;
+    }
   }
 
   if (enemy && rng.chance(0.35 + aggro * 0.3)) {
@@ -362,18 +453,22 @@ function resolveTarget(
     }
   }
   if (u.aiMode === 'return') {
-    // Prefer airbase, then carrier deck, then any port.
+    // Prefer runway / airbase, then carrier deck, then any port.
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
     for (const t of world.territories) {
       if (world.ownership[t.id] !== u.faction) continue;
-      const wantAir = u.kind === 'fighter' && t.kind === 'airbase';
+      const wantAir =
+        u.kind === 'fighter' && (t.kind === 'airbase' || t.hasRunway);
       const wantPort = u.kind !== 'fighter' && t.kind === 'port';
       if (!wantAir && !wantPort) continue;
       const p = wantAir ? t.depot : t.dock;
       const d = dist(u.x, u.y, p.x, p.y);
-      if (d < bestD) {
-        bestD = d;
+      // Prefer true airbases slightly over short strips.
+      const bias = u.kind === 'fighter' && t.kind === 'airbase' ? 0.85 : 1;
+      const score = d * bias;
+      if (score < bestD) {
+        bestD = score;
         best = p;
       }
     }

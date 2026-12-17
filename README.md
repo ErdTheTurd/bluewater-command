@@ -13,6 +13,7 @@ npm run dev
 
 - **WASD** helm · **Mouse** aim · **Click / Space** fire
 - **Tab** / **Shift+Tab** next friendly unit
+- **E** land on a friendly carrier or island runway, or load tanks onto a docked ship (same key to take off or unload)
 - **J** jump to a random jet you own
 - **1-9** jump to group · **Ctrl/Cmd+1-9** bind current unit
 - **/** or **Enter** local command bar · **Shift** boost (jets) · **M** map · **Esc** pause

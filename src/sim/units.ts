@@ -2,6 +2,7 @@ import {
   AMPHIB_CARGO,
   DT,
   MAX_FUEL,
+  TAKEOFF_BOOST_SPEED,
   TANK_SINK_TIME,
   UNIT_NAMES,
   UNIT_STATS,
@@ -16,6 +17,7 @@ import { constrainSoldier } from './garrison';
 import { fireEscortVolley } from './powers/escorts';
 import { isNeutralDefender, sparedByOwner } from './powers/spare';
 import { effectiveStats } from './powers/stats';
+import { nearCarrier } from './embark';
 
 /** Scratch lists reused across terrain / spatial queries (sim is single-threaded). */
 const landScratch: TerritoryDef[] = [];
@@ -51,7 +53,12 @@ export function createUnit(
     hp: maxHp,
     maxHp,
     reload: 0,
-    cargo: kind === 'amphib' ? AMPHIB_CARGO : kind === 'carrier' ? 2 : 0,
+    cargo: kind === 'amphib' ? AMPHIB_CARGO : 0,
+    embarkedOn: 0,
+    runwayId: -1,
+    takeoffBoost: 0,
+    landingProgress: 0,
+    landingPad: 0,
     aiTimer: rng.range(0.2, 1.2),
     aiTarget: 0,
     aiMode: kind === 'soldier' ? 'hold' : 'patrol',
@@ -95,6 +102,7 @@ export function createUnit(
 function applyTerrainConstraints(world: WorldState, u: UnitState): void {
   if (u.ghost) return;
   if (u.branch === 'air') return;
+  if (u.embarkedOn > 0) return;
   if (u.sinkTimer > 0) return;
 
   if (u.branch === 'sea') {
@@ -223,6 +231,17 @@ export function beginTankSinkFx(world: WorldState, u: UnitState): void {
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
   if (!u.alive) return;
   if (u.invuln > 0) u.invuln = Math.max(0, u.invuln - DT);
+  // Parked jets and embarked tanks ride their host; embark tick owns pose.
+  if (u.embarkedOn > 0 || u.runwayId >= 0) {
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    if (u.controlLock > 0) u.controlLock = Math.max(0, u.controlLock - DT);
+    return;
+  }
+  // Soft landing approach is steered by tickEmbark.
+  if (u.kind === 'fighter' && u.landingProgress > 0) {
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    return;
+  }
   // Sinking tanks ignore helm — tickTankSink owns their motion.
   if (u.sinkTimer > 0) {
     if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
@@ -272,17 +291,21 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
   } else if (u.branch === 'air') {
     const dry = u.fuel <= 0;
     const throttle = clamp(cmd.throttle, dry ? 0.15 : 0.2, dry ? 0.42 : 1);
-    const afterburner = !dry && cmd.secondary ? 1.35 : 1;
+    const boostMul =
+      u.takeoffBoost > 0 ? 1 + (TAKEOFF_BOOST_SPEED - 1) * clamp(u.takeoffBoost / 2.5, 0, 1) : 1;
+    const afterburner = !dry && (cmd.secondary || u.takeoffBoost > 0) ? 1.35 : 1;
     const steer = clamp(cmd.steer, -1, 1);
     // Bank: turn rate rises with afterburner
     u.angle = normAngle(u.angle + steer * stats.turnRate * (afterburner > 1 ? 1.25 : 1) * DT);
-    const targetSp = stats.maxSpeed * throttle * afterburner;
+    const targetSp = stats.maxSpeed * throttle * afterburner * boostMul;
     const cur = Math.hypot(u.vx, u.vy);
     const next = cur + (targetSp - cur) * (1 - Math.pow(UNIT_STATS[u.kind].drag, 60 * DT));
     u.vx = Math.cos(u.angle) * next;
     u.vy = Math.sin(u.angle) * next;
     if (!u.godMode) {
-      u.fuel = Math.max(0, u.fuel - DT * (afterburner > 1 ? 2.2 : 1));
+      // Takeoff boost burns no extra fuel for the first couple of seconds.
+      const burn = afterburner > 1 && u.takeoffBoost <= 0 ? 2.2 : u.takeoffBoost > 0 ? 0.55 : 1;
+      u.fuel = Math.max(0, u.fuel - DT * burn);
     }
     if (dry) {
       u.bingoTimer += DT;
@@ -328,7 +351,17 @@ export function tryFire(
   aimX: number,
   aimY: number,
 ): boolean {
-  if (!u.alive || u.reload > 0 || u.ammo < 1 || u.freezeTimer > 0 || u.sinkTimer > 0) return false;
+  if (
+    !u.alive ||
+    u.reload > 0 ||
+    u.ammo < 1 ||
+    u.freezeTimer > 0 ||
+    u.sinkTimer > 0 ||
+    u.embarkedOn > 0 ||
+    u.runwayId >= 0 ||
+    u.landingProgress > 0
+  )
+    return false;
   const stats = effectiveStats(u, world.shopHoming, world.shopPathing);
   const ang =
     u.branch === 'land'
@@ -578,13 +611,21 @@ export function separateUnits(world: WorldState): void {
   // Pair keys as a*N+b — ids stay well below 1e5 in a match.
   const seen = new Set<number>();
   for (const a of world.units) {
-    if (!a.alive || a.ghost || a.sinkTimer > 0) continue;
+    if (!a.alive || a.ghost || a.sinkTimer > 0 || a.embarkedOn > 0 || a.runwayId >= 0) continue;
     // Skip soldier↔soldier separation — garrisons cluster on pads by design.
     if (a.kind === 'soldier') continue;
     const ra = UNIT_STATS[a.kind].radius * (a.cmdSize || 1);
     hash.queryRadius(a.x, a.y, ra * 3 + 40, unitScratch);
     for (const b of unitScratch) {
-      if (b.id <= a.id || b.ghost || b.sinkTimer > 0 || b.branch !== a.branch) continue;
+      if (
+        b.id <= a.id ||
+        b.ghost ||
+        b.sinkTimer > 0 ||
+        b.embarkedOn > 0 ||
+        b.runwayId >= 0 ||
+        b.branch !== a.branch
+      )
+        continue;
       if (b.kind === 'soldier') continue;
       const pair = a.id * 100000 + b.id;
       if (seen.has(pair)) continue;
@@ -630,17 +671,7 @@ export function nearFriendlyCarrier(
   u: UnitState,
   radius = 95,
 ): UnitState | null {
-  let best: UnitState | null = null;
-  let bestD = radius;
-  for (const o of world.units) {
-    if (!o.alive || o.kind !== 'carrier' || o.faction !== u.faction) continue;
-    const d = dist(u.x, u.y, o.x, o.y);
-    if (d < bestD) {
-      bestD = d;
-      best = o;
-    }
-  }
-  return best;
+  return nearCarrier(world, u, radius, true);
 }
 
 /**
@@ -656,7 +687,16 @@ export function tickSupply(world: WorldState): void {
     let state: UnitState['resupply'] = 'none';
 
     if (u.kind === 'fighter') {
-      const onField = friendly && home !== null && home.kind === 'airbase';
+      // Parked jets are serviced in tickEmbark; hovering over a friendly pad still tops off.
+      if (u.embarkedOn > 0 || u.runwayId >= 0) {
+        u.resupply =
+          u.hp < u.maxHp ? 'repairing' : u.fuel < MAX_FUEL ? 'refueling' : u.ammo < u.maxAmmo ? 'rearming' : 'refueling';
+        continue;
+      }
+      const onField =
+        friendly &&
+        home !== null &&
+        (home.kind === 'airbase' || home.hasRunway);
       const onDeck = nearFriendlyCarrier(world, u) !== null;
       const pad = onField || onDeck;
       if (pad) {
@@ -677,6 +717,10 @@ export function tickSupply(world: WorldState): void {
         u.ammo = Math.min(u.maxAmmo, u.ammo + stats.ammoRegen * DT);
       }
     } else if (u.branch === 'land') {
+      if (u.embarkedOn > 0) {
+        u.resupply = 'none';
+        continue;
+      }
       const atDepot =
         friendly &&
         home !== null &&

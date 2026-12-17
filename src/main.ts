@@ -852,6 +852,10 @@ function main(): void {
             cmd = { ...cmd, throttle: 0, steer: 0, fire: false, jumpNext: false, jumpPrev: false, jumpId: 0 };
           }
           if (hud.fireHeld && !cmdBar.isOpen()) cmd = { ...cmd, fire: true };
+          if (hud.interactPending && !cmdBar.isOpen()) {
+            cmd = { ...cmd, interact: true };
+            hud.interactPending = false;
+          }
           if (pendingJump) {
             cmd = { ...cmd, jumpNext: true };
             pendingJump = false;
