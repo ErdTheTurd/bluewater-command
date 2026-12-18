@@ -876,7 +876,10 @@ function main(): void {
       const near = me ? Math.hypot(ev.x - me.x, ev.y - me.y) : 1e9;
       if (ev.type === 'fire') {
         const u = w.units.find((x) => x.id === ev.unitId);
-        if (running) sfx.fire(u?.branch ?? 'sea');
+        if (running) {
+          if (ev.weapon === 3) sfx.seeker();
+          else sfx.fire(u?.branch ?? 'sea');
+        }
         if (u && u.id === w.controlId) addShake(cam, u.kind === 'destroyer' || u.kind === 'cruiser' ? 1.1 : 0.5);
       } else if (ev.type === 'hit') {
         if (running) sfx.hit();

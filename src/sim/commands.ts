@@ -11,6 +11,7 @@ export function emptyCommand(unitId = 0): UnitCommand {
     fire: false,
     secondary: false,
     interact: false,
+    seeker: false,
     jumpNext: false,
     jumpPrev: false,
     jumpId: 0,
@@ -27,6 +28,7 @@ export function clampCommand(c: UnitCommand): UnitCommand {
     fire: !!c.fire,
     secondary: !!c.secondary,
     interact: !!c.interact,
+    seeker: !!c.seeker,
     jumpNext: !!c.jumpNext,
     jumpPrev: !!c.jumpPrev,
     jumpId: c.jumpId | 0,
@@ -35,7 +37,7 @@ export function clampCommand(c: UnitCommand): UnitCommand {
 
 /**
  * Compact wire form: [unitId, throttle*100, steer*100, aimX*10, aimY*10, flags, jumpId]
- * flags: bit0 fire, bit1 secondary, bit2 jumpNext, bit3 jumpPrev, bit4 interact
+ * flags: bit0 fire, bit1 secondary, bit2 jumpNext, bit3 jumpPrev, bit4 interact, bit5 seeker
  */
 export type CommandTuple = [
   unitId: number,
@@ -54,6 +56,7 @@ export function commandToTuple(c: UnitCommand): CommandTuple {
   if (c.jumpNext) flags |= 4;
   if (c.jumpPrev) flags |= 8;
   if (c.interact) flags |= 16;
+  if (c.seeker) flags |= 32;
   return [
     c.unitId | 0,
     Math.round(c.throttle * 100),
@@ -78,6 +81,7 @@ export function commandFromTuple(t: CommandTuple): UnitCommand {
     jumpNext: (flags & 4) !== 0,
     jumpPrev: (flags & 8) !== 0,
     interact: (flags & 16) !== 0,
+    seeker: (flags & 32) !== 0,
     jumpId: t[6] | 0,
   };
 }

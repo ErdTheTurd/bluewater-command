@@ -146,6 +146,13 @@ export function effectiveStats(u: UnitState, shopHoming = 0, shopPathing = false
     homingRange = Math.max(homingRange, ANGEL.homingRange);
   }
 
+  // Jet service upgrades earned by landing and taking off again.
+  if (u.kind === 'fighter' && u.vetSpeed > 0) {
+    maxSpeed *= 1 + u.vetSpeed;
+    accel *= 1 + u.vetSpeed;
+  }
+  if (u.kind === 'fighter' && u.vetTurn > 0) turnRate *= 1 + u.vetTurn;
+
   accel *= speedMul;
   maxSpeed *= speedMul;
   const kb = killBonusKills(u);

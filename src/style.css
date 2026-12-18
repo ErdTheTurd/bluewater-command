@@ -239,6 +239,32 @@ button {
 .u-pad.hidden {
   display: none;
 }
+.u-vet {
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted, #9fb3a8);
+  opacity: 0.85;
+}
+.u-vet.hidden {
+  display: none;
+}
+.u-seek {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted, #9fb3a8);
+  opacity: 0.9;
+}
+.u-seek.locked {
+  color: #e8a24a;
+  opacity: 1;
+}
+.u-seek.hidden {
+  display: none;
+}
 .u-read {
   display: flex;
   gap: 14px;
@@ -597,6 +623,25 @@ button {
 }
 
 #capture-prompt.hidden {
+  display: none;
+}
+#dock-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  max-width: min(460px, 86vw);
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: rgba(12, 18, 24, 0.72);
+  border: 1px solid rgba(238, 248, 244, 0.14);
+  color: rgba(236, 244, 240, 0.92);
+  font: 500 14px/1.35 "Barlow", system-ui, sans-serif;
+  letter-spacing: 0.01em;
+  text-align: center;
+  pointer-events: none;
+}
+#dock-prompt.hidden {
   display: none;
 }
 

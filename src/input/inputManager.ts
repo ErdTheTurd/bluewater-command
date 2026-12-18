@@ -41,6 +41,7 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   let jetJump = false;
   let capturePressed = false;
   let interactPressed = false;
+  let seekerPressed = false;
 
   let stickId = -1;
   let stickOrigin = { x: 0, y: 0 };
@@ -88,6 +89,10 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     if (e.code === 'KeyE' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingTarget(e.target)) {
       e.preventDefault();
       interactPressed = true;
+    }
+    if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingTarget(e.target)) {
+      e.preventDefault();
+      seekerPressed = true;
     }
     const slot = digitSlot(e.code);
     if (slot) {
@@ -219,6 +224,8 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
       cmd.secondary = secondaryHeld || keys.has('ShiftLeft') || keys.has('ShiftRight');
       cmd.interact = interactPressed;
       interactPressed = false;
+      cmd.seeker = seekerPressed;
+      seekerPressed = false;
       cmd.jumpNext = jumpNext;
       cmd.jumpPrev = jumpPrev;
       jumpNext = false;

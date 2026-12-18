@@ -55,6 +55,22 @@ function blankUnit(t: UnitTuple): UnitState {
     runwayId: t[17] ?? -1,
     takeoffBoost: 0,
     landingProgress: 0,
+    sortieTime: 0,
+    throttleHold: 0,
+    shipDock: 0,
+    boardBlock: 0,
+    seekers: 0,
+    maxSeekers: 0,
+    seekerReload: 0,
+    dockAnchorX: 0,
+    dockAnchorY: 0,
+    dockAnchorSet: false,
+    vetLevel: 0,
+    vetSpeed: 0,
+    vetTurn: 0,
+    vetHull: 0,
+    vetAmmo: 0,
+    vetFuel: 0,
     landingPad: 0,
     aiTimer: 0,
     aiTarget: 0,
@@ -119,6 +135,13 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   base.cargo = t[14] ?? 0;
   base.embarkedOn = t[15] ?? 0;
   base.runwayId = t[17] ?? -1;
+  base.vetLevel = kind === 'fighter' ? t[19] ?? 0 : 0;
+  base.vetFuel = kind === 'fighter' ? (t[20] ?? 0) / 100 : 0;
+  base.shipDock = base.branch === 'sea' ? t[21] ?? 0 : 0;
+  if (kind === 'fighter') {
+    base.seekers = t[22] ?? 0;
+    base.maxSeekers = Math.max(base.maxSeekers || 0, base.seekers);
+  }
   if (base.landingPad === undefined) base.landingPad = 0;
   const boost = (t[16] ?? 0) / 100;
   if (kind === 'fighter') {

@@ -10,6 +10,7 @@ export interface Sfx {
   capture(): void;
   jump(): void;
   splash(): void;
+  seeker(): void;
 }
 
 export function createSfx(): Sfx {
@@ -95,6 +96,12 @@ export function createSfx(): Sfx {
     },
     jump() {
       beep(520, 0.05, 'sine', 0.02, 780);
+    },
+    seeker() {
+      // Launch thump, then a rising hiss as the motor lights.
+      noiseBurst(0.22, 0.05);
+      beep(240, 0.28, 'sawtooth', 0.022, 920);
+      beep(1500, 0.05, 'square', 0.012, 1900);
     },
     splash() {
       noiseBurst(0.12, 0.025);

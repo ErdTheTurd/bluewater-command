@@ -1,6 +1,9 @@
-import { CARRIER_JET_CAP, MAX_FUEL, UNIT_STATS } from '../sim/constants';
+import { CARRIER_JET_CAP, SHIP_FUEL_MAX, UNIT_STATS } from '../sim/constants';
 import type { ControlGroups } from '../sim/controlGroups';
-import { tankCapFor } from '../sim/embark';
+import { tankCapFor, tanksAboard } from '../sim/embark';
+import { dockTargetFor, isDocked } from '../sim/shipfuel';
+import { findSeekerLock, seekerCapacity, seekersOnly } from '../sim/seekers';
+import { jetFuelCap } from '../sim/veterancy';
 import { getControlled, summarizeFactions } from '../sim/sim';
 import { KILL_DAMAGE_PER, KILL_SPEED_PER, killBonusKills } from '../sim/powers/stats';
 import type { UnitState, WorldState } from '../sim/types';
@@ -9,6 +12,13 @@ import type { Rect } from '../render/strategic';
 import { drawMinimap, sizeMinimap } from './minimap';
 
 function cargoLabel(unit: UnitState, world: WorldState): string {
+  if (unit.branch === 'sea' && isDocked(unit)) {
+    const where =
+      unit.shipDock > 0
+        ? world.territories[unit.shipDock - 1]?.name ?? 'the dock'
+        : world.units.find((h) => h.id === -unit.shipDock)?.name ?? 'a carrier';
+    return `Docked at <b>${where}</b> · Tanks <b>${tanksAboard(world, unit.id).length}/${tankCapFor(unit.kind)}</b>`;
+  }
   if (unit.kind === 'fighter' && unit.embarkedOn > 0) {
     return 'Parked on deck';
   }
@@ -124,6 +134,8 @@ export function mountHud(parent: HTMLElement): HudApi {
         <div class="stat"><label>Ammo</label><div class="bar ammo" id="b-ammo"><i></i></div><span class="v" id="v-ammo"></span></div>
         <div class="stat" id="row-fuel"><label>Fuel</label><div class="bar fuel" id="b-fuel"><i></i></div><span class="v" id="v-fuel"></span></div>
         <div class="u-pad hidden" id="u-pad">Rearming</div>
+        <div class="u-vet hidden" id="u-vet"></div>
+        <div class="u-seek hidden" id="u-seek"></div>
         <div class="u-read"><span>Speed <b id="r-spd">0</b></span><span>Hdg <b id="r-hdg">000</b></span><span id="r-extra"></span></div>
         <div class="u-kills idle" id="u-kills"><span>Kills <b id="k-n">0</b></span><span class="kb" id="k-bonus"></span></div>
         <div class="u-hold"><span>Held <b id="h-own">0/0</b></span><span>Supply <b id="h-cash">0</b></span></div>
@@ -172,6 +184,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>Mouse</kbd>Aim</span>
       <span><kbd>/</kbd>Cmd</span>
       <span><kbd>E</kbd>Board</span>
+      <span><kbd>F</kbd>Heat seeker</span>
       <span><kbd>J</kbd>Jet</span>
       <span><kbd>Shift</kbd><kbd>C</kbd>Claim</span>
       <span><kbd>/</kbd><kbd>spawn</kbd>Spawn map</span>
@@ -180,6 +193,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>Esc</kbd>Pause</span>
     </div>
     <div id="capture-prompt" class="hidden" aria-live="polite">This island is clear. Press Shift+C to claim it.</div>
+    <div id="dock-prompt" class="hidden" aria-live="polite"></div>
     <div id="net-badge" class="hidden" aria-live="polite"><span id="net-path">…</span><span id="net-rtt"></span></div>
     <button type="button" class="hud-cmd-btn" id="btn-cmd" aria-label="Command">/</button>
     <div id="touch" class="hidden">
@@ -230,6 +244,8 @@ export function mountHud(parent: HTMLElement): HudApi {
     bFuel: $(root, '#b-fuel'),
     vFuel: $(root, '#v-fuel'),
     pad: $(root, '#u-pad'),
+    vet: $(root, '#u-vet'),
+    seek: $(root, '#u-seek'),
     spd: $(root, '#r-spd'),
     hdg: $(root, '#r-hdg'),
     extra: $(root, '#r-extra'),
@@ -256,6 +272,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     miniPanel: $(root, '#mini'),
     hints: $(root, '#hints'),
     capturePrompt: $(root, '#capture-prompt'),
+    dockPrompt: $(root, '#dock-prompt'),
     groups: $(root, '#groups'),
     chips: $(root, '#power-chips'),
     chRows: $(root, '#ch-rows'),
@@ -336,9 +353,22 @@ export function mountHud(parent: HTMLElement): HudApi {
         setBar(el.bAmmo, unit.ammo / unit.maxAmmo, 0.2);
         el.vAmmo.textContent = `${Math.floor(unit.ammo)}/${unit.maxAmmo}`;
         const air = unit.branch === 'air';
-        el.rowFuel.style.display = air ? '' : 'none';
-        if (air) {
-          setBar(el.bFuel, unit.fuel / MAX_FUEL, 0.2);
+        const sea = unit.branch === 'sea';
+        el.rowFuel.style.display = air || sea ? '' : 'none';
+        if (sea) {
+          setBar(el.bFuel, unit.fuel / SHIP_FUEL_MAX, 0.2);
+          const secs = Math.ceil(unit.fuel);
+          el.vFuel.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+          if (unit.fuel < 60 && fuelAlertId !== unit.id) {
+            fuelAlertId = unit.id;
+            localAlert =
+              unit.fuel <= 0
+                ? 'You are out of fuel. Dock somewhere friendly and press E to refuel.'
+                : 'You are running low on fuel.';
+            localAlertT = 2.8;
+          }
+        } else if (air) {
+          setBar(el.bFuel, unit.fuel / jetFuelCap(unit), 0.2);
           el.vFuel.textContent = `${Math.ceil(unit.fuel)}s`;
           if (unit.fuel < 8 && fuelAlertId !== unit.id) {
             fuelAlertId = unit.id;
@@ -349,6 +379,23 @@ export function mountHud(parent: HTMLElement): HudApi {
         const padLabel = RESUPPLY_LABEL[unit.resupply];
         el.pad.textContent = padLabel;
         el.pad.classList.toggle('hidden', !padLabel);
+        const vet = unit.kind === 'fighter' ? unit.vetLevel || 0 : 0;
+        el.vet.classList.toggle('hidden', vet <= 0);
+        if (vet > 0) {
+          const txt = `Upgrade level ${vet}`;
+          if (el.vet.textContent !== txt) el.vet.textContent = txt;
+        }
+        const isJet = unit.kind === 'fighter';
+        el.seek.classList.toggle('hidden', !isJet);
+        if (isJet) {
+          const cap = seekerCapacity(unit);
+          const lock = unit.embarkedOn > 0 || unit.runwayId >= 0 ? null : findSeekerLock(world, unit);
+          const txt = `Heat seekers ${Math.floor(unit.seekers || 0)}/${cap}${seekersOnly(unit) ? ', and that is all this jet carries now' : ''}. ${
+            lock ? `Locked onto ${lock.name}.` : 'No lock yet, so point your nose at a target.'
+          } Press F to launch.`;
+          if (el.seek.textContent !== txt) el.seek.textContent = txt;
+          el.seek.classList.toggle('locked', !!lock);
+        }
         if (hullFrac > 0 && hullFrac <= 0.3 && hullAlertId !== unit.id) {
           hullAlertId = unit.id;
           localAlert =
@@ -435,6 +482,30 @@ export function mountHud(parent: HTMLElement): HudApi {
           const nm = world.territories[world.capturePromptId]?.name ?? 'this island';
           el.capturePrompt.textContent = `${nm} is clear. Press Shift+C to claim it.`;
         }
+        let dockText = '';
+        if (unit && unit.branch === 'sea') {
+          if (isDocked(unit)) {
+            dockText =
+              tanksAboard(world, unit.id).length > 0
+                ? 'You are docked. Press E to unload a tank, or throttle up to undock with your tanks aboard.'
+                : 'You are docked and being serviced. Throttle up or press E to undock.';
+          } else {
+            const target = dockTargetFor(world, unit);
+            if (target) dockText = `You are close to ${target.name}. Press E to dock and refuel.`;
+          }
+        } else if (unit && unit.kind === 'tank' && unit.embarkedOn <= 0) {
+          const ship = world.units.find(
+            (sh) =>
+              sh.alive &&
+              sh.branch === 'sea' &&
+              isDocked(sh) &&
+              sh.faction === unit.faction &&
+              Math.hypot(sh.x - unit.x, sh.y - unit.y) < 260,
+          );
+          if (ship) dockText = `Drive up to ${ship.name} at the dock to load aboard.`;
+        }
+        el.dockPrompt.classList.toggle('hidden', !dockText || world.capturePromptId >= 0);
+        if (el.dockPrompt.textContent !== dockText) el.dockPrompt.textContent = dockText;
         if (rowCount !== rows.length) {
           el.rows.innerHTML = rows
             .map(
