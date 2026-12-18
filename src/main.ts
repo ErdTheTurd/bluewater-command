@@ -338,6 +338,7 @@ function main(): void {
   function openCommand(prefill = '/'): void {
     if (help.isOpen()) help.close();
     if (shop.isOpen()) shop.close();
+    input.clearKeys();
     cmdBar.open(prefill);
   }
 
@@ -381,6 +382,7 @@ function main(): void {
     if (!getControlled(world)) return;
     spawnPrevStrategic = world.strategicView;
     world.strategicView = true;
+    input.clearKeys();
     spawnPick.open(world, reason, lostKindLabel);
     spawnReason = reason;
     spawnHoverId = -1;

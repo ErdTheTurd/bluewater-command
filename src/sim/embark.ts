@@ -17,7 +17,7 @@ import {
   UNIT_STATS,
 } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
-import { isLandKind, landAt, nearestShore } from './map';
+import { isLandKind, landAt, nearLandBBox, nearestShore } from './map';
 import type { Rng } from './rng';
 import type { FactionId, TerritoryDef, UnitCommand, UnitKind, UnitState, WorldState } from './types';
 import { wrapBearing, wrapPos } from './wrap';
@@ -42,6 +42,7 @@ export function shipCanLoad(world: WorldState, ship: UnitState): boolean {
   }
   for (const t of world.territories) {
     if (!isLandKind(t.kind) || world.ownership[t.id] !== ship.faction) continue;
+    if (!nearLandBBox(t, ship.x, ship.y, 60)) continue;
     const shore = nearestShore(t.poly, ship.x, ship.y);
     if (shore.depth < 52) return true;
   }
@@ -57,6 +58,7 @@ export function shipCanUnload(world: WorldState, ship: UnitState): boolean {
   }
   for (const t of world.territories) {
     if (!isLandKind(t.kind)) continue;
+    if (!nearLandBBox(t, ship.x, ship.y, 60)) continue;
     const shore = nearestShore(t.poly, ship.x, ship.y);
     if (shore.depth < 52) return true;
   }
@@ -841,13 +843,12 @@ export function findLoadShip(
   let bestD = 420;
   for (const s of world.units) {
     if (!isSeaTransport(s) || s.faction !== tank.faction) continue;
-    if (!shipCanLoad(world, s)) continue;
-    if (tanksAboard(world, s.id).length >= tankCapFor(s.kind)) continue;
     const d = dist(tank.x, tank.y, s.x, s.y);
-    if (d < bestD) {
-      bestD = d;
-      best = s;
-    }
+    if (d >= bestD) continue;
+    if (tanksAboard(world, s.id).length >= tankCapFor(s.kind)) continue;
+    if (!shipCanLoad(world, s)) continue;
+    bestD = d;
+    best = s;
   }
   return best;
 }

@@ -3,6 +3,7 @@ import { emptyCommand } from '../src/sim/commands';
 import {
   CARRIER_JET_CAP,
   DIFFICULTIES,
+  DIFFICULTY_ORDER,
   DT,
   MAP_H,
   MAP_W,
@@ -1272,6 +1273,23 @@ run('theater marks airbases, ports, and large lands with runways', () => {
   assert.ok(w.territories.some((t) => t.kind === 'port' && t.hasRunway));
   assert.ok(w.territories.some((t) => t.kind === 'land' && t.hasRunway));
   assert.ok(w.territories.some((t) => t.kind === 'land' && !t.hasRunway));
+});
+
+run('all seven difficulty levels spawn and preserve Normal baseline', () => {
+  assert.equal(DIFFICULTY_ORDER.length, 7);
+  for (const id of DIFFICULTY_ORDER) {
+    const d = DIFFICULTIES[id];
+    const w = createWorld(17, id);
+    assert.equal(w.factions.length, d.rivalCount + 1, id + ' faction count');
+    assert.equal(w.config.difficulty, id);
+  }
+  assert.equal(DIFFICULTIES.fleet.rivalCount, 4);
+  assert.equal(DIFFICULTIES.fleet.aiAggro, 0.85);
+  assert.equal(DIFFICULTIES.fleet.aiAimJitter, 14);
+  assert.equal(DIFFICULTIES.fleet.aiIncomeMult, 1);
+  // Multiplayer room with 4 humans on Very Easy still allocates 4 navies.
+  const mp = createWorld(17, 'calm', 4);
+  assert.equal(mp.factions.length, 4);
 });
 
 console.log('\nAll sim tests passed.');

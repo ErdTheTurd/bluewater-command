@@ -28,7 +28,7 @@ export interface MaterialStock {
   water: number;
 }
 
-export type DifficultyId = 'patrol' | 'fleet' | 'war';
+export type DifficultyId = 'calm' | 'light' | 'patrol' | 'fleet' | 'war' | 'fierce' | 'brutal';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'defeat';
 
@@ -430,7 +430,7 @@ export interface UnitCommand {
 export interface WorldConfig {
   seed: number;
   difficulty: DifficultyId;
-  rivalCount: number; // 3..5
+  rivalCount: number; // 1..5
   winShare: number; // 0..1 territory share to win
   mapWidth: number;
   mapHeight: number;

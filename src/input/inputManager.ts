@@ -6,6 +6,7 @@ import type { UnitCommand } from '../sim/types';
 export interface InputManager {
   attach(): void;
   detach(): void;
+  clearKeys(): void;
   sample(cam: Camera, viewW: number, viewH: number, unitId: number): UnitCommand;
   pointerWorld: { x: number; y: number };
   touchActive: boolean;
@@ -65,27 +66,49 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     return tag === 'INPUT' || tag === 'TEXTAREA' || t.isContentEditable;
   };
 
+  const clearKeys = () => {
+    keys.clear();
+    fireHeld = false;
+    secondaryHeld = false;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
+    if (typingTarget(e.target)) return;
+    if (
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+    // Never latch movement keys while Cmd/Ctrl/Alt is held (macOS omits keyup after Cmd+key).
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      keys.add(e.code);
+    }
     if (e.repeat) return;
-    keys.add(e.code);
     if (e.code === 'Tab') {
       e.preventDefault();
       if (e.shiftKey) jumpPrev = true;
       else jumpNext = true;
     }
-    if (e.code === 'KeyM' || e.code === 'KeyZ') strategicToggle = true;
-    if (e.code === 'Escape' || e.code === 'KeyP') pausePressed = true;
+    if ((e.code === 'KeyM' || e.code === 'KeyZ') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      strategicToggle = true;
+    }
+    if (e.code === 'Escape' || (e.code === 'KeyP' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+      pausePressed = true;
+    }
     if (e.code === 'KeyJ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       jetJump = true;
     }
     // Shift+C claims land. Also catch Shift+Ctrl/Cmd+C with preventDefault where allowed.
-    if (e.code === 'KeyC' && e.shiftKey && !typingTarget(e.target)) {
-      if (e.ctrlKey || e.metaKey) e.preventDefault();
-      else e.preventDefault();
+    if (e.code === 'KeyC' && e.shiftKey) {
+      e.preventDefault();
       capturePressed = true;
     }
-    if (e.code === 'KeyE' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingTarget(e.target)) {
+    if (e.code === 'KeyE' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       interactPressed = true;
     }
@@ -102,6 +125,11 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   };
   const onKeyUp = (e: KeyboardEvent) => {
     keys.delete(e.code);
+    if (e.code === 'MetaLeft' || e.code === 'MetaRight') keys.clear();
+  };
+  const onBlur = () => clearKeys();
+  const onVisibility = () => {
+    if (document.hidden) clearKeys();
   };
   const onMouseMove = (e: MouseEvent) => {
     const r = canvas.getBoundingClientRect();
@@ -174,9 +202,12 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     get touchActive() {
       return touchActive;
     },
+    clearKeys,
     attach() {
       window.addEventListener('keydown', onKeyDown);
       window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onBlur);
+      document.addEventListener('visibilitychange', onVisibility);
       canvas.addEventListener('mousemove', onMouseMove);
       canvas.addEventListener('mousedown', onMouseDown);
       window.addEventListener('mouseup', onMouseUp);
@@ -189,6 +220,8 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
     detach() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
       canvas.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);

@@ -79,9 +79,10 @@ export { applyWorldCmd, GOD_AURA_RADIUS };
 export function createWorld(
   seed: number,
   difficulty: DifficultyId = 'fleet',
+  minFactions = 2,
 ): WorldState {
-  const diff = DIFFICULTIES[difficulty];
-  const rivals = diff.rivalCount;
+  const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES.fleet;
+  const rivals = Math.min(FACTION_NAMES.length - 1, Math.max(diff.rivalCount, minFactions - 1));
   const config: WorldConfig = {
     seed,
     difficulty,

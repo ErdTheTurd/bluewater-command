@@ -289,7 +289,8 @@ export class MatchSession {
     window.clearInterval(this.lobbyTimer);
     this.seed = (Math.random() * 0xffffffff) >>> 0;
     this.assignFactions();
-    const world = createWorld(this.seed, this.difficulty);
+    const humanCount = [...this.seats.values()].filter((s) => !s.ai).length;
+    const world = createWorld(this.seed, this.difficulty, Math.max(2, humanCount));
     this.markHumanFactions(world);
     for (const seat of this.seats.values()) {
       const u = world.units.find((x) => x.alive && x.faction === seat.faction);
