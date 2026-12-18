@@ -5,8 +5,8 @@
 import { NEUTRAL_OWNER } from './constants';
 import { isLandKind, landAt } from './map';
 import type { Rng } from './rng';
-import type { FactionId, TerritoryDef, UnitState, WorldState } from './types';
-import { findSpawn, validSpot } from './units';
+import type { FactionId, TerritoryDef, UnitKind, UnitState, WorldState } from './types';
+import { createUnit, findSpawn, validSpot } from './units';
 import { wrapDelta, wrapDist, wrapPos } from './wrap';
 
 /** Short shield after spawning on an island your side owns. Enemy spawns get none. */
@@ -42,6 +42,44 @@ function beachSpot(world: WorldState, t: TerritoryDef): { x: number; y: number }
   return null;
 }
 
+/** Home island for a default respawn: an owned port first, then any owned land. */
+export function homeTerritoryFor(world: WorldState, faction: FactionId): number {
+  const owned = world.territories.filter((t) => isLandKind(t.kind) && world.ownership[t.id] === faction);
+  const port = owned.find((t) => t.kind === 'port') ?? owned.find((t) => t.kind === 'airbase') ?? owned[0];
+  return port ? port.id : -1;
+}
+
+/**
+ * After a loss, bring back the same kind the driver had. Reuse a spare unit of
+ * that kind if the faction has one, otherwise roll out a new one. Returns the
+ * unit the driver should end up in.
+ */
+function unitForRespawn(world: WorldState, rng: Rng, current: UnitState, want: UnitKind): UnitState {
+  if (current.kind === want) return current;
+  const spare = world.units
+    .filter(
+      (o) =>
+        o.alive &&
+        o.faction === current.faction &&
+        o.kind === want &&
+        o.id !== current.id &&
+        !o.isEscort &&
+        o.embarkedOn <= 0,
+    )
+    .sort((a, b) => a.id - b.id)[0];
+  if (spare) return spare;
+  const fresh = createUnit(world, rng, current.faction, want, current.x, current.y, current.angle);
+  const fac = world.factions[current.faction];
+  if (fac?.autoDrive) fresh.autoDrive = true;
+  world.units.push(fresh);
+  // A replacement of this kind may already be queued at a base; this respawn covers it.
+  if (want === 'fighter' || want === 'tank') {
+    const i = world.builds.findIndex((b) => b.faction === current.faction && b.kind === want);
+    if (i >= 0) world.builds.splice(i, 1);
+  }
+  return fresh;
+}
+
 export function applySpawnAt(
   world: WorldState,
   rng: Rng,
@@ -59,6 +97,15 @@ export function applySpawnAt(
   }
   if (u.kind === 'soldier') return { ok: false, message: 'You need a unit for that.' };
 
+  const fac = world.factions[u.faction];
+  const want = fac?.respawnKind ?? null;
+  if (fac) fac.respawnKind = null;
+  if (want && want !== 'soldier') {
+    const next = unitForRespawn(world, rng, u, want);
+    if (next.id !== u.id && fac) fac.respawnControlId = next.id;
+    u = next;
+  }
+
   // Leave any deck, runway or transport before moving.
   if (u.embarkedOn > 0) u.embarkedOn = 0;
   if (u.runwayId >= 0) u.runwayId = -1;
@@ -73,10 +120,7 @@ export function applySpawnAt(
     spot = findSpawn(world, rng, u.kind, t.depot.x, t.depot.y, 70);
   } else {
     spot = { x: t.depot.x, y: t.depot.y };
-    if (kind === 'own' && t.hasRunway) {
-      // Friendly airbase: arrive parked on the strip.
-      u.runwayId = t.id;
-    }
+    // Jets arrive airborne over the runway, airbase or the island itself.
   }
   const from = { x: u.x, y: u.y };
   u.x = spot.x;
@@ -129,4 +173,22 @@ export function applySpawnAt(
     ok: true,
     message: `${u.name} spawned on ${t.name}, which the enemy holds. They are already shooting at you.`,
   };
+}
+
+/** Default respawn after a loss: same kind, at a home island. */
+export function applyRespawnHome(
+  world: WorldState,
+  rng: Rng,
+  u: UnitState,
+): { ok: boolean; message: string } {
+  const fac = world.factions[u.faction];
+  if (!fac?.respawnKind) return { ok: true, message: '' };
+  const home = homeTerritoryFor(world, u.faction);
+  if (home < 0) {
+    const next = unitForRespawn(world, rng, u, fac.respawnKind);
+    fac.respawnKind = null;
+    if (next.id !== u.id) fac.respawnControlId = next.id;
+    return { ok: true, message: next.name + ' is back in the fight.' };
+  }
+  return applySpawnAt(world, rng, u, home);
 }

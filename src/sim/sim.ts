@@ -525,6 +525,13 @@ function driveHuman(
 ): number {
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
   let nextControl = controlId;
+  const fac = world.factions[faction];
+  // A respawn command earlier this tick may have put this driver in a new unit.
+  if (fac?.respawnControlId) {
+    const fresh = world.units.find((u) => u.id === fac.respawnControlId && u.alive);
+    fac.respawnControlId = 0;
+    if (fresh) nextControl = fresh.id;
+  }
   const prevControl = controlId;
   if (cmd.jumpNext) {
     nextControl = cycleControl(world, faction, nextControl, 1);
@@ -572,6 +579,8 @@ function driveHuman(
 
   let controlled = world.units.find((u) => u.id === nextControl && u.alive);
   if (!controlled) {
+    // Remember what they were driving so the respawn brings back the same kind.
+    if (fac && fac.drivenKind) fac.respawnKind = fac.drivenKind;
     // Controlled unit died or vanished — keep autodrive sticky on the next hull.
     nextControl = cycleControl(world, faction, 0, 1);
     controlled = world.units.find((u) => u.id === nextControl && u.alive);
@@ -579,6 +588,7 @@ function driveHuman(
     else clearAutodriveIfNoUnits(world, faction);
   }
 
+  if (controlled && fac && controlled.kind !== 'soldier') fac.drivenKind = controlled.kind;
   if (controlled) {
     const auto = autodriveCommand(world, controlled);
     if (auto) {

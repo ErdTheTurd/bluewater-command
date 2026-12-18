@@ -350,7 +350,7 @@ export class MatchSession {
     while (this.pendingWorldCmds.length) {
       const req = this.pendingWorldCmds.shift()!;
       if (!this.allowWorldCmd(req.peerId, req.cmd)) continue;
-      if (req.cmd.k === 'spawnAt') {
+      if (req.cmd.k === 'spawnAt' || req.cmd.k === 'respawnHome') {
         // A peer may only redeploy a unit of its own faction.
         const seat = this.seats.get(req.peerId);
         const unit = this.world?.units.find((x) => x.id === req.unitId && x.alive);
