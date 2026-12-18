@@ -2,13 +2,25 @@ import {
   AMPHIB_CARGO,
   DT,
   MAX_FUEL,
+  SHIP_CRAWL_SPEED,
+  SHIP_DRY_DRAG,
+  SHIP_FUEL_FAST_BURN,
+  SHIP_FUEL_IDLE_BURN,
+  SHIP_FUEL_MAX,
+  SHIP_FUEL_MAX_BURN,
+  SHIP_SPEED_SAFETY,
+  SHIP_SPOOL_TIME,
+  SHIP_SUBSTEP_DIST,
   TAKEOFF_BOOST_SPEED,
   TANK_SINK_TIME,
+  TICK_HZ,
   UNIT_NAMES,
   UNIT_STATS,
 } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
 import { clampToMap, landAt, landNear, nearestShore } from './map';
+import { jetFuelCap } from './veterancy';
+import { seekersOnly, tryFireSeeker } from './seekers';
 import { getSpatialHash } from './spatial';
 import { wrapBearing, wrapDelta, wrapDist, wrapPos } from './wrap';
 import type { FactionId, TerritoryDef, UnitCommand, UnitKind, UnitState, WorldState } from './types';
@@ -57,12 +69,28 @@ export function createUnit(
     embarkedOn: 0,
     runwayId: -1,
     takeoffBoost: 0,
+    sortieTime: 0,
+    vetLevel: 0,
+    vetSpeed: 0,
+    vetTurn: 0,
+    vetHull: 0,
+    vetAmmo: 0,
+    vetFuel: 0,
     landingProgress: 0,
     landingPad: 0,
     aiTimer: rng.range(0.2, 1.2),
     aiTarget: 0,
     aiMode: kind === 'soldier' ? 'hold' : 'patrol',
-    fuel: kind === 'fighter' ? MAX_FUEL : 0,
+    fuel: kind === 'fighter' ? MAX_FUEL : UNIT_STATS[kind].branch === 'sea' ? SHIP_FUEL_MAX : 0,
+    throttleHold: 0,
+    shipDock: 0,
+    boardBlock: 0,
+    seekers: kind === 'fighter' ? 2 : 0,
+    maxSeekers: kind === 'fighter' ? 2 : 0,
+    seekerReload: 0,
+    dockAnchorX: 0,
+    dockAnchorY: 0,
+    dockAnchorSet: false,
     ammo: stats.maxAmmo,
     maxAmmo: stats.maxAmmo,
     resupply: 'none',
@@ -232,6 +260,13 @@ export function beginTankSinkFx(world: WorldState, u: UnitState): void {
 export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitCommand): void {
   if (!u.alive) return;
   if (u.invuln > 0) u.invuln = Math.max(0, u.invuln - DT);
+  // Docked ships stay tied up until they undock.
+  if (u.branch === 'sea' && u.shipDock !== 0) {
+    u.vx = 0;
+    u.vy = 0;
+    if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
+    return;
+  }
   // Parked jets and embarked tanks ride their host; embark tick owns pose.
   if (u.embarkedOn > 0 || u.runwayId >= 0) {
     if (u.reload > 0) u.reload = Math.max(0, u.reload - DT);
@@ -274,20 +309,50 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
 
   // Movement by branch
   if (u.branch === 'sea') {
-    // Momentum + wide turning
-    const throttle = clamp(cmd.throttle, -0.35, 1);
+    // Momentum + wide turning. No top speed: holding forward keeps building speed,
+    // and acceleration grows the longer the throttle is held.
+    const dry = u.fuel <= 0 && !u.godMode;
+    let throttle = clamp(cmd.throttle, -0.35, 1);
+    if (dry) throttle = Math.min(throttle, 0.35);
     const steer = clamp(cmd.steer, -1, 1);
     const speed = Math.hypot(u.vx, u.vy);
     const turnScale = 0.35 + 0.65 * (1 - clamp(speed / stats.maxSpeed, 0, 1) * 0.5);
     u.angle = normAngle(u.angle + steer * stats.turnRate * turnScale * DT);
-    const ax = Math.cos(u.angle) * stats.accel * throttle;
-    const ay = Math.sin(u.angle) * stats.accel * throttle;
-    u.vx = (u.vx + ax * DT) * UNIT_STATS[u.kind].drag;
-    u.vy = (u.vy + ay * DT) * UNIT_STATS[u.kind].drag;
-    const sp = Math.hypot(u.vx, u.vy);
-    if (sp > stats.maxSpeed) {
-      u.vx = (u.vx / sp) * stats.maxSpeed;
-      u.vy = (u.vy / sp) * stats.maxSpeed;
+    if (throttle > 0.05) u.throttleHold = (u.throttleHold || 0) + DT;
+    else u.throttleHold = Math.max(0, (u.throttleHold || 0) - DT * 3);
+    const spool = throttle > 0 ? 1 + (u.throttleHold || 0) / SHIP_SPOOL_TIME : 1;
+    const ax = Math.cos(u.angle) * stats.accel * throttle * spool;
+    const ay = Math.sin(u.angle) * stats.accel * throttle * spool;
+    const drag = dry ? SHIP_DRY_DRAG : UNIT_STATS[u.kind].drag;
+    u.vx = (u.vx + ax * DT) * drag;
+    u.vy = (u.vy + ay * DT) * drag;
+    let sp = Math.hypot(u.vx, u.vy);
+    if (dry && sp > SHIP_CRAWL_SPEED) {
+      u.vx = (u.vx / sp) * SHIP_CRAWL_SPEED;
+      u.vy = (u.vy / sp) * SHIP_CRAWL_SPEED;
+      sp = SHIP_CRAWL_SPEED;
+    }
+    const ceiling = SHIP_SPEED_SAFETY * Math.max(1, Math.min(5, u.cmdSpeed || 1));
+    if (sp > ceiling) {
+      u.vx = (u.vx / sp) * ceiling;
+      u.vy = (u.vy / sp) * ceiling;
+      sp = ceiling;
+    }
+    if (!u.godMode && u.fuel > 0) {
+      // Normal cruise burns the tank in about ten minutes; faster runs burn more.
+      // Normal cruise is the speed a ship settles at on full throttle before spooling up.
+      const kd = UNIT_STATS[u.kind];
+      const cruise = Math.max(1, (kd.accel / TICK_HZ) * kd.drag / (1 - kd.drag));
+      const ratio = sp / cruise;
+      const burn =
+        ratio <= 1
+          ? SHIP_FUEL_IDLE_BURN + (1 - SHIP_FUEL_IDLE_BURN) * ratio
+          : Math.min(SHIP_FUEL_MAX_BURN, 1 + (ratio - 1) * SHIP_FUEL_FAST_BURN);
+      u.fuel = Math.max(0, u.fuel - DT * burn);
+      if (u.fuel <= 0 && u.faction === world.playerFaction && u.id === world.controlId) {
+        world.message = `${u.name} ran out of fuel and can only crawl now. Dock somewhere friendly and press E to refuel.`;
+        world.messageT = 4;
+      }
     }
   } else if (u.branch === 'air') {
     const dry = u.fuel <= 0;
@@ -332,12 +397,25 @@ export function applyUnitCommand(world: WorldState, u: UnitState, cmd: UnitComma
     u.turret = normAngle(u.turret + clamp(td, -2.8 * DT, 2.8 * DT));
   }
 
-  // Integrate
-  u.x += u.vx * DT;
-  u.y += u.vy * DT;
-  const c = clampToMap(u.x, u.y);
-  u.x = c.x;
-  u.y = c.y;
+  // Integrate. Fast ships move in short sub-steps so they cannot skip past islands.
+  const moveDist = Math.hypot(u.vx, u.vy) * DT;
+  if (u.branch === 'sea' && moveDist > SHIP_SUBSTEP_DIST) {
+    const steps = Math.min(64, Math.ceil(moveDist / SHIP_SUBSTEP_DIST));
+    for (let i = 0; i < steps; i++) {
+      u.x += (u.vx * DT) / steps;
+      u.y += (u.vy * DT) / steps;
+      const c = clampToMap(u.x, u.y);
+      u.x = c.x;
+      u.y = c.y;
+      applyTerrainConstraints(world, u);
+    }
+  } else {
+    u.x += u.vx * DT;
+    u.y += u.vy * DT;
+    const c = clampToMap(u.x, u.y);
+    u.x = c.x;
+    u.y = c.y;
+  }
 
   // Soldiers stay on their home pad via constrainSoldier — skip landAt probes.
   if (u.kind === 'soldier') constrainSoldier(world, u);
@@ -352,6 +430,8 @@ export function tryFire(
   aimX: number,
   aimY: number,
 ): boolean {
+  // Fully upgraded jets carry only heat seekers, so the gun trigger launches one.
+  if (seekersOnly(u)) return tryFireSeeker(world, u);
   if (
     !u.alive ||
     u.reload > 0 ||
@@ -694,7 +774,7 @@ export function tickSupply(world: WorldState): void {
       // Parked jets are serviced in tickEmbark; hovering over a friendly pad still tops off.
       if (u.embarkedOn > 0 || u.runwayId >= 0) {
         u.resupply =
-          u.hp < u.maxHp ? 'repairing' : u.fuel < MAX_FUEL ? 'refueling' : u.ammo < u.maxAmmo ? 'rearming' : 'refueling';
+          u.hp < u.maxHp ? 'repairing' : u.fuel < jetFuelCap(u) ? 'refueling' : u.ammo < u.maxAmmo ? 'rearming' : 'refueling';
         continue;
       }
       const onField =
@@ -704,8 +784,8 @@ export function tickSupply(world: WorldState): void {
       const onDeck = nearFriendlyCarrier(world, u) !== null;
       const pad = onField || onDeck;
       if (pad) {
-        if (u.fuel < MAX_FUEL) {
-          u.fuel = Math.min(MAX_FUEL, u.fuel + (onDeck ? 11 : 14) * DT);
+        if (u.fuel < jetFuelCap(u)) {
+          u.fuel = Math.min(jetFuelCap(u), u.fuel + (onDeck ? 11 : 14) * DT);
           state = 'refueling';
         }
         if (u.ammo < u.maxAmmo) {

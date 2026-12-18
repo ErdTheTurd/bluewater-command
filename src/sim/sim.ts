@@ -21,6 +21,8 @@ import { angleDiff, clamp, dist } from './math';
 import { wrapBearing, wrapDist, wrapPos } from './wrap';
 import { Rng } from './rng';
 import { tickAi } from './ai';
+import { tickDockedShips } from './shipfuel';
+import { steerSeeker, tickSeekerReloads, tryFireSeeker } from './seekers';
 import { factionDisplayName } from './labels';
 import { checkVictory, countOwned, tickTerritory } from './territory';
 import {
@@ -80,9 +82,10 @@ export { applyWorldCmd, GOD_AURA_RADIUS };
 export function createWorld(
   seed: number,
   difficulty: DifficultyId = 'fleet',
+  minFactions = 2,
 ): WorldState {
-  const diff = DIFFICULTIES[difficulty];
-  const rivals = diff.rivalCount;
+  const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES.fleet;
+  const rivals = Math.min(FACTION_NAMES.length - 1, Math.max(diff.rivalCount, minFactions - 1));
   const config: WorldConfig = {
     seed,
     difficulty,
@@ -528,6 +531,13 @@ function driveHuman(
 ): number {
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
   let nextControl = controlId;
+  const fac = world.factions[faction];
+  // A respawn command earlier this tick may have put this driver in a new unit.
+  if (fac?.respawnControlId) {
+    const fresh = world.units.find((u) => u.id === fac.respawnControlId && u.alive);
+    fac.respawnControlId = 0;
+    if (fresh) nextControl = fresh.id;
+  }
   const prevControl = controlId;
   if (cmd.jumpNext) {
     nextControl = cycleControl(world, faction, nextControl, 1, skip);
@@ -575,6 +585,8 @@ function driveHuman(
 
   let controlled = world.units.find((u) => u.id === nextControl && u.alive);
   if (!controlled) {
+    // Remember what they were driving so the respawn brings back the same kind.
+    if (fac && fac.drivenKind) fac.respawnKind = fac.drivenKind;
     // Controlled unit died or vanished — keep autodrive sticky on the next hull.
     nextControl = cycleControl(world, faction, 0, 1, skip);
     controlled = world.units.find((u) => u.id === nextControl && u.alive);
@@ -582,6 +594,7 @@ function driveHuman(
     else clearAutodriveIfNoUnits(world, faction);
   }
 
+  if (controlled && fac && controlled.kind !== 'soldier') fac.drivenKind = controlled.kind;
   if (controlled) {
     const auto = autodriveCommand(world, controlled);
     if (auto) {
@@ -593,6 +606,7 @@ function driveHuman(
         aimX: auto.aimX,
         aimY: auto.aimY,
         fire: auto.fire || cmd.fire,
+        interact: (auto as { interact?: boolean }).interact || cmd.interact,
       };
     } else {
       cmd = { ...cmd, unitId: controlled.id };
@@ -600,6 +614,7 @@ function driveHuman(
     applyEmbarkCommand(world, controlled, cmd, rng);
     applyUnitCommand(world, controlled, cmd);
     if (cmd.fire) tryFire(world, controlled, cmd.aimX, cmd.aimY);
+    if (cmd.seeker) tryFireSeeker(world, controlled);
   }
   return nextControl;
 }
@@ -654,6 +669,8 @@ export function stepWorld(
 
   separateUnits(world); // rebuilds spatial hash after movement
   tickEmbark(world, rng);
+  tickDockedShips(world);
+  tickSeekerReloads(world);
   tickSupply(world);
   tickLandings(world, rng);
   // Landed tanks must be in the hash before projectile queries this tick.
@@ -682,7 +699,9 @@ export function stepWorld(
 function tickProjectiles(world: WorldState, rng: Rng): void {
   for (const p of world.projectiles) {
     // Homing steer
-    if (p.homing && p.targetId) {
+    if (p.kind === 'seeker') {
+      steerSeeker(world, p, rng);
+    } else if (p.homing && p.targetId) {
       const t = world.units.find((u) => u.id === p.targetId && u.alive && !u.ghost);
       if (t) {
         const want = wrapBearing(p.x, p.y, t.x, t.y);

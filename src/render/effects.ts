@@ -254,6 +254,46 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile): vo
     ctx.stroke();
     return;
   }
+  if (p.kind === 'seeker') {
+    // Heat seeker: slim olive body, small fins, and a hot orange-white exhaust.
+    const px = -ny;
+    const py = nx;
+    const fl = ctx.createLinearGradient(p.x - nx * 6, p.y - ny * 6, p.x - nx * 30, p.y - ny * 30);
+    fl.addColorStop(0, 'rgba(255,236,190,0.95)');
+    fl.addColorStop(0.35, 'rgba(255,138,48,0.7)');
+    fl.addColorStop(1, 'rgba(120,110,100,0)');
+    ctx.strokeStyle = fl;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p.x - nx * 6, p.y - ny * 6);
+    ctx.lineTo(p.x - nx * 30, p.y - ny * 30);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(150,146,138,0.35)';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(p.x - nx * 26, p.y - ny * 26);
+    ctx.lineTo(p.x - nx * 62, p.y - ny * 62);
+    ctx.stroke();
+    ctx.fillStyle = '#6f7560';
+    ctx.beginPath();
+    ctx.moveTo(p.x + nx * 6, p.y + ny * 6);
+    ctx.lineTo(p.x - nx * 5 + px * 1.8, p.y - ny * 5 + py * 1.8);
+    ctx.lineTo(p.x - nx * 5 - px * 1.8, p.y - ny * 5 - py * 1.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#3d4236';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(p.x - nx * 4 + px * 4.2, p.y - ny * 4 + py * 4.2);
+    ctx.lineTo(p.x - nx * 6 - px * 4.2, p.y - ny * 6 - py * 4.2);
+    ctx.stroke();
+    ctx.fillStyle = '#c8462f';
+    ctx.beginPath();
+    ctx.arc(p.x + nx * 4.5, p.y + ny * 4.5, 1.2, 0, TAU);
+    ctx.fill();
+    return;
+  }
   if (p.kind === 'missile' || p.kind === 'homing') {
     const g = ctx.createLinearGradient(p.x, p.y, p.x - nx * 34, p.y - ny * 34);
     g.addColorStop(0, 'rgba(240,244,246,0.75)');

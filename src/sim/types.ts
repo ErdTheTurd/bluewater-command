@@ -28,7 +28,7 @@ export interface MaterialStock {
   water: number;
 }
 
-export type DifficultyId = 'patrol' | 'fleet' | 'war';
+export type DifficultyId = 'calm' | 'light' | 'patrol' | 'fleet' | 'war' | 'fierce' | 'brutal';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'defeat';
 
@@ -80,6 +80,12 @@ export interface FactionState {
    * until the player turns it off or the faction has no units left.
    */
   autoDrive: boolean;
+  /** Kind of unit this faction's human driver last drove while it was alive. */
+  drivenKind?: UnitKind;
+  /** Set when the driven unit was destroyed; the next spawn brings this kind back. */
+  respawnKind?: UnitKind | null;
+  /** Control id handed to this faction's driver after a respawn made a new unit. */
+  respawnControlId?: number;
 }
 
 /** Short team radio line shown in the HUD comms feed. */
@@ -123,6 +129,36 @@ export interface UnitState {
    * Mutually exclusive with embarkedOn for fighters.
    */
   runwayId: number;
+  /**
+   * Docked ship berth: 0 = under way, positive = territory id + 1, negative = -carrier id.
+   */
+  shipDock: number;
+  /** Heat-seeking missiles left on this jet. */
+  seekers: number;
+  maxSeekers: number;
+  seekerReload: number;
+  /** Seconds before an unloaded tank may board a docked ship again. */
+  boardBlock: number;
+  /** Berth position a docked ship is held at. */
+  dockAnchorX: number;
+  dockAnchorY: number;
+  dockAnchorSet: boolean;
+  /** Seconds of forward throttle held, for ship acceleration spool-up. */
+  throttleHold: number;
+  /** Seconds this jet has flown since its last takeoff or spawn (service upgrades). */
+  sortieTime: number;
+  /** Completed land-then-takeoff cycles that earned upgrades. */
+  vetLevel: number;
+  /** Accumulated engine speed bonus as a fraction (0.008 = +0.8%). */
+  vetSpeed: number;
+  /** Accumulated turn rate bonus as a fraction. */
+  vetTurn: number;
+  /** Accumulated extra max hull from service upgrades. */
+  vetHull: number;
+  /** Accumulated extra missile capacity from service upgrades. */
+  vetAmmo: number;
+  /** Accumulated extra fuel seconds from service upgrades. */
+  vetFuel: number;
   /** Seconds of takeoff speed left after leaving a friendly carrier or runway. */
   takeoffBoost: number;
   /**
@@ -228,7 +264,7 @@ export interface Projectile {
   vy: number;
   life: number;
   damage: number;
-  kind: 'shell' | 'missile' | 'cannon' | 'bomb' | 'homing' | 'icbm';
+  kind: 'shell' | 'missile' | 'cannon' | 'bomb' | 'homing' | 'icbm' | 'seeker';
   /** Homing / pathing. */
   homing: boolean;
   pathing: boolean;
@@ -365,7 +401,8 @@ export type WorldCmd =
   | { k: 'capture'; territoryId: number }
   | { k: 'growLand'; territoryId: number; x: number; y: number }
   | { k: 'newIsland'; x: number; y: number }
-  | { k: 'spawnAt'; territoryId: number };
+  | { k: 'spawnAt'; territoryId: number }
+  | { k: 'respawnHome' };
 
 export interface CaptureProgress {
   territoryId: number;
@@ -415,6 +452,8 @@ export interface UnitCommand {
   secondary: boolean;
   /** Load / unload tanks, or request a carrier landing / takeoff. */
   interact: boolean;
+  /** Launch a heat-seeking missile (jets, F key). */
+  seeker: boolean;
   jumpNext: boolean;
   jumpPrev: boolean;
   jumpId: number; // 0 = none
@@ -423,7 +462,7 @@ export interface UnitCommand {
 export interface WorldConfig {
   seed: number;
   difficulty: DifficultyId;
-  rivalCount: number; // 3..5
+  rivalCount: number; // 1..5
   winShare: number; // 0..1 territory share to win
   mapWidth: number;
   mapHeight: number;

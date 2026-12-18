@@ -39,6 +39,84 @@ export const TAKEOFF_BOOST_TIME = 5;
 /** Peak speed multiplier while the takeoff boost lasts. */
 export const TAKEOFF_BOOST_SPEED = 1.4;
 
+/**
+ * Jet service upgrades. A land-then-takeoff cycle only counts if the jet flew
+ * at least VET_MIN_SORTIE seconds since its last takeoff (or spawn).
+ */
+export const VET_MIN_SORTIE = 20;
+/** Sortie length (seconds) at which a cycle gives the full engine and turn gain. */
+export const VET_FULL_SORTIE = 120;
+/** Engine speed gain per cycle: 0.25% after a short qualifying flight, 0.8% after a long one. */
+export const VET_SPEED_MIN = 0.0025;
+export const VET_SPEED_MAX = 0.008;
+/** Overall engine speed cap from service upgrades (+10%). */
+export const VET_SPEED_CAP = 0.1;
+/** Turn rate gain per cycle: 0.3% to 0.6%. */
+export const VET_TURN_MIN = 0.003;
+export const VET_TURN_MAX = 0.006;
+/** Overall turn rate cap (+8%). */
+export const VET_TURN_CAP = 0.08;
+/** Max hull added per cycle, and the overall hull cap. */
+export const VET_HULL_PER_CYCLE = 2;
+export const VET_HULL_CAP = 16;
+/** Missile capacity added per cycle, and the overall cap. */
+export const VET_AMMO_PER_CYCLE = 2;
+export const VET_AMMO_CAP = 16;
+/** Extra fuel seconds per cycle, and the overall cap. */
+export const VET_FUEL_PER_CYCLE = 1;
+export const VET_FUEL_CAP = 12;
+
+/** Ship fuel tank, in seconds. A ship cruising normally burns it in ten minutes. */
+export const SHIP_FUEL_MAX = 600;
+/** Fuel burn multiplier at a standstill, rising to 1 at normal cruise speed. */
+export const SHIP_FUEL_IDLE_BURN = 0.25;
+/** Extra burn per multiple of cruise speed above cruise, capped. */
+export const SHIP_FUEL_FAST_BURN = 0.5;
+export const SHIP_FUEL_MAX_BURN = 3;
+/** AI and autodrive head for fuel below this (seconds). */
+export const SHIP_FUEL_LOW = 120;
+/** Top crawl speed when a ship is out of fuel. */
+export const SHIP_CRAWL_SPEED = 14;
+/** Per-tick drag while a ship is out of fuel, so it drifts to a stop. */
+export const SHIP_DRY_DRAG = 0.955;
+/** Seconds of held forward throttle for ship acceleration to double. */
+export const SHIP_SPOOL_TIME = 12;
+/** Safety ceiling for ship speed so the sim stays stable (far above normal play). */
+export const SHIP_SPEED_SAFETY = 2400;
+/** Longest move a ship makes in one collision sub-step. */
+export const SHIP_SUBSTEP_DIST = 10;
+export const SHIP_REFUEL_PORT_RANGE = 170;
+export const SHIP_REFUEL_SHORE_DEPTH = 70;
+export const SHIP_REFUEL_CARRIER_RANGE = 150;
+/** How close a ship must be to a friendly port dock to dock with E. */
+export const SHIP_DOCK_RANGE = 175;
+/** Gap a ship keeps off the beach when docked at a runway island shore. */
+export const SHORE_DOCK_GAP = 34;
+/** A friendly tank this close to a docked ship boards it. */
+export const TANK_BOARD_RANGE = 120;
+/** A tank must be moving at least this fast to board a docked ship. */
+export const TANK_BOARD_MIN_SPEED = 6;
+/** Seconds after unloading before a tank can board again. */
+export const TANK_REBOARD_BLOCK = 5;
+
+/** Heat seekers carried by a fresh jet, plus one per upgrade level. */
+export const SEEKER_START = 2;
+/** Upgrade level at which a jet carries only heat seekers. */
+export const SEEKER_ONLY_LEVEL = 8;
+/** Seeker count for a seekers-only jet. */
+export const SEEKER_MAX_FULL = 12;
+export const SEEKER_DAMAGE = 44;
+export const SEEKER_SPEED = 540;
+/** Seeker steering limit, radians per second. */
+export const SEEKER_TURN = 2.4;
+export const SEEKER_LIFE = 3.4;
+export const SEEKER_RELOAD = 0.9;
+export const SEEKER_LOCK_RANGE = 720;
+/** Half-angle of the lock cone, radians (about 25 degrees each side). */
+export const SEEKER_CONE = 0.44;
+/** A decoy must be this much hotter than the current target to pull the seeker. */
+export const SEEKER_DECOY_BIAS = 1.25;
+
 /** Deck radius for landing / hovering near a carrier. */
 export const CARRIER_DECK_RADIUS = 78;
 
@@ -360,19 +438,93 @@ export interface DifficultyTuning {
   aiIncomeMult: number;
   playerIncomeMult: number;
   aiAimJitter: number;
+  /** Scales the baseline velocity lead on lower levels (1.0 on Normal). */
+  aiLeadFactor: number;
+  /** Projectile-flight-time ballistic lead factor on Hard and above (0 on Normal and below). */
+  aiBallisticLead: number;
+  aiReactMin: number;
+  aiReactMax: number;
+  aiLaunchChance: number;
+  aiUnloadChance: number;
+  aiAfterburnerChance: number;
+  aiCoord: number;
+  aiUnitCap: number;
+  aiBuysPerTick: number;
   rivalCount: number;
   reactChance: number;
 }
 
+export const DIFFICULTY_ORDER: readonly DifficultyId[] = [
+  'calm',
+  'light',
+  'patrol',
+  'fleet',
+  'war',
+  'fierce',
+  'brutal',
+];
+
 export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
+  calm: {
+    id: 'calm',
+    label: 'Very Easy',
+    blurb: 'One slow opponent that gives you plenty of room to learn the controls.',
+    aiAggro: 0.2,
+    aiIncomeMult: 0.45,
+    playerIncomeMult: 1.5,
+    aiAimJitter: 56,
+    aiLeadFactor: 0,
+    aiBallisticLead: 0,
+    aiReactMin: 2.8,
+    aiReactMax: 5.0,
+    aiLaunchChance: 0.1,
+    aiUnloadChance: 0.15,
+    aiAfterburnerChance: 0,
+    aiCoord: 0.15,
+    aiUnitCap: 16,
+    aiBuysPerTick: 1,
+    rivalCount: 1,
+    reactChance: 0.12,
+  },
+  light: {
+    id: 'light',
+    label: 'Relaxed',
+    blurb: 'Two easygoing opponents with loose aim and light patrols.',
+    aiAggro: 0.35,
+    aiIncomeMult: 0.65,
+    playerIncomeMult: 1.35,
+    aiAimJitter: 42,
+    aiLeadFactor: 0.35,
+    aiBallisticLead: 0,
+    aiReactMin: 2.0,
+    aiReactMax: 4.0,
+    aiLaunchChance: 0.18,
+    aiUnloadChance: 0.24,
+    aiAfterburnerChance: 0.2,
+    aiCoord: 0.3,
+    aiUnitCap: 20,
+    aiBuysPerTick: 1,
+    rivalCount: 2,
+    reactChance: 0.22,
+  },
   patrol: {
     id: 'patrol',
     label: 'Easy',
-    blurb: 'Three quieter opponents.',
+    blurb: 'Three quieter opponents that give you time to build up.',
     aiAggro: 0.5,
     aiIncomeMult: 0.8,
     playerIncomeMult: 1.2,
     aiAimJitter: 30,
+    aiLeadFactor: 0.7,
+    aiBallisticLead: 0,
+    aiReactMin: 1.4,
+    aiReactMax: 3.2,
+    aiLaunchChance: 0.26,
+    aiUnloadChance: 0.32,
+    aiAfterburnerChance: 0.45,
+    aiCoord: 0.45,
+    aiUnitCap: 24,
+    aiBuysPerTick: 1,
     rivalCount: 3,
     reactChance: 0.3,
   },
@@ -384,6 +536,16 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
     aiIncomeMult: 1,
     playerIncomeMult: 1,
     aiAimJitter: 14,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0,
+    aiReactMin: 1.0,
+    aiReactMax: 2.8,
+    aiLaunchChance: 0.35,
+    aiUnloadChance: 0.4,
+    aiAfterburnerChance: 1,
+    aiCoord: 0.6,
+    aiUnitCap: 28,
+    aiBuysPerTick: 1,
     rivalCount: 4,
     reactChance: 0.55,
   },
@@ -395,10 +557,67 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
     aiIncomeMult: 1.2,
     playerIncomeMult: 0.88,
     aiAimJitter: 5,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0.45,
+    aiReactMin: 0.75,
+    aiReactMax: 2.0,
+    aiLaunchChance: 0.48,
+    aiUnloadChance: 0.55,
+    aiAfterburnerChance: 1,
+    aiCoord: 0.8,
+    aiUnitCap: 30,
+    aiBuysPerTick: 1,
     rivalCount: 5,
     reactChance: 0.8,
   },
+  fierce: {
+    id: 'fierce',
+    label: 'Very Hard',
+    blurb: 'Five sharp opponents that lead their shots, press islands, and reinforce fast.',
+    aiAggro: 1.45,
+    aiIncomeMult: 1.45,
+    playerIncomeMult: 0.8,
+    aiAimJitter: 2.2,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0.78,
+    aiReactMin: 0.5,
+    aiReactMax: 1.35,
+    aiLaunchChance: 0.65,
+    aiUnloadChance: 0.72,
+    aiAfterburnerChance: 1,
+    aiCoord: 0.92,
+    aiUnitCap: 34,
+    aiBuysPerTick: 2,
+    rivalCount: 5,
+    reactChance: 0.92,
+  },
+  brutal: {
+    id: 'brutal',
+    label: 'Extreme',
+    blurb: 'Five relentless opponents with tight aim, fast reactions, and constant pressure.',
+    aiAggro: 1.7,
+    aiIncomeMult: 1.75,
+    playerIncomeMult: 0.72,
+    aiAimJitter: 0.8,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0.96,
+    aiReactMin: 0.35,
+    aiReactMax: 0.9,
+    aiLaunchChance: 0.82,
+    aiUnloadChance: 0.9,
+    aiAfterburnerChance: 1,
+    aiCoord: 1.0,
+    aiUnitCap: 38,
+    aiBuysPerTick: 2,
+    rivalCount: 5,
+    reactChance: 1.0,
+  },
 };
+
+export function difficultyFor(id: string | undefined): DifficultyTuning {
+  if (id && id in DIFFICULTIES) return DIFFICULTIES[id as DifficultyId];
+  return DIFFICULTIES.fleet;
+}
 
 type NamePool = { sea: readonly string[]; air: readonly string[]; land: readonly string[] };
 

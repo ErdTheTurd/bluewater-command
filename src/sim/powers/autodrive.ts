@@ -9,6 +9,8 @@ import {
   factionNearTerritory,
 } from '../capture';
 import { CAPTURE_RANGE, NEUTRAL_OWNER } from '../constants';
+import { dockTargetFor, isDocked, nearestShipRefuelPoint, shipNeedsFuel } from '../shipfuel';
+import { SHIP_FUEL_MAX } from '../constants';
 import { isLandKind, nearestShore, pointInTerritory } from '../map';
 import { dist, polyCentroid } from '../math';
 import type { Rng } from '../rng';
@@ -26,6 +28,8 @@ export type AutodriveHelm = {
   aimX: number;
   aimY: number;
   fire: boolean;
+  /** Press E this tick, for docking a ship. */
+  interact?: boolean;
 };
 
 /** Copy sticky autodrive onto the newly controlled unit. Never touches god mode. */
@@ -321,6 +325,21 @@ export function autodriveCommand(
   u: UnitState,
 ): AutodriveHelm | null {
   if (!u.autoDrive || !u.alive) return null;
+
+  // Ships running low on fuel break off, dock somewhere friendly, and refuel.
+  if (u.branch === 'sea' && u.embarkedOn <= 0) {
+    if (isDocked(u)) {
+      const full = u.fuel >= SHIP_FUEL_MAX - 1 && u.hp >= u.maxHp - 1;
+      return { throttle: full ? 1 : 0, steer: 0, aimX: u.x, aimY: u.y, fire: false };
+    }
+    if (shipNeedsFuel(u) || u.fuel <= 0) {
+      if (dockTargetFor(world, u)) {
+        return { throttle: 0, steer: 0, aimX: u.x, aimY: u.y, fire: false, interact: true };
+      }
+      const spot = nearestShipRefuelPoint(world, u);
+      if (spot) return steerTo(u, spot.x, spot.y, 420);
+    }
+  }
 
   const order = readTeamOrder(world, u);
   const conquest = findConquestTarget(world, u);

@@ -109,7 +109,6 @@ export class CommandBar {
       }
     };
     this.input.addEventListener('keydown', swallow);
-    this.input.addEventListener('keyup', swallow);
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     document.addEventListener(
       'pointerdown',

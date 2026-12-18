@@ -3,6 +3,7 @@ import { emptyCommand } from '../src/sim/commands';
 import {
   CARRIER_JET_CAP,
   DIFFICULTIES,
+  DIFFICULTY_ORDER,
   DT,
   MAP_H,
   MAP_W,
@@ -922,6 +923,7 @@ run('aa flak does not detonate on friendly jets', () => {
   // Keep the enemy from returning fire during the pass-through.
   enemyJet.reload = 99;
   enemyJet.ammo = 0;
+  enemyJet.seekers = 0;
   const friendHp = friendJet.hp;
   const enemyHp = enemyJet.hp;
   w.units.push(friendJet, enemyJet);
@@ -1141,11 +1143,14 @@ run('tanks load only when the ship is docked and unload at shore', () => {
   const ship = createUnit(w, new Rng(61), 0, 'destroyer', port.dock.x, port.dock.y, port.dockAngle);
   const tank = createUnit(w, new Rng(62), 0, 'tank', port.quay.x, port.quay.y, 0);
   w.units.push(ship, tank);
+  assert.ok(!shipCanLoad(w, ship), 'a ship that has not docked cannot load tanks');
+  ship.shipDock = port.id + 1;
   assert.ok(shipCanLoad(w, ship), 'ship at friendly dock should allow loading');
   assert.ok(embarkTank(w, tank, ship));
   assert.equal(tank.embarkedOn, ship.id);
   assert.equal(tanksAboard(w, ship.id).length, 1);
   // Open water: cannot unload.
+  ship.shipDock = 0;
   ship.x += 800;
   ship.y += 800;
   tank.x = ship.x;
@@ -1171,6 +1176,7 @@ run('cargo tanks are lost when their ship sinks', () => {
   const ship = createUnit(w, new Rng(71), 0, 'cruiser', port.dock.x, port.dock.y, 0);
   const tank = createUnit(w, new Rng(72), 0, 'tank', port.quay.x, port.quay.y, 0);
   w.units.push(ship, tank);
+  ship.shipDock = port.id + 1;
   assert.ok(embarkTank(w, tank, ship));
   const attacker = createUnit(w, new Rng(73), 1, 'destroyer', ship.x + 200, ship.y, Math.PI);
   w.units.push(attacker);
@@ -1184,6 +1190,7 @@ run('ship tank capacity follows class limits', () => {
   const port = w.territories.find((t) => t.kind === 'port')!;
   w.ownership[port.id] = 0;
   const ship = createUnit(w, new Rng(81), 0, 'frigate', port.dock.x, port.dock.y, 0);
+  ship.shipDock = port.id + 1;
   w.units.push(ship);
   const cap = SHIP_TANK_CAP.frigate;
   for (let i = 0; i < cap; i++) {
@@ -1272,6 +1279,23 @@ run('theater marks airbases, ports, and large lands with runways', () => {
   assert.ok(w.territories.some((t) => t.kind === 'port' && t.hasRunway));
   assert.ok(w.territories.some((t) => t.kind === 'land' && t.hasRunway));
   assert.ok(w.territories.some((t) => t.kind === 'land' && !t.hasRunway));
+});
+
+run('all seven difficulty levels spawn and preserve Normal baseline', () => {
+  assert.equal(DIFFICULTY_ORDER.length, 7);
+  for (const id of DIFFICULTY_ORDER) {
+    const d = DIFFICULTIES[id];
+    const w = createWorld(17, id);
+    assert.equal(w.factions.length, d.rivalCount + 1, id + ' faction count');
+    assert.equal(w.config.difficulty, id);
+  }
+  assert.equal(DIFFICULTIES.fleet.rivalCount, 4);
+  assert.equal(DIFFICULTIES.fleet.aiAggro, 0.85);
+  assert.equal(DIFFICULTIES.fleet.aiAimJitter, 14);
+  assert.equal(DIFFICULTIES.fleet.aiIncomeMult, 1);
+  // Multiplayer room with 4 humans on Very Easy still allocates 4 navies.
+  const mp = createWorld(17, 'calm', 4);
+  assert.equal(mp.factions.length, 4);
 });
 
 console.log('\nAll sim tests passed.');

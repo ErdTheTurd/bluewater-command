@@ -17,7 +17,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 4 as const;
+export const PROTOCOL_VERSION = 6 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -53,7 +53,15 @@ export type UnitTuple = [
   /** Island runway territory id while parked, or -1. */
   runwayId: number,
   /** Enemy units destroyed by this unit since it spawned (kill scaling). */
-  kills?: number,
+  kills: number,
+  /** Fighter service upgrade level (completed land-and-takeoff cycles). */
+  vetLevel: number,
+  /** Fighter extra fuel seconds from service upgrades, in centiseconds. */
+  vetFuelCenti: number,
+  /** Docked ship berth code: 0 under way, territory id + 1, or -carrier id. */
+  shipDock: number,
+  /** Heat seekers left on a fighter. */
+  seekers: number,
 ];
 
 export type ProjectileTuple = [
@@ -287,7 +295,7 @@ const UNIT_KINDS: UnitKind[] = [
   'soldier',
 ];
 
-const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb', 'homing', 'icbm'] as const;
+const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb', 'homing', 'icbm', 'seeker'] as const;
 
 const NET_EVENT_KINDS = ['fire', 'hit', 'kill', 'capture', 'splash', 'jump'] as const;
 
@@ -367,6 +375,10 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     centi(boost),
     u.runwayId ?? -1,
     u.kills | 0,
+    u.kind === 'fighter' ? u.vetLevel || 0 : 0,
+    u.kind === 'fighter' ? centi(u.vetFuel || 0) : 0,
+    u.branch === 'sea' ? u.shipDock || 0 : 0,
+    u.kind === 'fighter' ? u.seekers || 0 : 0,
   ];
 }
 

@@ -1,13 +1,17 @@
 import {
   CARRIER_JET_CAP,
   DIFFICULTIES,
+  type DifficultyTuning,
   DT,
-  MAX_FUEL,
   RUNWAY_PAD_RADIUS,
   UNIT_STATS,
 } from './constants';
 import { angleDiff, clamp, dist, normAngle, polyCentroid } from './math';
 import { isLandKind, landAt } from './map';
+import { SHIP_FUEL_MAX } from './constants';
+import { jetFuelCap } from './veterancy';
+import { findSeekerLock, tryFireSeeker } from './seekers';
+import { dockTargetFor, isDocked, nearestShipRefuelPoint, shipNeedsFuel } from './shipfuel';
 import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
 import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
@@ -35,14 +39,22 @@ export function aiCommand(
   rng: Rng,
 ): UnitCommand {
   const cmd = emptyCommand(u.id);
+  if (isDocked(u)) {
+    // Cast off once fueled and, if tanks were waiting, once loaded or no room left.
+    const full = u.fuel >= SHIP_FUEL_MAX - 1 && u.hp >= u.maxHp - 1;
+    const aboard = tanksAboard(world, u.id).length;
+    if (full && (aboard > 0 || rng.chance(0.08))) cmd.throttle = 1;
+    return cmd;
+  }
   if (u.sinkTimer > 0) {
     cmd.throttle = 0;
     return cmd;
   }
+  const diff = DIFFICULTIES[world.config.difficulty] ?? DIFFICULTIES.fleet;
   // Parked jet: finish pad work, then launch.
   if (u.kind === 'fighter' && (u.embarkedOn > 0 || u.runwayId >= 0)) {
-    const ready = u.fuel >= MAX_FUEL - 1 && u.ammo >= u.maxAmmo - 1 && u.hp >= u.maxHp - 1;
-    if (ready && rng.chance(0.35)) cmd.throttle = 1;
+    const ready = u.fuel >= jetFuelCap(u) - 1 && u.ammo >= u.maxAmmo - 1 && u.hp >= u.maxHp - 1;
+    if (ready && rng.chance(diff.aiLaunchChance)) cmd.throttle = 1;
     return cmd;
   }
   // Embarked tank: wait for a docked drop near enemy land, then unload.
@@ -50,7 +62,7 @@ export function aiCommand(
     const ship = world.units.find((s) => s.id === u.embarkedOn && s.alive);
     if (ship && shipCanUnload(world, ship)) {
       const drop = findUnloadShoreTarget(world, ship, u.faction);
-      if (drop && dist(ship.x, ship.y, drop.x, drop.y) < 220 && rng.chance(0.4)) {
+      if (drop && dist(ship.x, ship.y, drop.x, drop.y) < 220 && rng.chance(diff.aiUnloadChance)) {
         cmd.interact = true;
       }
     }
@@ -58,14 +70,13 @@ export function aiCommand(
   }
   // Garrison infantry — including neutral island defenders — hold and shoot.
   if (u.kind === 'soldier' || isNeutralDefender(world, u)) {
-    return soldierCommand(world, u, rng);
+    return soldierCommand(world, u, rng, diff);
   }
-  const diff = DIFFICULTIES[world.config.difficulty];
 
   u.aiTimer -= DT;
   if (u.aiTimer <= 0) {
-    pickMode(world, u, rng, diff.aiAggro);
-    u.aiTimer = rng.range(1.0, 2.8);
+    pickMode(world, u, rng, diff);
+    u.aiTimer = rng.range(diff.aiReactMin, diff.aiReactMax);
   }
 
   const targetPos = resolveTarget(world, u);
@@ -78,7 +89,11 @@ export function aiCommand(
     const d = dist(u.x, u.y, targetPos.x, targetPos.y);
     if (u.branch === 'air') {
       cmd.throttle = d > 180 ? 1 : 0.55;
-      cmd.secondary = d > 400 && Math.abs(ad) < 0.4 && u.fuel > 14;
+      cmd.secondary =
+        d > 400 &&
+        Math.abs(ad) < 0.4 &&
+        u.fuel > 14 &&
+        (diff.aiAfterburnerChance >= 1 || rng.chance(diff.aiAfterburnerChance));
     } else if (u.branch === 'sea') {
       cmd.throttle = d > 120 ? (Math.abs(ad) < 0.9 ? 1 : 0.45) : 0.15;
     } else {
@@ -91,20 +106,28 @@ export function aiCommand(
 
   // Aim / fire
   if (enemy) {
+    const stats = UNIT_STATS[u.kind];
+    const range = stats.fireRange;
+    const d = dist(u.x, u.y, enemy.x, enemy.y);
     const jitter = diff.aiAimJitter;
-    const lead = 0.15 + enemy.hp * 0.0005;
+    const lead =
+      diff.aiBallisticLead > 0
+        ? Math.min(1.15, d / Math.max(1, stats.projectileSpeed)) * diff.aiBallisticLead
+        : (0.15 + enemy.hp * 0.0005) * diff.aiLeadFactor;
     const ax = enemy.x + enemy.vx * lead + rng.range(-jitter, jitter);
     const ay = enemy.y + enemy.vy * lead + rng.range(-jitter, jitter);
     cmd.aimX = ax;
     cmd.aimY = ay;
-    const range = UNIT_STATS[u.kind].fireRange;
-    const d = dist(u.x, u.y, enemy.x, enemy.y);
     const facing =
       u.branch === 'land'
         ? Math.abs(angleDiff(u.turret, wrapBearing(u.x, u.y, ax, ay)))
         : Math.abs(angleDiff(u.angle, wrapBearing(u.x, u.y, ax, ay)));
     if (d < range && facing < (u.branch === 'sea' ? 1.4 : 0.55)) {
-      cmd.fire = rng.chance(0.55 + diff.aiAggro * 0.25);
+      const fireProb =
+        diff.aiAggro < 0.85
+          ? clamp(0.28 + diff.aiAggro * 0.56, 0.34, 0.76)
+          : clamp(0.55 + diff.aiAggro * 0.25, 0.55, 0.98);
+      cmd.fire = rng.chance(fireProb);
     }
     // Engage overrides soft patrol
     if (u.aiMode === 'patrol' || u.aiMode === 'hold' || u.aiMode === 'cover') {
@@ -172,6 +195,31 @@ export function aiCommand(
     }
   }
 
+  // Ships low on fuel, or waiting to pick up tanks at a friendly port, dock with E.
+  if (u.branch === 'sea' && u.embarkedOn <= 0) {
+    const wantsTanks =
+      u.aiMode === 'return' &&
+      tanksAboard(world, u.id).length < tankCapFor(u.kind) &&
+      world.units.some(
+        (t) => t.alive && t.kind === 'tank' && t.faction === u.faction && t.embarkedOn <= 0 && dist(t.x, t.y, u.x, u.y) < 500,
+      );
+    const wantsDock = shipNeedsFuel(u) || u.hp < u.maxHp * 0.6 || wantsTanks;
+    const target = wantsDock ? dockTargetFor(world, u) : null;
+    if (target) {
+      cmd.interact = true;
+      cmd.throttle = 0;
+    } else if (shipNeedsFuel(u) || wantsTanks) {
+      const spot = nearestShipRefuelPoint(world, u);
+      if (spot) {
+        const desired = wrapBearing(u.x, u.y, spot.x, spot.y);
+        const ad = angleDiff(u.angle, desired);
+        const d = dist(u.x, u.y, spot.x, spot.y);
+        cmd.steer = clamp(ad * 1.8, -1, 1);
+        cmd.throttle = d > 220 ? (Math.abs(ad) < 0.9 ? 1 : 0.45) : 0.3;
+      }
+    }
+  }
+
   avoidTerrain(world, u, cmd);
   return cmd;
 }
@@ -225,7 +273,7 @@ function avoidTerrain(world: WorldState, u: UnitState, cmd: UnitCommand): void {
 }
 
 /** Hold the home island and fire on anything hostile that comes close. */
-function soldierCommand(world: WorldState, u: UnitState, rng: Rng): UnitCommand {
+function soldierCommand(world: WorldState, u: UnitState, rng: Rng, diff: DifficultyTuning): UnitCommand {
   const cmd = emptyCommand(u.id);
   const home = u.homeTerritory >= 0 ? world.territories[u.homeTerritory] : null;
   // tickAi already staggers which soldiers run; when we do, always reacquire.
@@ -243,7 +291,8 @@ function soldierCommand(world: WorldState, u: UnitState, rng: Rng): UnitCommand 
     cmd.throttle = d > 70 ? 0.55 : 0.05;
     const facing = Math.abs(angleDiff(u.turret, desired));
     if (d < UNIT_STATS.soldier.fireRange && facing < 0.5) {
-      cmd.fire = rng.chance(0.7);
+      const p = diff.id === 'fleet' ? 0.7 : clamp(0.35 + diff.aiAggro * 0.38, 0.38, 0.94);
+      cmd.fire = rng.chance(p);
     }
   } else if (home) {
     const desired = wrapBearing(u.x, u.y, home.depot.x, home.depot.y);
@@ -261,15 +310,31 @@ function pickMode(
   world: WorldState,
   u: UnitState,
   rng: Rng,
-  aggro: number,
+  diff: DifficultyTuning,
 ): void {
+  const aggro = diff.aiAggro;
+  const coord = diff.aiCoord;
   const owned = world.territories.filter((t) => world.ownership[t.id] === u.faction);
   const enemyLand = world.territories.filter(
     (t) =>
       isLandKind(t.kind) &&
       world.ownership[t.id] !== u.faction,
   );
-  const enemy = nearestEnemy(world, u, 900);
+  const scanRange = coord >= 0.85 ? 1250 : 900;
+  const enemy = nearestEnemy(world, u, scanRange);
+  const islandThreat =
+    coord >= 0.75 && owned.length > 0
+      ? world.units.find(
+          (o) =>
+            o.alive &&
+            o.faction !== u.faction &&
+            !o.ghost &&
+            !o.isEscort &&
+            o.kind !== 'soldier' &&
+            dist(u.x, u.y, o.x, o.y) < 1600 &&
+            owned.some((t) => isLandKind(t.kind) && dist(o.x, o.y, t.depot.x, t.depot.y) < 360),
+        ) ?? null
+      : null;
 
   if (u.kind === 'fighter') {
     if (u.fuel < 16 || u.hp < u.maxHp * 0.45) {
@@ -278,9 +343,15 @@ function pickMode(
       u.aiTarget = home ? home.id : 0;
       return;
     }
+    // Coordinated defense: scramble jets onto enemies pressing a friendly island.
+    if (islandThreat && rng.chance(0.4 + coord * 0.45)) {
+      u.aiMode = islandThreat.branch === 'sea' ? 'strike' : 'intercept';
+      u.aiTarget = islandThreat.id;
+      return;
+    }
     // Prefer striking ships, then cover friendlies, then intercept.
-    const ship = nearestEnemyShip(world, u, 900);
-    if (ship && rng.chance(0.45 + aggro * 0.35)) {
+    const ship = nearestEnemyShip(world, u, scanRange);
+    if (ship && rng.chance(clamp(0.32 + aggro * 0.42, 0.25, 0.96))) {
       u.aiMode = 'strike';
       u.aiTarget = ship.id;
       return;
@@ -391,13 +462,19 @@ function pickMode(
     }
   }
 
-  if (enemy && rng.chance(0.35 + aggro * 0.3)) {
+  if (islandThreat && rng.chance(0.35 + coord * 0.5)) {
+    u.aiMode = 'attack';
+    u.aiTarget = islandThreat.id;
+    return;
+  }
+
+  if (enemy && rng.chance(clamp(0.25 + aggro * 0.38, 0.22, 0.96))) {
     u.aiMode = 'attack';
     u.aiTarget = enemy.id;
     return;
   }
 
-  if (enemyLand.length && (u.kind === 'destroyer' || u.kind === 'cruiser') && rng.chance(0.35 * aggro)) {
+  if (enemyLand.length && (u.kind === 'destroyer' || u.kind === 'cruiser') && rng.chance(clamp(0.35 * aggro, 0.08, 0.85))) {
     u.aiMode = 'escort';
     const coast =
       enemyLand.find((t) => t.kind === 'port') ??
@@ -530,8 +607,10 @@ export function tickAi(
       cmd.aimX = auto.aimX;
       cmd.aimY = auto.aimY;
       cmd.fire = auto.fire;
+      if (auto.interact) cmd.interact = true;
       applyCmd(u, cmd);
       if (cmd.fire) tryFire(world, u, cmd.aimX, cmd.aimY);
+      if (u.kind === 'fighter' && (cmd.fire || cmd.seeker) && findSeekerLock(world, u)) tryFireSeeker(world, u);
       continue;
     }
     // Friendly AI for player's other units + rival AI
@@ -540,6 +619,7 @@ export function tickAi(
     if (cmd.fire) {
       tryFire(world, u, cmd.aimX, cmd.aimY);
     }
+    if (u.kind === 'fighter' && (cmd.fire || cmd.seeker) && findSeekerLock(world, u)) tryFireSeeker(world, u);
   }
 }
 

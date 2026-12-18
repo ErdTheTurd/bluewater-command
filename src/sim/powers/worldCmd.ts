@@ -35,7 +35,7 @@ import {
   type WindChoice,
 } from './parse';
 import { applyCapture } from '../capture';
-import { applySpawnAt } from '../spawnPick';
+import { applyRespawnHome, applySpawnAt } from '../spawnPick';
 import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
 import { pushTeamComm } from './autodrive';
@@ -109,6 +109,8 @@ export function encodeCommand(c: WorldCmd): string {
       return 'cp:' + (c.territoryId | 0);
     case 'growLand':
       return 'gl:' + (c.territoryId | 0) + ',' + Math.round(c.x) + ',' + Math.round(c.y);
+    case 'respawnHome':
+      return 'rsh';
     case 'spawnAt':
       return 'spw:' + (c.territoryId | 0);
     case 'newIsland':
@@ -189,6 +191,7 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
     if (!Number.isInteger(id) || id < 1) return null;
     return { k: 'icbm', targetId: id };
   }
+  if (head === 'rsh') return { k: 'respawnHome' };
   if (head === 'spw') {
     const id = Number(arg);
     if (!Number.isInteger(id) || id < 0) return null;
@@ -583,7 +586,7 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         ship.hp = Math.min(ship.maxHp, Math.max(ship.hp, ship.maxHp * 0.85));
       } else {
         const st = UNIT_STATS[ship.kind];
-        ship.maxHp = st.maxHp;
+        ship.maxHp = st.maxHp + (ship.kind === 'fighter' ? ship.vetHull || 0 : 0);
         ship.hp = Math.min(ship.hp, ship.maxHp);
       }
       return { ok: true, message: cmd.on ? 'Angel mode is on.' : 'Angel mode is off.' };
@@ -886,6 +889,14 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         faction: ship.faction,
       });
       return { ok: true, message: 'ICBM launched.' };
+    }
+    case 'respawnHome': {
+      const res = applyRespawnHome(world, rng, ship);
+      if (res.message && (ship.faction === world.playerFaction || !res.ok)) {
+        world.message = res.message;
+        world.messageT = 3;
+      }
+      return res;
     }
     case 'spawnAt': {
       const res = applySpawnAt(world, rng, ship, cmd.territoryId);

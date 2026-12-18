@@ -8,7 +8,6 @@ import {
   CARRIER_DECK_RADIUS,
   CARRIER_JET_CAP,
   DT,
-  MAX_FUEL,
   NEUTRAL_OWNER,
   RUNWAY_JET_CAP,
   RUNWAY_JET_CAP_AIRBASE,
@@ -18,9 +17,12 @@ import {
   UNIT_STATS,
 } from './constants';
 import { angleDiff, clamp, dist, normAngle } from './math';
-import { isLandKind, landAt, nearestShore } from './map';
+import { isLandKind, landAt, nearLandBBox, nearestShore } from './map';
 import type { Rng } from './rng';
 import type { FactionId, TerritoryDef, UnitCommand, UnitKind, UnitState, WorldState } from './types';
+import { completeServiceCycle, jetFuelCap } from './veterancy';
+import { refillSeekers } from './seekers';
+import { dockShip, dockTargetFor, isDocked, undockShip } from './shipfuel';
 import { wrapBearing, wrapPos } from './wrap';
 
 const SEA_KINDS = new Set<UnitKind>(['carrier', 'amphib', 'cruiser', 'destroyer', 'frigate']);
@@ -37,12 +39,15 @@ export function isSeaTransport(u: UnitState): boolean {
 /** Ship is tied up at a friendly pier or kissing friendly shore (load only). */
 export function shipCanLoad(world: WorldState, ship: UnitState): boolean {
   if (!isSeaTransport(ship)) return false;
+  // Tanks board by driving to a docked ship.
+  if (!ship.shipDock) return false;
   for (const t of world.territories) {
     if (t.kind !== 'port' || world.ownership[t.id] !== ship.faction) continue;
     if (dist(ship.x, ship.y, t.dock.x, t.dock.y) < 175) return true;
   }
   for (const t of world.territories) {
     if (!isLandKind(t.kind) || world.ownership[t.id] !== ship.faction) continue;
+    if (!nearLandBBox(t, ship.x, ship.y, 60)) continue;
     const shore = nearestShore(t.poly, ship.x, ship.y);
     if (shore.depth < 52) return true;
   }
@@ -58,6 +63,7 @@ export function shipCanUnload(world: WorldState, ship: UnitState): boolean {
   }
   for (const t of world.territories) {
     if (!isLandKind(t.kind)) continue;
+    if (!nearLandBBox(t, ship.x, ship.y, 60)) continue;
     const shore = nearestShore(t.poly, ship.x, ship.y);
     if (shore.depth < 52) return true;
   }
@@ -284,8 +290,9 @@ export function parkJet(world: WorldState, jet: UnitState, carrier: UnitState): 
   jet.vx = 0;
   jet.vy = 0;
   jet.bingoTimer = 0;
-  jet.fuel = MAX_FUEL;
+  jet.fuel = jetFuelCap(jet);
   jet.ammo = jet.maxAmmo;
+  refillSeekers(jet);
   jet.hp = jet.maxHp;
   jet.resupply = 'refueling';
   jet.controlLock = 0.2;
@@ -319,8 +326,9 @@ export function parkJetOnRunway(world: WorldState, jet: UnitState, t: TerritoryD
   jet.vx = 0;
   jet.vy = 0;
   jet.bingoTimer = 0;
-  jet.fuel = MAX_FUEL;
+  jet.fuel = jetFuelCap(jet);
   jet.ammo = jet.maxAmmo;
+  refillSeekers(jet);
   jet.hp = jet.maxHp;
   jet.resupply = 'refueling';
   jet.controlLock = 0.2;
@@ -354,7 +362,7 @@ export function takeoffJet(world: WorldState, jet: UnitState): void {
   jet.landingProgress = 0;
   jet.landingPad = 0;
   jet.takeoffBoost = TAKEOFF_BOOST_TIME;
-  jet.fuel = MAX_FUEL;
+  jet.fuel = jetFuelCap(jet);
   jet.ammo = jet.maxAmmo;
   jet.invuln = Math.max(jet.invuln, 1.2);
   const boost = UNIT_STATS.fighter.maxSpeed * 0.85;
@@ -364,7 +372,13 @@ export function takeoffJet(world: WorldState, jet: UnitState): void {
   jet.x = p.x;
   jet.y = p.y;
   if (carrier) recountCargo(world, carrier);
-  if (jet.faction === world.playerFaction) {
+  const cycle = completeServiceCycle(world, jet);
+  jet.fuel = jetFuelCap(jet);
+  jet.ammo = jet.maxAmmo;
+  if (
+    jet.faction === world.playerFaction &&
+    !(jet.id === world.controlId && cycle !== 'none')
+  ) {
     world.message = `${jet.name} is airborne with a hot takeoff.`;
     world.messageT = 2.4;
   }
@@ -381,6 +395,7 @@ export function ejectRunwayIntruders(world: WorldState, territoryId: number): vo
     jet.landingPad = 0;
     jet.takeoffBoost = 0;
     const boost = UNIT_STATS.fighter.maxSpeed * 0.55;
+    completeServiceCycle(world, jet);
     jet.vx = Math.cos(jet.angle) * boost;
     jet.vy = Math.sin(jet.angle) * boost;
     if (jet.faction === world.playerFaction) {
@@ -476,6 +491,7 @@ export function disembarkTank(world: WorldState, tank: UnitState, rng: Rng): boo
   tank.vy = 0;
   tank.sinkTimer = 0;
   tank.controlLock = 0.2;
+  tank.boardBlock = 1;
   recountCargo(world, ship);
   if (tank.faction === world.playerFaction) {
     world.message = `${tank.name} is ashore again.`;
@@ -562,37 +578,41 @@ export function handleInteract(
     return false;
   }
   if (isSeaTransport(u)) {
-    // From the bridge: unload one tank, or pull a nearby tank aboard.
+    // Docked: E unloads one tank if any are aboard, otherwise it undocks.
+    if (isDocked(u)) {
+      const aboard = tanksAboard(world, u.id);
+      if (aboard.length > 0) {
+        const pick = aboard.slice().sort((a, b) => a.id - b.id)[0]!;
+        return disembarkTank(world, pick, rng);
+      }
+      undockShip(world, u);
+      return true;
+    }
+    const target = dockTargetFor(world, u);
+    if (target) {
+      dockShip(world, u, target);
+      return true;
+    }
+    // Under way near a beach: unload cargo onto the shore.
     const aboard = tanksAboard(world, u.id);
     if (aboard.length > 0 && shipCanUnload(world, u)) {
       const pick = aboard.slice().sort((a, b) => a.id - b.id)[0]!;
       return disembarkTank(world, pick, rng);
     }
-    if (!shipCanLoad(world, u)) return false;
-    let best: UnitState | null = null;
-    let bestD = 95;
-    for (const t of world.units) {
-      if (!t.alive || t.kind !== 'tank' || t.faction !== u.faction || t.embarkedOn > 0) continue;
-      const d = dist(u.x, u.y, t.x, t.y);
-      if (d < bestD) {
-        bestD = d;
-        best = t;
-      }
-    }
-    if (best) return embarkTank(world, best, u);
   }
   return false;
 }
 
 function serviceParkedJet(jet: UnitState): void {
   jet.bingoTimer = 0;
-  if (jet.fuel < MAX_FUEL) jet.fuel = Math.min(MAX_FUEL, jet.fuel + 18 * DT);
+  if (jet.fuel < jetFuelCap(jet)) jet.fuel = Math.min(jetFuelCap(jet), jet.fuel + 18 * DT);
   if (jet.ammo < jet.maxAmmo) jet.ammo = Math.min(jet.maxAmmo, jet.ammo + 12 * DT);
+  if ((jet.seekers || 0) < (jet.maxSeekers || 0)) jet.seekers = Math.min(jet.maxSeekers, (jet.seekers || 0) + 3 * DT);
   if (jet.hp < jet.maxHp) jet.hp = Math.min(jet.maxHp, jet.hp + 16 * DT);
   jet.resupply =
     jet.hp < jet.maxHp
       ? 'repairing'
-      : jet.fuel < MAX_FUEL
+      : jet.fuel < jetFuelCap(jet)
         ? 'refueling'
         : jet.ammo < jet.maxAmmo
           ? 'rearming'
@@ -607,6 +627,7 @@ export function tickEmbark(world: WorldState, rng: Rng): void {
     if (u.embarkedOn > 0) {
       const host = world.units.find((h) => h.id === u.embarkedOn && h.alive);
       if (!host) {
+        if (u.kind === 'fighter') completeServiceCycle(world, u);
         u.embarkedOn = 0;
         u.landingProgress = 0;
         u.landingPad = 0;
@@ -628,6 +649,8 @@ export function tickEmbark(world: WorldState, rng: Rng): void {
 
   for (const jet of world.units) {
     if (!jet.alive || jet.kind !== 'fighter') continue;
+    // Count airborne time for service upgrades; sitting on a pad does not count.
+    if (jet.embarkedOn <= 0 && jet.runwayId < 0) jet.sortieTime = (jet.sortieTime || 0) + DT;
     if (jet.takeoffBoost > 0) jet.takeoffBoost = Math.max(0, jet.takeoffBoost - DT);
 
     if (jet.embarkedOn > 0) {
@@ -844,13 +867,12 @@ export function findLoadShip(
   let bestD = 420;
   for (const s of world.units) {
     if (!isSeaTransport(s) || s.faction !== tank.faction) continue;
-    if (!shipCanLoad(world, s)) continue;
-    if (tanksAboard(world, s.id).length >= tankCapFor(s.kind)) continue;
     const d = dist(tank.x, tank.y, s.x, s.y);
-    if (d < bestD) {
-      bestD = d;
-      best = s;
-    }
+    if (d >= bestD) continue;
+    if (tanksAboard(world, s.id).length >= tankCapFor(s.kind)) continue;
+    if (!shipCanLoad(world, s)) continue;
+    bestD = d;
+    best = s;
   }
   return best;
 }
@@ -887,4 +909,6 @@ export function applyEmbarkCommand(
   ) {
     takeoffJet(world, u);
   }
+  // Docked ship: throttle up casts off, same as a parked jet.
+  if (isDocked(u) && cmd.throttle > 0.45) undockShip(world, u);
 }
