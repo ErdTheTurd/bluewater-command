@@ -87,6 +87,7 @@ function blankUnit(t: UnitTuple): UnitState {
     sinceHit: 99,
     isBoss: false,
     isEscort: false,
+    kills: 0,
   };
 }
 
@@ -136,6 +137,7 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
     base.landingProgress = 0;
     base.runwayId = -1;
   }
+  base.kills = t[18] ?? 0;
   if (base.homeTerritory === undefined) base.homeTerritory = -1;
   if (base.commReadyAt === undefined) base.commReadyAt = 0;
   return base;

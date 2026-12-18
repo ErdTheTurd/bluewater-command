@@ -91,6 +91,7 @@ export function createUnit(
     sinceHit: 99,
     isBoss: false,
     isEscort: false,
+    kills: 0,
   };
 }
 

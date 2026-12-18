@@ -49,6 +49,10 @@ import { resolveSlash } from './ui/runCommand';
 import { clearMinimapLandCache } from './ui/minimap';
 import { mountShop } from './ui/shop';
 import { mountTpChart } from './ui/tpChart';
+import { mountSpawnPick } from './ui/spawnPick';
+import { setCosmeticFaction } from './render/cosmetics';
+import { spawnKindFor } from './sim/spawnPick';
+import { landAt } from './sim/map';
 
 async function loadFonts(): Promise<void> {
   if (!('fonts' in document)) return;
@@ -107,6 +111,12 @@ function main(): void {
   let pendingJumpId = 0;
   /** Click-to-place mode after /grow or /island. */
   let placeMode: null | 'grow' | 'island' = null;
+  /** Strategic view state to restore after the spawn picker closes. */
+  let spawnPrevStrategic = false;
+  let spawnPausedByPicker = false;
+  /** The unit we last drove, so we can notice when it dies. */
+  let watchedControlId = 0;
+  let spawnHoverId = -1;
   let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
   let challengeList: ChallengeProgress[] = [];
@@ -118,6 +128,7 @@ function main(): void {
   const tpChart = mountTpChart(uiRoot);
   const icbmChart = mountIcbmChart(uiRoot);
   const cmdBar = new CommandBar(uiRoot);
+  const spawnPick = mountSpawnPick(uiRoot);
 
   const menu = mountMenu(uiRoot, quality.level, {
     onStartAi: (diff) => {
@@ -286,6 +297,11 @@ function main(): void {
       icbmChart.open(world, save.icbmUses, !!u.godMode);
       return { ok: true, message: 'Opened the strike map.' };
     }
+    if (action.kind === 'openSpawn') {
+      if (!world || world.phase !== 'playing') return { ok: false, message: 'Start a match first.' };
+      openSpawnPicker('manual');
+      return { ok: true, message: 'Opened the spawn map.' };
+    }
     if (action.kind === 'placeGrow') {
       if (!world) return { ok: false, message: 'Start a match first.' };
       placeMode = 'grow';
@@ -336,7 +352,106 @@ function main(): void {
   menuCmd?.addEventListener('click', () => openCommand('/'));
 
   input.attach();
+  function spawnTargetAt(x: number, y: number): number {
+    if (!world) return -1;
+    const t = landAt(world.territories, x, y);
+    if (t) return t.id;
+    // Clicks just off the beach still count for the nearest island.
+    let best = -1;
+    let bestD = 140;
+    for (const o of world.territories) {
+      if (o.kind === 'sea') continue;
+      const d = Math.hypot(o.depot.x - x, o.depot.y - y);
+      const reach = Math.max(o.bbox.x1 - o.bbox.x0, o.bbox.y1 - o.bbox.y0) * 0.5 + 60;
+      if (d < Math.min(bestD + reach, reach) && d - reach < bestD) {
+        bestD = d - reach;
+        best = o.id;
+      }
+    }
+    return best;
+  }
+
+  function openSpawnPicker(reason: 'start' | 'lost' | 'manual'): void {
+    if (!world || world.phase !== 'playing' || spawnPick.isOpen()) return;
+    if (!getControlled(world)) return;
+    spawnPrevStrategic = world.strategicView;
+    world.strategicView = true;
+    spawnPick.open(world, reason);
+    spawnHoverId = -1;
+    if (!online && !paused) {
+      paused = true;
+      spawnPausedByPicker = true;
+    }
+  }
+
+  function closeSpawnPicker(): void {
+    if (!world) return;
+    spawnPick.close();
+    world.strategicView = spawnPrevStrategic;
+    if (spawnPausedByPicker) {
+      paused = false;
+      spawnPausedByPicker = false;
+    }
+  }
+
+  function sendSpawnAt(territoryId: number): void {
+    if (!world) return;
+    const u = getControlled(world);
+    if (!u) return;
+    const cmd = { k: 'spawnAt' as const, territoryId };
+    if (online && lastNetStatus?.phase === 'playing') online.requestWorldCmd(u.id, cmd);
+    else queueWorldCmd(u.id, cmd);
+  }
+
+  spawnPick.onDefault = () => {
+    closeSpawnPicker();
+    watchedControlId = world?.controlId ?? 0;
+  };
+
+  function pickSpawnAtPointer(): void {
+    if (!world || !spawnPick.isOpen()) return;
+    const id = spawnTargetAt(input.pointerWorld.x, input.pointerWorld.y);
+    const t = id >= 0 ? world.territories[id] : null;
+    const u = getControlled(world);
+    if (!t || !u) return;
+    const kind = spawnKindFor(world, u.faction, t);
+    if (!kind) {
+      world.message = `${t.name} is neutral, so you cannot spawn there. Pick one of your islands or an enemy island.`;
+      world.messageT = 2.6;
+      return;
+    }
+    sendSpawnAt(id);
+    closeSpawnPicker();
+    watchedControlId = u.id;
+  }
+
+  canvas.addEventListener('pointermove', () => {
+    if (!world || !spawnPick.isOpen()) return;
+    const id = spawnTargetAt(input.pointerWorld.x, input.pointerWorld.y);
+    if (id === spawnHoverId) return;
+    spawnHoverId = id;
+    const t = id >= 0 ? world.territories[id] : null;
+    const u = getControlled(world);
+    if (!t || !u) {
+      spawnPick.setHover(-1, 'Move over an island to see where you would land.');
+      return;
+    }
+    const kind = spawnKindFor(world, u.faction, t);
+    spawnPick.setHover(
+      id,
+      kind === 'own'
+        ? `${t.name} is yours. You would get a short shield after spawning.`
+        : kind === 'enemy'
+          ? `${t.name} is held by the enemy. You would get no shield and they would fire right away.`
+          : `${t.name} is neutral, so you cannot spawn there.`,
+    );
+  });
+
   canvas.addEventListener('click', () => {
+    if (spawnPick.isOpen()) {
+      pickSpawnAtPointer();
+      return;
+    }
     if (!placeMode || !world || paused || cmdBar.isOpen()) return;
     applyPlaceAt(input.pointerWorld.x, input.pointerWorld.y);
   });
@@ -437,6 +552,7 @@ function main(): void {
 
   function enterMatch(w: WorldState): void {
     world = w;
+    setCosmeticFaction(w.playerFaction);
     applyShopToWorld(w);
     challengeList = makeChallengeProgress(w.challengeIds);
     challengeTrack = emptyTrack();
@@ -448,6 +564,10 @@ function main(): void {
     pendingJumpId = 0;
     pendingJump = false;
     freeCam = false;
+    spawnPick.close();
+    spawnPausedByPicker = false;
+    spawnPrevStrategic = false;
+    watchedControlId = w.controlId;
     hud.kills = 0;
     hud.resetAlerts();
     running = true;
@@ -458,6 +578,7 @@ function main(): void {
     hud.root.classList.remove('hidden');
     hud.setPaused(false);
     updateChallengeHud();
+    openSpawnPicker('start');
     const u = getControlled(w);
     const z = tacticalZoom(rc.w, rc.h);
     cam.zoom = cam.targetZoom = z;
@@ -698,6 +819,8 @@ function main(): void {
     openCmd: () => openCommand('/'),
     openShop: () => shop.open(),
     openHelp: () => help.open(),
+    openSpawn: () => openSpawnPicker('manual'),
+    spawnOpen: () => spawnPick.isOpen(),
     perf: () => ({
       fps: fpsDisplay,
       frameMs: lastFrameMs,
@@ -706,6 +829,46 @@ function main(): void {
       quality: quality.effective,
     }),
   };
+
+  /** Chart marks on islands you can spawn at, drawn over the strategic map while picking. */
+  function drawSpawnHints(): void {
+    if (!world) return;
+    const u = getControlled(world);
+    const terrain = getTerrain();
+    if (!u || !terrain) return;
+    ctx.save();
+    ctx.setTransform(rc.dpr, 0, 0, rc.dpr, 0, 0);
+    ctx.translate(rc.w / 2, rc.h / 2);
+    if (cam.rot !== 0) ctx.rotate(cam.rot);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-(cam.x + cam.shakeX / cam.zoom), -(cam.y + cam.shakeY / cam.zoom));
+    const px = 1 / cam.zoom;
+    ctx.lineJoin = 'round';
+    for (const a of terrain.islands) {
+      const t = a.t;
+      const kind = spawnKindFor(world, u.faction, t);
+      if (!kind) continue;
+      const hover = t.id === spawnHoverId;
+      // Trace the coast itself, a little offshore, so long islands keep their shape.
+      ctx.save();
+      ctx.translate(t.depot.x, t.depot.y);
+      ctx.scale(1.16, 1.16);
+      ctx.translate(-t.depot.x, -t.depot.y);
+      if (kind === 'own') {
+        ctx.setLineDash([]);
+        ctx.lineWidth = (hover ? 3.4 : 2) * px;
+        ctx.strokeStyle = hover ? '#ffe2a3' : 'rgba(240, 246, 242, 0.85)';
+      } else {
+        ctx.setLineDash([7 * px, 6 * px]);
+        ctx.lineWidth = (hover ? 3.2 : 1.8) * px;
+        ctx.strokeStyle = hover ? '#ffe2a3' : 'rgba(240, 246, 242, 0.62)';
+      }
+      ctx.stroke(a.path);
+      ctx.restore();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
 
   function handleEvents(w: WorldState): void {
     const me = getControlled(w);
@@ -823,10 +986,15 @@ function main(): void {
 
     if (running && world) {
       if (!cmdBar.isOpen() && input.consumePause() && world.phase === 'playing') {
-        paused = !paused;
+        if (spawnPick.isOpen()) {
+          // Esc while picking just keeps the default spawn.
+          closeSpawnPicker();
+        } else paused = !paused;
         hud.setPaused(paused);
       }
-      if (!cmdBar.isOpen() && input.consumeStrategicToggle()) world.strategicView = !world.strategicView;
+      if (!cmdBar.isOpen() && input.consumeStrategicToggle() && !spawnPick.isOpen())
+        world.strategicView = !world.strategicView;
+
 
       if (!cmdBar.isOpen()) {
         const assignSlot = input.consumeGroupAssign();
@@ -893,6 +1061,17 @@ function main(): void {
         pruneControlGroups(groups, world);
       }
 
+      if (running && world.phase === 'playing' && !spawnPick.isOpen()) {
+        const prev = watchedControlId
+          ? world.units.find((x) => x.id === watchedControlId && x.alive)
+          : null;
+        const now = getControlled(world);
+        if (watchedControlId && !prev && now && !now.autoDrive) openSpawnPicker('lost');
+        watchedControlId = now?.id ?? 0;
+      } else if (spawnPick.isOpen() && world.phase !== 'playing') {
+        closeSpawnPicker();
+      }
+
       const u = getControlled(world);
       if (freeCam) {
         /* screenshot tooling holds the camera */
@@ -915,6 +1094,7 @@ function main(): void {
         chrome: true,
         overlays: true,
       });
+      if (spawnPick.isOpen()) drawSpawnHints();
       renderMs = performance.now() - r0;
       hud.update(world, cam, rc.w, rc.h, groups);
       hud.setStick(input.stick, rc.h);

@@ -78,6 +78,29 @@ export interface EffectiveStats {
   homingRange: number;
 }
 
+/**
+ * Kill scaling. Each enemy unit destroyed makes the killer a bit faster and
+ * hit harder, up to KILL_BONUS_CAP kills. The count lives on the unit, so it
+ * resets when that unit dies and a replacement rolls out.
+ */
+export const KILL_SPEED_PER = 0.03;
+export const KILL_DAMAGE_PER = 0.06;
+export const KILL_BONUS_CAP = 10;
+
+export function killBonusKills(u: UnitState): number {
+  const k = u.kills | 0;
+  if (k <= 0 || u.isEscort || u.kind === 'soldier') return 0;
+  return Math.min(KILL_BONUS_CAP, k);
+}
+
+export function killSpeedMul(u: UnitState): number {
+  return 1 + KILL_SPEED_PER * killBonusKills(u);
+}
+
+export function killDamageMul(u: UnitState): number {
+  return 1 + KILL_DAMAGE_PER * killBonusKills(u);
+}
+
 export function effectiveStats(u: UnitState, shopHoming = 0, shopPathing = false): EffectiveStats {
   const base = UNIT_STATS[u.kind as UnitKind];
   const speedMul = Math.max(0.5, Math.min(5, u.cmdSpeed || 1));
@@ -125,6 +148,13 @@ export function effectiveStats(u: UnitState, shopHoming = 0, shopPathing = false
 
   accel *= speedMul;
   maxSpeed *= speedMul;
+  const kb = killBonusKills(u);
+  if (kb > 0) {
+    const ks = 1 + KILL_SPEED_PER * kb;
+    accel *= ks;
+    maxSpeed *= ks;
+    fireDamage *= 1 + KILL_DAMAGE_PER * kb;
+  }
 
   return {
     maxHp,

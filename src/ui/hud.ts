@@ -2,6 +2,7 @@ import { CARRIER_JET_CAP, MAX_FUEL, UNIT_STATS } from '../sim/constants';
 import type { ControlGroups } from '../sim/controlGroups';
 import { tankCapFor } from '../sim/embark';
 import { getControlled, summarizeFactions } from '../sim/sim';
+import { KILL_DAMAGE_PER, KILL_SPEED_PER, killBonusKills } from '../sim/powers/stats';
 import type { UnitState, WorldState } from '../sim/types';
 import type { Camera } from '../render/camera';
 import type { Rect } from '../render/strategic';
@@ -124,6 +125,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         <div class="stat" id="row-fuel"><label>Fuel</label><div class="bar fuel" id="b-fuel"><i></i></div><span class="v" id="v-fuel"></span></div>
         <div class="u-pad hidden" id="u-pad">Rearming</div>
         <div class="u-read"><span>Speed <b id="r-spd">0</b></span><span>Hdg <b id="r-hdg">000</b></span><span id="r-extra"></span></div>
+        <div class="u-kills idle" id="u-kills"><span>Kills <b id="k-n">0</b></span><span class="kb" id="k-bonus"></span></div>
         <div class="u-hold"><span>Held <b id="h-own">0/0</b></span><span>Supply <b id="h-cash">0</b></span></div>
       </div>
     </section>
@@ -172,6 +174,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>E</kbd>Board</span>
       <span><kbd>J</kbd>Jet</span>
       <span><kbd>Shift</kbd><kbd>C</kbd>Claim</span>
+      <span><kbd>/</kbd><kbd>spawn</kbd>Spawn map</span>
       <span><kbd>1-9</kbd>Group</span>
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
@@ -231,6 +234,9 @@ export function mountHud(parent: HTMLElement): HudApi {
     hdg: $(root, '#r-hdg'),
     extra: $(root, '#r-extra'),
     hOwn: $(root, '#h-own'),
+    killsRow: $(root, '#u-kills'),
+    kN: $(root, '#k-n'),
+    kBonus: $(root, '#k-bonus'),
     hCash: $(root, '#h-cash'),
     toast: $(root, '#toast'),
     teamComms: $(root, '#team-comms'),
@@ -358,6 +364,14 @@ export function mountHud(parent: HTMLElement): HudApi {
         const hdg = (((unit.angle * 180) / Math.PI + 90) % 360 + 360) % 360;
         el.hdg.textContent = String(Math.round(hdg) % 360).padStart(3, '0');
         el.extra.innerHTML = cargoLabel(unit, world);
+        const kn = unit.kills | 0;
+        const kb = killBonusKills(unit);
+        el.kN.textContent = String(kn);
+        el.killsRow.classList.toggle('idle', kb === 0);
+        el.kBonus.textContent =
+          kb > 0
+            ? `+${Math.round(kb * KILL_SPEED_PER * 100)}% speed, +${Math.round(kb * KILL_DAMAGE_PER * 100)}% damage`
+            : 'No bonus yet';
         el.pos.textContent = `${String(Math.round(unit.x / 10)).padStart(3, '0')}.${String(Math.round(unit.y / 10)).padStart(3, '0')}`;
       } else {
         el.name.textContent = 'None';
@@ -368,6 +382,8 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.vAmmo.textContent = '0';
         el.rowFuel.style.display = 'none';
         el.pad.classList.add('hidden');
+        el.kN.textContent = '0';
+        el.kBonus.textContent = '';
       }
 
       if (localAlertT > 0) {

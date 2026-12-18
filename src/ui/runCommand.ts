@@ -34,6 +34,7 @@ export type CommandAction =
   | { kind: 'openTp' }
   | { kind: 'openIcbm' }
   | { kind: 'placeGrow' }
+  | { kind: 'openSpawn' }
   | { kind: 'placeIsland' }
   | { kind: 'help' };
 
@@ -236,6 +237,9 @@ export function resolveSlash(
       cmd: { k: 'guns', n },
       res: { ok: true, message: n ? 'Firing ' + n + ' rounds per salvo.' : 'Guns are back to the default salvo.' },
     };
+  }
+  if (cmd === 'spawn' || cmd === 'redeploy') {
+    return { kind: 'openSpawn' };
   }
   if (cmd === 'grow' || cmd === 'fill' || cmd === 'coast') {
     return { kind: 'placeGrow' };
