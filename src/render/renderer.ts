@@ -19,7 +19,7 @@ import {
   drawUnitIcon,
   type Rect,
 } from './strategic';
-import { ensureTheaterChart } from './theaterChart';
+import { drawContestedFlash, ensureTheaterChart } from './theaterChart';
 import { getTerrain } from './terrain';
 import { drawContrails, drawTankTrails, drawWakes, updateTrails } from './trails';
 import { drawUnitCosmetics } from './cosmeticArt';
@@ -105,6 +105,7 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
     for (const { ox, oy } of wrapDrawOffsets(MAP_W / 2, MAP_H / 2, MAP_W / 2, MAP_H / 2, view)) {
       ctx.drawImage(chart, ox, oy, MAP_W, MAP_H);
     }
+    drawContestedFlash(ctx, terrain, time, zoom, view);
   } else {
     drawOcean(ctx, terrain, view, time, zoom, fancy);
     if (mix > 0.02) {
@@ -157,10 +158,10 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
   const icons = iconMode(zoom);
 
   if (!icons) {
-    drawWakes(ctx, time);
+    drawWakes(ctx, time, view);
     drawGroundUnits(rc, world, view, 'sea', fancy);
     drawDeckCargo(rc, world, view, fancy);
-    drawTankTrails(ctx, time);
+    drawTankTrails(ctx, time, view);
     drawGroundUnits(rc, world, view, 'land', fancy);
     drawAirUnits(rc, world, view, time);
   } else {
@@ -454,7 +455,7 @@ function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: nu
     ctx.drawImage(sp.shadow, -sw / 2, -sh / 2, sw, sh);
     ctx.restore();
   }
-  drawContrails(ctx, time);
+  drawContrails(ctx, time, view);
   const fancy = rc.quality.effective === 'high' && !rc.quality.reducedMotion;
   for (const { u, ox, oy } of list) {
     const f = world.factions[u.faction]!;

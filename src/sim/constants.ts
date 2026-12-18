@@ -438,19 +438,93 @@ export interface DifficultyTuning {
   aiIncomeMult: number;
   playerIncomeMult: number;
   aiAimJitter: number;
+  /** Scales the baseline velocity lead on lower levels (1.0 on Normal). */
+  aiLeadFactor: number;
+  /** Projectile-flight-time ballistic lead factor on Hard and above (0 on Normal and below). */
+  aiBallisticLead: number;
+  aiReactMin: number;
+  aiReactMax: number;
+  aiLaunchChance: number;
+  aiUnloadChance: number;
+  aiAfterburnerChance: number;
+  aiCoord: number;
+  aiUnitCap: number;
+  aiBuysPerTick: number;
   rivalCount: number;
   reactChance: number;
 }
 
+export const DIFFICULTY_ORDER: readonly DifficultyId[] = [
+  'calm',
+  'light',
+  'patrol',
+  'fleet',
+  'war',
+  'fierce',
+  'brutal',
+];
+
 export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
+  calm: {
+    id: 'calm',
+    label: 'Very Easy',
+    blurb: 'One slow opponent that gives you plenty of room to learn the controls.',
+    aiAggro: 0.2,
+    aiIncomeMult: 0.45,
+    playerIncomeMult: 1.5,
+    aiAimJitter: 56,
+    aiLeadFactor: 0,
+    aiBallisticLead: 0,
+    aiReactMin: 2.8,
+    aiReactMax: 5.0,
+    aiLaunchChance: 0.1,
+    aiUnloadChance: 0.15,
+    aiAfterburnerChance: 0,
+    aiCoord: 0.15,
+    aiUnitCap: 16,
+    aiBuysPerTick: 1,
+    rivalCount: 1,
+    reactChance: 0.12,
+  },
+  light: {
+    id: 'light',
+    label: 'Relaxed',
+    blurb: 'Two easygoing opponents with loose aim and light patrols.',
+    aiAggro: 0.35,
+    aiIncomeMult: 0.65,
+    playerIncomeMult: 1.35,
+    aiAimJitter: 42,
+    aiLeadFactor: 0.35,
+    aiBallisticLead: 0,
+    aiReactMin: 2.0,
+    aiReactMax: 4.0,
+    aiLaunchChance: 0.18,
+    aiUnloadChance: 0.24,
+    aiAfterburnerChance: 0.2,
+    aiCoord: 0.3,
+    aiUnitCap: 20,
+    aiBuysPerTick: 1,
+    rivalCount: 2,
+    reactChance: 0.22,
+  },
   patrol: {
     id: 'patrol',
     label: 'Easy',
-    blurb: 'Three quieter opponents.',
+    blurb: 'Three quieter opponents that give you time to build up.',
     aiAggro: 0.5,
     aiIncomeMult: 0.8,
     playerIncomeMult: 1.2,
     aiAimJitter: 30,
+    aiLeadFactor: 0.7,
+    aiBallisticLead: 0,
+    aiReactMin: 1.4,
+    aiReactMax: 3.2,
+    aiLaunchChance: 0.26,
+    aiUnloadChance: 0.32,
+    aiAfterburnerChance: 0.45,
+    aiCoord: 0.45,
+    aiUnitCap: 24,
+    aiBuysPerTick: 1,
     rivalCount: 3,
     reactChance: 0.3,
   },
@@ -462,6 +536,16 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
     aiIncomeMult: 1,
     playerIncomeMult: 1,
     aiAimJitter: 14,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0,
+    aiReactMin: 1.0,
+    aiReactMax: 2.8,
+    aiLaunchChance: 0.35,
+    aiUnloadChance: 0.4,
+    aiAfterburnerChance: 1,
+    aiCoord: 0.6,
+    aiUnitCap: 28,
+    aiBuysPerTick: 1,
     rivalCount: 4,
     reactChance: 0.55,
   },
@@ -473,10 +557,67 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyTuning> = {
     aiIncomeMult: 1.2,
     playerIncomeMult: 0.88,
     aiAimJitter: 5,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0.45,
+    aiReactMin: 0.75,
+    aiReactMax: 2.0,
+    aiLaunchChance: 0.48,
+    aiUnloadChance: 0.55,
+    aiAfterburnerChance: 1,
+    aiCoord: 0.8,
+    aiUnitCap: 30,
+    aiBuysPerTick: 1,
     rivalCount: 5,
     reactChance: 0.8,
   },
+  fierce: {
+    id: 'fierce',
+    label: 'Very Hard',
+    blurb: 'Five sharp opponents that lead their shots, press islands, and reinforce fast.',
+    aiAggro: 1.45,
+    aiIncomeMult: 1.45,
+    playerIncomeMult: 0.8,
+    aiAimJitter: 2.2,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0.78,
+    aiReactMin: 0.5,
+    aiReactMax: 1.35,
+    aiLaunchChance: 0.65,
+    aiUnloadChance: 0.72,
+    aiAfterburnerChance: 1,
+    aiCoord: 0.92,
+    aiUnitCap: 34,
+    aiBuysPerTick: 2,
+    rivalCount: 5,
+    reactChance: 0.92,
+  },
+  brutal: {
+    id: 'brutal',
+    label: 'Extreme',
+    blurb: 'Five relentless opponents with tight aim, fast reactions, and constant pressure.',
+    aiAggro: 1.7,
+    aiIncomeMult: 1.75,
+    playerIncomeMult: 0.72,
+    aiAimJitter: 0.8,
+    aiLeadFactor: 1,
+    aiBallisticLead: 0.96,
+    aiReactMin: 0.35,
+    aiReactMax: 0.9,
+    aiLaunchChance: 0.82,
+    aiUnloadChance: 0.9,
+    aiAfterburnerChance: 1,
+    aiCoord: 1.0,
+    aiUnitCap: 38,
+    aiBuysPerTick: 2,
+    rivalCount: 5,
+    reactChance: 1.0,
+  },
 };
+
+export function difficultyFor(id: string | undefined): DifficultyTuning {
+  if (id && id in DIFFICULTIES) return DIFFICULTIES[id as DifficultyId];
+  return DIFFICULTIES.fleet;
+}
 
 type NamePool = { sea: readonly string[]; air: readonly string[]; land: readonly string[] };
 

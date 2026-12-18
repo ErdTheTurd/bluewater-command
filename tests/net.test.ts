@@ -195,8 +195,8 @@ run('labels tag bots with [BOT] and show plain usernames for humans', () => {
   assert.ok(factionDisplayName(world, 1).startsWith('[BOT] '));
 });
 
-run('protocol v4 snapshot and delta sync unit kills for kill scaling', () => {
-  assert.equal(PROTOCOL_VERSION, 4);
+run('protocol v6 snapshot and delta sync unit kills for kill scaling', () => {
+  assert.equal(PROTOCOL_VERSION, 6);
   const world = createWorld(77, 'patrol');
   const u = world.units.find((x) => x.alive && x.kind !== 'soldier')!;
   u.kills = 3;
@@ -215,6 +215,47 @@ run('protocol v4 snapshot and delta sync unit kills for kill scaling', () => {
   };
   applyDelta(client, delta);
   assert.equal(client.units.find((x) => x.id === u.id)!.kills, 5);
+});
+
+run('snapshot and delta carry jet upgrades, ship docking and seekers without touching kills', () => {
+  const world = createWorld(91, 'fleet');
+  const jet = world.units.find((x) => x.alive && x.kind === 'fighter')!;
+  const ship = world.units.find((x) => x.alive && x.branch === 'sea' && x.kind !== 'fighter')!;
+  jet.kills = 4;
+  jet.vetLevel = 3;
+  jet.vetFuel = 12.5;
+  jet.seekers = 5;
+  ship.kills = 2;
+  ship.shipDock = 7;
+  const snap = worldToSnapshot(world);
+  const client = worldFromSnapshot(snap, 0);
+  const cj = client.units.find((x) => x.id === jet.id)!;
+  const cs = client.units.find((x) => x.id === ship.id)!;
+  assert.equal(cj.kills, 4);
+  assert.equal(cj.vetLevel, 3);
+  assert.equal(cj.vetFuel, 12.5);
+  assert.equal(cj.seekers, 5);
+  assert.equal(cs.kills, 2);
+  assert.equal(cs.shipDock, 7);
+  jet.vetLevel = 4;
+  jet.seekers = 1;
+  ship.shipDock = 0;
+  const delta: DeltaMsg = {
+    v: PROTOCOL_VERSION,
+    kind: 'delta',
+    tick: world.tick + 2,
+    timeCenti: Math.round((world.time + 0.05) * 100),
+    units: [unitToTuple(jet), unitToTuple(ship)],
+    projectiles: [],
+  };
+  applyDelta(client, delta);
+  const dj = client.units.find((x) => x.id === jet.id)!;
+  const ds = client.units.find((x) => x.id === ship.id)!;
+  assert.equal(dj.vetLevel, 4);
+  assert.equal(dj.seekers, 1);
+  assert.equal(dj.kills, 4);
+  assert.equal(ds.shipDock, 0);
+  assert.equal(ds.kills, 2);
 });
 
 console.log('net tests passed');

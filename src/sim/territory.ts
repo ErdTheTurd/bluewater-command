@@ -125,10 +125,12 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
     (t) => world.ownership[t.id] === faction && isLandKind(t.kind),
   );
 
+  const diff = DIFFICULTIES[world.config.difficulty] ?? DIFFICULTIES.fleet;
+  const unitCap = f.isPlayer ? 28 : diff.aiUnitCap;
   const aliveCount = world.units.filter(
     (u) => u.alive && u.faction === faction && u.kind !== 'soldier',
   ).length;
-  if (aliveCount >= 28) return;
+  if (aliveCount >= unitCap) return;
 
   const options: { kind: UnitKind; depot: { x: number; y: number }; spread: number }[] = [];
   for (const p of ownedPorts) {
@@ -164,7 +166,10 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
     return score(b.kind) - score(a.kind);
   });
 
+  const maxBuys = f.isPlayer ? 1 : diff.aiBuysPerTick;
+  let bought = 0;
   for (const opt of options.slice(0, 6)) {
+    if (aliveCount + bought >= unitCap) break;
     const cost = UNIT_STATS[opt.kind].cost;
     if (f.treasury < cost) continue;
     f.treasury -= cost;
@@ -180,7 +185,8 @@ function tryBuyReinforcement(world: WorldState, rng: Rng, faction: FactionId): v
       faction,
       value: cost,
     });
-    break;
+    bought++;
+    if (bought >= maxBuys) break;
   }
 }
 

@@ -28,7 +28,7 @@ export interface MaterialStock {
   water: number;
 }
 
-export type DifficultyId = 'patrol' | 'fleet' | 'war';
+export type DifficultyId = 'calm' | 'light' | 'patrol' | 'fleet' | 'war' | 'fierce' | 'brutal';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'defeat';
 
@@ -80,6 +80,12 @@ export interface FactionState {
    * until the player turns it off or the faction has no units left.
    */
   autoDrive: boolean;
+  /** Kind of unit this faction's human driver last drove while it was alive. */
+  drivenKind?: UnitKind;
+  /** Set when the driven unit was destroyed; the next spawn brings this kind back. */
+  respawnKind?: UnitKind | null;
+  /** Control id handed to this faction's driver after a respawn made a new unit. */
+  respawnControlId?: number;
 }
 
 /** Short team radio line shown in the HUD comms feed. */
@@ -395,7 +401,8 @@ export type WorldCmd =
   | { k: 'capture'; territoryId: number }
   | { k: 'growLand'; territoryId: number; x: number; y: number }
   | { k: 'newIsland'; x: number; y: number }
-  | { k: 'spawnAt'; territoryId: number };
+  | { k: 'spawnAt'; territoryId: number }
+  | { k: 'respawnHome' };
 
 export interface CaptureProgress {
   territoryId: number;
@@ -455,7 +462,7 @@ export interface UnitCommand {
 export interface WorldConfig {
   seed: number;
   difficulty: DifficultyId;
-  rivalCount: number; // 3..5
+  rivalCount: number; // 1..5
   winShare: number; // 0..1 territory share to win
   mapWidth: number;
   mapHeight: number;

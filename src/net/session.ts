@@ -102,7 +102,7 @@ const CHEAT_KINDS = new Set<WorldCmd['k']>([
 ]);
 
 function hasEdgeAction(cmd: UnitCommand): boolean {
-  return Boolean(cmd.jumpNext || cmd.jumpPrev || cmd.jumpId > 0 || cmd.interact);
+  return Boolean(cmd.jumpNext || cmd.jumpPrev || cmd.jumpId > 0 || cmd.interact || cmd.seeker);
 }
 
 interface SentUnit {
@@ -123,7 +123,11 @@ function tupleChanged(prev: SentUnit | undefined, b: UnitTuple, nowTime: number)
     a[15] !== b[15] ||
     a[16] !== b[16] ||
     a[17] !== b[17] ||
-    (a[18] ?? 0) !== (b[18] ?? 0)
+    (a[18] ?? 0) !== (b[18] ?? 0) ||
+    (a[19] ?? 0) !== (b[19] ?? 0) ||
+    (a[20] ?? 0) !== (b[20] ?? 0) ||
+    (a[21] ?? 0) !== (b[21] ?? 0) ||
+    (a[22] ?? 0) !== (b[22] ?? 0)
   ) {
     return true;
   }
@@ -406,7 +410,8 @@ export class MatchSession {
     window.clearInterval(this.lobbyTimer);
     this.seed = (Math.random() * 0xffffffff) >>> 0;
     this.assignFactions();
-    const world = createWorld(this.seed, this.difficulty);
+    const humanCount = [...this.seats.values()].filter((s) => !s.ai).length;
+    const world = createWorld(this.seed, this.difficulty, Math.max(2, humanCount));
     this.markHumanFactions(world);
     const taken = new Set<number>();
     for (const seat of this.seats.values()) {
@@ -490,7 +495,7 @@ export class MatchSession {
     while (this.pendingWorldCmds.length) {
       const req = this.pendingWorldCmds.shift()!;
       if (!this.allowWorldCmd(req.peerId, req.cmd)) continue;
-      if (req.cmd.k === 'spawnAt') {
+      if (req.cmd.k === 'spawnAt' || req.cmd.k === 'respawnHome') {
         // A peer may only redeploy a unit of its own faction.
         const seat = this.seats.get(req.peerId);
         const unit = this.world?.units.find((x) => x.id === req.unitId && x.alive);
@@ -525,6 +530,7 @@ export class MatchSession {
         seat.lastCmd.jumpPrev = false;
         seat.lastCmd.jumpId = 0;
         seat.lastCmd.interact = false;
+        seat.lastCmd.seeker = false;
       }
     }
     const hostSeat = this.seats.get(this.transport.id);
@@ -924,6 +930,7 @@ export class MatchSession {
             incoming.jumpPrev = incoming.jumpPrev || seat.lastCmd.jumpPrev;
             if (!incoming.jumpId && seat.lastCmd.jumpId) incoming.jumpId = seat.lastCmd.jumpId;
             incoming.interact = incoming.interact || seat.lastCmd.interact;
+            incoming.seeker = incoming.seeker || seat.lastCmd.seeker;
           }
           seat.lastCmd = incoming;
           seat.lastInputAt = performance.now();

@@ -2,6 +2,7 @@ import { MAP_H, MAP_W, UNIT_STATS } from '../sim/constants';
 import { wrapDist } from '../sim/wrap';
 import type { WorldState } from '../sim/types';
 import { cosmeticFor } from './cosmetics';
+import type { View } from './ocean';
 
 interface Pt {
   x: number;
@@ -149,9 +150,23 @@ function twinRibbon(
   }
 }
 
-export function drawWakes(ctx: CanvasRenderingContext2D, now: number): void {
+function trailInView(pts: Pt[], view: View | undefined, pad: number): boolean {
+  if (!view) return true;
+  const x0 = view.x0 - pad;
+  const x1 = view.x1 + pad;
+  const y0 = view.y0 - pad;
+  const y1 = view.y1 + pad;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) return true;
+  }
+  return false;
+}
+
+export function drawWakes(ctx: CanvasRenderingContext2D, now: number, view?: View): void {
   for (const tr of trails.values()) {
     if (tr.air || tr.tank || tr.pts.length < 2) continue;
+    if (!trailInView(tr.pts, view, tr.beam * 3 + 40)) continue;
     const s = Math.min(1, 0.35 + tr.speed * 0.8);
     const c = cosmeticFor('shipTrail', tr.faction);
     if (c?.id === 'wake-foam') {
@@ -171,9 +186,10 @@ export function drawWakes(ctx: CanvasRenderingContext2D, now: number): void {
 }
 
 /** Tank track marks or dust, only for your tanks when a track cosmetic is equipped. */
-export function drawTankTrails(ctx: CanvasRenderingContext2D, now: number): void {
+export function drawTankTrails(ctx: CanvasRenderingContext2D, now: number, view?: View): void {
   for (const tr of trails.values()) {
     if (!tr.tank || tr.pts.length < 2) continue;
+    if (!trailInView(tr.pts, view, tr.beam * 3 + 30)) continue;
     const c = cosmeticFor('tankTrail', tr.faction);
     if (!c) continue;
     const s = Math.min(1, 0.4 + tr.speed * 0.7);
@@ -185,9 +201,10 @@ export function drawTankTrails(ctx: CanvasRenderingContext2D, now: number): void
   }
 }
 
-export function drawContrails(ctx: CanvasRenderingContext2D, now: number): void {
+export function drawContrails(ctx: CanvasRenderingContext2D, now: number, view?: View): void {
   for (const tr of trails.values()) {
     if (!tr.air || tr.pts.length < 2) continue;
+    if (!trailInView(tr.pts, view, 40)) continue;
     const boost = tr.boost ? 1.45 : 1;
     const c = cosmeticFor('jetTrail', tr.faction);
     if (c) {

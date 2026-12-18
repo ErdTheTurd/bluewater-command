@@ -1,4 +1,4 @@
-import { DIFFICULTIES } from '../sim/constants';
+import { DIFFICULTIES, DIFFICULTY_ORDER } from '../sim/constants';
 import type { DifficultyId } from '../sim/types';
 import type { QualityLevel } from '../render/quality';
 import type { MatchMode, SessionStatus } from '../net/session';
@@ -33,7 +33,8 @@ const MARK = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"
 export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCallbacks): MenuApi {
   const el = document.createElement('div');
   el.id = 'menu';
-  const diffs = Object.values(DIFFICULTIES);
+  const diffs = DIFFICULTY_ORDER.map((id) => DIFFICULTIES[id]);
+  const defaultDiff = DIFFICULTIES.fleet;
   el.innerHTML = `
     <div class="m-panel">
       <div class="m-top">${MARK}<span>Bluewater</span><span class="sp"></span><span>v0.3</span></div>
@@ -65,10 +66,13 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
             (d) =>
               `<button type="button" role="radio" data-diff="${d.id}" class="${d.id === 'fleet' ? 'on' : ''}" aria-checked="${d.id === 'fleet'}">
                 <span class="dn">${d.label}</span><span class="dr">${d.rivalCount} AI</span>
-                <span class="db">${d.blurb}</span>
               </button>`,
           )
           .join('')}
+      </div>
+      <div class="diff-info" id="diff-info">
+        <span class="diff-meta" id="diff-meta">${defaultDiff.label} · ${defaultDiff.rivalCount} AI</span>
+        <span class="diff-blurb" id="diff-blurb">${defaultDiff.blurb}</span>
       </div>
       <button type="button" class="btn primary" id="btn-start" disabled><span id="start-label">Loading map</span><i class="prog" id="start-prog"></i></button>
       <div class="m-lobby hidden" id="lobby">
@@ -141,10 +145,15 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
     setMode(btn.dataset.mode as MenuPlayMode);
   });
 
+  const diffMeta = el.querySelector('#diff-meta') as HTMLElement;
+  const diffBlurb = el.querySelector('#diff-blurb') as HTMLElement;
   el.querySelector('#diff')!.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-diff]') as HTMLButtonElement | null;
     if (!btn) return;
     difficulty = btn.dataset.diff as DifficultyId;
+    const tuning = DIFFICULTIES[difficulty];
+    diffMeta.textContent = `${tuning.label} · ${tuning.rivalCount} AI`;
+    diffBlurb.textContent = tuning.blurb;
     el.querySelectorAll('#diff button').forEach((b) => {
       b.classList.toggle('on', b === btn);
       b.setAttribute('aria-checked', String(b === btn));

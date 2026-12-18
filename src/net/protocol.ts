@@ -17,7 +17,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 4 as const;
+export const PROTOCOL_VERSION = 6 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
