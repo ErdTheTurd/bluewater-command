@@ -38,6 +38,7 @@ import {
 } from './sim/powers/coins';
 import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
 import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
+import { UNIT_STATS } from './sim/constants';
 import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
 import { ownedJets, pickRandomOwnedJet } from './sim/units';
 import { CommandBar } from './ui/commandBar';
@@ -117,6 +118,10 @@ function main(): void {
   /** The unit we last drove, so we can notice when it dies. */
   let watchedControlId = 0;
   let spawnHoverId = -1;
+  /** Why the picker opened, so the default button knows if this is a respawn after a loss. */
+  let spawnReason: 'start' | 'lost' | 'manual' = 'start';
+  /** Kind of the unit that was lost, for the respawn text. */
+  let lostKindLabel = '';
   let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
   let challengeList: ChallengeProgress[] = [];
@@ -376,7 +381,8 @@ function main(): void {
     if (!getControlled(world)) return;
     spawnPrevStrategic = world.strategicView;
     world.strategicView = true;
-    spawnPick.open(world, reason);
+    spawnPick.open(world, reason, lostKindLabel);
+    spawnReason = reason;
     spawnHoverId = -1;
     if (!online && !paused) {
       paused = true;
@@ -403,7 +409,17 @@ function main(): void {
     else queueWorldCmd(u.id, cmd);
   }
 
+  function sendRespawnHome(): void {
+    if (!world) return;
+    const u = getControlled(world);
+    if (!u) return;
+    const cmd = { k: 'respawnHome' as const };
+    if (online && lastNetStatus?.phase === 'playing') online.requestWorldCmd(u.id, cmd);
+    else queueWorldCmd(u.id, cmd);
+  }
+
   spawnPick.onDefault = () => {
+    if (spawnReason === 'lost') sendRespawnHome();
     closeSpawnPicker();
     watchedControlId = world?.controlId ?? 0;
   };
@@ -1066,7 +1082,11 @@ function main(): void {
           ? world.units.find((x) => x.id === watchedControlId && x.alive)
           : null;
         const now = getControlled(world);
-        if (watchedControlId && !prev && now && !now.autoDrive) openSpawnPicker('lost');
+        if (watchedControlId && !prev && now && !now.autoDrive) {
+          const lost = world.factions[world.playerFaction]?.respawnKind ?? null;
+          lostKindLabel = lost ? UNIT_STATS[lost].label.toLowerCase() : '';
+          openSpawnPicker('lost');
+        }
         watchedControlId = now?.id ?? 0;
       } else if (spawnPick.isOpen() && world.phase !== 'playing') {
         closeSpawnPicker();

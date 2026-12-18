@@ -1,7 +1,7 @@
 import type { WorldState } from '../sim/types';
 
 export interface SpawnPickApi {
-  open(world: WorldState, reason: 'start' | 'lost' | 'manual'): void;
+  open(world: WorldState, reason: 'start' | 'lost' | 'manual', lostLabel?: string): void;
   close(): void;
   isOpen(): boolean;
   refresh(world: WorldState): void;
@@ -42,16 +42,16 @@ export function mountSpawnPick(root: HTMLElement): SpawnPickApi {
   const api: SpawnPickApi = {
     onPick: null,
     onDefault: null,
-    open(_w, r) {
+    open(_w, r, lostLabel) {
 
       open = true;
       el.classList.remove('hidden');
       when.textContent = r === 'lost' ? 'Respawn' : r === 'manual' ? 'Redeploy' : 'Match start';
       text.textContent =
         r === 'lost'
-          ? 'Your last unit went down. Click one of your islands to come back there, or click an enemy island if you want to drop straight into their defenses.'
+          ? 'Your ' + (lostLabel || 'unit') + ' went down. You will come back in the same kind of unit. Click one of your islands to respawn there, or click an enemy island if you want to drop straight into their defenses.'
           : 'Click one of your islands to spawn there. You can also click an enemy island, but they will start shooting at you right away.';
-      btn.textContent = r === 'start' ? 'Start at home' : 'Stay where you are';
+      btn.textContent = r === 'lost' ? 'Respawn at home' : r === 'start' ? 'Start at home' : 'Stay where you are';
       hover.textContent = 'Move over an island to see where you would land.';
     },
     close() {
