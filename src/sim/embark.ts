@@ -1,3 +1,4 @@
+import { unitDisplayName } from './labels';
 /**
  * Carrier deck landings and shipboard tank cargo.
  * Host-authoritative: parked jets and embarked tanks follow their host each tick.
@@ -515,10 +516,12 @@ export function loseEmbarkedWithHost(world: WorldState, host: UnitState): void {
       value: 0,
     });
     if (u.faction === world.playerFaction) {
+      const uLabel = unitDisplayName(world, u);
+      const hLabel = unitDisplayName(world, host);
       world.message =
         u.kind === 'fighter'
-          ? `${u.name} went down with ${host.name}.`
-          : `${u.name} was lost when ${host.name} sank.`;
+          ? `${uLabel} went down with ${hLabel}.`
+          : `${uLabel} was lost when ${hLabel} sank.`;
       world.messageT = 2.8;
     }
   }

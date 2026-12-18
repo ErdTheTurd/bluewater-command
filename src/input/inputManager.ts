@@ -67,6 +67,7 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (typingTarget(e.target)) return;
     if (e.repeat) return;
     keys.add(e.code);
     if (e.code === 'Tab') {

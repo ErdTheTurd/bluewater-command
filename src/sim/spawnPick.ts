@@ -3,6 +3,7 @@
  * owns, or onto an enemy-held island where the defenders open fire right away.
  */
 import { NEUTRAL_OWNER } from './constants';
+import { unitDisplayName } from './labels';
 import { isLandKind, landAt } from './map';
 import type { Rng } from './rng';
 import type { FactionId, TerritoryDef, UnitState, WorldState } from './types';
@@ -113,7 +114,7 @@ export function applySpawnAt(
 
   if (kind === 'own') {
     u.invuln = Math.max(u.invuln, SPAWN_SHIELD);
-    return { ok: true, message: `${u.name} spawned at ${t.name}.` };
+    return { ok: true, message: `${unitDisplayName(world, u)} spawned at ${t.name}.` };
   }
 
   // Enemy island: no shield, and everyone nearby reacts at once.
@@ -127,6 +128,6 @@ export function applySpawnAt(
   if (world.aaTimer[t.id] !== undefined) world.aaTimer[t.id] = 0;
   return {
     ok: true,
-    message: `${u.name} spawned on ${t.name}, which the enemy holds. They are already shooting at you.`,
+    message: `${unitDisplayName(world, u)} spawned on ${t.name}, which the enemy holds. They are already shooting at you.`,
   };
 }

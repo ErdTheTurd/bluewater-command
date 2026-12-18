@@ -1,3 +1,4 @@
+import { unitDisplayName } from '../labels';
 /**
  * Autodrive brain: sticky control transfer, land conquest, and team radio.
  * Deterministic — no Math.random; uses world.time / unit ids for pacing.
@@ -60,11 +61,12 @@ export function pushTeamComm(
   u: UnitState,
   text: string,
 ): void {
+  const label = unitDisplayName(world, u);
   const entry: TeamComm = {
     id: world.nextId++,
     faction: u.faction,
     unitId: u.id,
-    name: u.name,
+    name: label,
     text,
     time: world.time,
   };
@@ -74,7 +76,7 @@ export function pushTeamComm(
   }
   // Local player toast mirrors the latest friendly radio line.
   if (u.faction === world.playerFaction) {
-    world.message = `${u.name}: ${text}`;
+    world.message = `${label}: ${text}`;
     world.messageT = Math.min(3.2, Math.max(world.messageT, 2.4));
   }
 }

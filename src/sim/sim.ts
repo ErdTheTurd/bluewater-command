@@ -23,6 +23,7 @@ import { Rng } from './rng';
 import { tickAi } from './ai';
 import { tickDockedShips } from './shipfuel';
 import { steerSeeker, tickSeekerReloads, tryFireSeeker } from './seekers';
+import { factionDisplayName } from './labels';
 import { checkVictory, countOwned, tickTerritory } from './territory';
 import {
   applyUnitCommand,
@@ -524,36 +525,38 @@ function driveHuman(
   controlId: number,
   playerCmd: UnitCommand | null,
   rng: Rng,
+  isLocal: boolean,
+  skip?: ReadonlySet<number>,
 ): number {
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
   let nextControl = controlId;
   const prevControl = controlId;
   if (cmd.jumpNext) {
-    nextControl = cycleControl(world, faction, nextControl, 1);
+    nextControl = cycleControl(world, faction, nextControl, 1, skip);
     world.events.push({ type: 'jump', x: 0, y: 0, unitId: nextControl, faction });
     const u = world.units.find((x) => x.id === nextControl);
     if (u) {
       u.controlLock = 0.15;
       transferAutodrive(world, faction, prevControl, u);
-      if (faction === world.playerFaction) {
+      if (isLocal) {
         world.message = `You're now controlling ${u.name}.`;
         world.messageT = 2;
       }
     }
   } else if (cmd.jumpPrev) {
-    nextControl = cycleControl(world, faction, nextControl, -1);
+    nextControl = cycleControl(world, faction, nextControl, -1, skip);
     world.events.push({ type: 'jump', x: 0, y: 0, unitId: nextControl, faction });
     const u = world.units.find((x) => x.id === nextControl);
     if (u) {
       u.controlLock = 0.15;
       transferAutodrive(world, faction, prevControl, u);
-      if (faction === world.playerFaction) {
+      if (isLocal) {
         world.message = `You're now controlling ${u.name}.`;
         world.messageT = 2;
       }
     }
   } else if (cmd.jumpId > 0) {
-    const target = world.units.find((u) => u.id === cmd.jumpId && u.alive && u.faction === faction);
+    const target = world.units.find((u) => u.id === cmd.jumpId && u.alive && u.faction === faction && (!skip || !skip.has(u.id)));
     if (target) {
       nextControl = target.id;
       target.controlLock = 0.15;
@@ -565,7 +568,7 @@ function driveHuman(
         unitId: target.id,
         faction,
       });
-      if (faction === world.playerFaction) {
+      if (isLocal) {
         world.message = `You're now controlling ${target.name}.`;
         world.messageT = 2;
       }
@@ -575,7 +578,7 @@ function driveHuman(
   let controlled = world.units.find((u) => u.id === nextControl && u.alive);
   if (!controlled) {
     // Controlled unit died or vanished — keep autodrive sticky on the next hull.
-    nextControl = cycleControl(world, faction, 0, 1);
+    nextControl = cycleControl(world, faction, 0, 1, skip);
     controlled = world.units.find((u) => u.id === nextControl && u.alive);
     if (controlled) transferAutodrive(world, faction, prevControl, controlled);
     else clearAutodriveIfNoUnits(world, faction);
@@ -625,12 +628,18 @@ export function stepWorld(
   getSpatialHash().rebuild(world.units);
 
   const skip = new Set<number>();
-  world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd, rng);
+  if (opts?.remotes) {
+    for (const remote of opts.remotes) {
+      if (remote.controlId > 0) skip.add(remote.controlId);
+    }
+  }
+  world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd, rng, true, skip);
   skip.add(world.controlId);
 
   if (opts?.remotes) {
     for (const remote of opts.remotes) {
-      remote.controlId = driveHuman(world, remote.faction, remote.controlId, remote.cmd, rng);
+      skip.delete(remote.controlId);
+      remote.controlId = driveHuman(world, remote.faction, remote.controlId, remote.cmd, rng, false, skip);
       skip.add(remote.controlId);
     }
   }
@@ -794,7 +803,7 @@ export function territoryShare(world: WorldState, faction: FactionId): number {
 export function summarizeFactions(world: WorldState) {
   return world.factions.map((f) => ({
     id: f.id,
-    name: f.name,
+    name: factionDisplayName(world, f.id),
     color: f.color,
     treasury: f.treasury,
     territories: countOwned(world, f.id),
