@@ -12,6 +12,15 @@ import {
   type CoinSave,
 } from '../sim/powers/coins';
 import type { MaterialKind } from '../sim/types';
+import {
+  COSMETICS,
+  SLOT_LABEL,
+  equip,
+  equippedId,
+  isOwned,
+  markOwned,
+  type CosmeticSlot,
+} from '../render/cosmetics';
 
 export interface ShopApi {
   open(): void;
@@ -126,6 +135,8 @@ export function mountShop(root: HTMLElement): ShopApi {
         ${materialRow(s, 'metal', 'Metal', 'Rebar and plate for a brand new cay in open water.')}
         ${materialRow(s, 'concrete', 'Concrete', 'Sets the core of grown shore and new islands.')}
         ${materialRow(s, 'water', 'Fresh water', 'For desalination gear and crops on young land.')}
+        <div class="shop-sec" id="shop-cosmetics"><span>Cosmetics</span><small>Looks only, nothing here changes how a unit fights.</small></div>
+        ${cosmeticRows()}
       `;
     },
   };
@@ -142,9 +153,47 @@ export function mountShop(root: HTMLElement): ShopApi {
         </button>`;
   }
 
+
+  function cosmeticRows(): string {
+    const slots: CosmeticSlot[] = ['shipTrail', 'jetTrail', 'tankTrail', 'paint', 'flag', 'tracer'];
+    let html = '';
+    for (const slot of slots) {
+      html += `<div class="shop-slot">${SLOT_LABEL[slot]}</div>`;
+      for (const c of COSMETICS.filter((x) => x.slot === slot)) {
+        const owned = isOwned(c.id);
+        const on = equippedId(slot) === c.id;
+        const action = !owned ? fmt(c.price) : on ? 'Unequip' : 'Equip';
+        html += `<button type="button" class="shop-row cosmetic${on ? ' equipped' : ''}" data-cos="${c.id}">
+          <span class="cos-chip" style="--a: rgb(${c.rgb}); --b: rgb(${c.rgb2 ?? c.rgb})" data-slot="${slot}"></span>
+          <span class="shop-name">${c.name}</span>
+          <span class="shop-blurb">${c.blurb}</span>
+          <span class="shop-price">${action}</span>
+        </button>`;
+      }
+    }
+    return html;
+  }
+
   rows.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest('button[data-buy]') as HTMLButtonElement | null;
+    const btn = (e.target as HTMLElement).closest('button[data-buy], button[data-cos]') as HTMLButtonElement | null;
     if (!btn || btn.disabled) return;
+    const cos = btn.dataset.cos;
+    if (cos) {
+      const item = COSMETICS.find((c) => c.id === cos);
+      if (!item) return;
+      if (!isOwned(cos)) {
+        const next = spendCoins(item.price);
+        if (!next) return;
+        markOwned(cos);
+        equip(cos);
+        api.refresh();
+        api.onChange?.(next);
+        return;
+      }
+      equip(cos);
+      api.refresh();
+      return;
+    }
     const buy = btn.dataset.buy;
     let s = loadCoins();
     if (buy === 'icbm') {

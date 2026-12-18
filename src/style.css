@@ -1762,3 +1762,161 @@ body.sheet-open #challenge-panel {
     max-width: min(200px, 46vw);
   }
 }
+
+/* Spawn picker note. Sits over the strategic map while you choose an island. */
+#spawn-pick {
+  left: var(--pad);
+  bottom: calc(var(--pad) + 8px);
+  width: 292px;
+  z-index: 40;
+  font-family: var(--head);
+  box-shadow: 3px 4px 0 rgba(0, 0, 0, 0.35);
+}
+#spawn-pick.hidden {
+  display: none;
+}
+#spawn-pick .sp-body {
+  padding: 10px 12px 12px;
+}
+#spawn-pick .sp-text {
+  margin: 0 0 9px;
+  font-family: var(--body);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
+#spawn-pick .sp-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 0 7px;
+  border-top: 1px dashed var(--line);
+  border-bottom: 1px dashed var(--line);
+  font-family: var(--body);
+  font-size: 12.5px;
+  color: var(--mut);
+}
+#spawn-pick .sp-legend span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#spawn-pick .sp-sw {
+  width: 18px;
+  height: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  display: inline-block;
+}
+#spawn-pick .sp-sw.own {
+  background: #3e86d4;
+}
+#spawn-pick .sp-sw.foe {
+  background: repeating-linear-gradient(135deg, #c9443f 0 4px, #8b5fbf 4px 8px);
+}
+#spawn-pick .sp-sw.neu {
+  background: #c4b89a;
+  opacity: 0.45;
+}
+#spawn-pick .sp-hover {
+  margin: 8px 0 10px;
+  min-height: 32px;
+  font-family: var(--body);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--mut);
+}
+#spawn-pick .btn {
+  width: 100%;
+}
+.u-kills {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--mut);
+}
+.u-kills b {
+  color: var(--text);
+  font-weight: 500;
+}
+.u-kills .kb {
+  color: var(--acc);
+  letter-spacing: 0.02em;
+}
+.u-kills.idle .kb {
+  color: var(--dim);
+}
+
+/* Cosmetics section in the shop. */
+.shop-sec {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 16px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line2);
+  font-family: var(--head);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.shop-sec small {
+  font-family: var(--body);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--mut);
+}
+.shop-slot {
+  margin: 8px 0 3px 2px;
+  font-family: var(--body);
+  font-size: 12.5px;
+  color: var(--mut);
+}
+.shop-row.cosmetic {
+  grid-template-columns: 26px 1fr auto;
+}
+.shop-row.cosmetic .cos-chip {
+  grid-column: 1;
+  grid-row: 1 / 3;
+}
+.shop-row.cosmetic .shop-name,
+.shop-row.cosmetic .shop-blurb {
+  grid-column: 2;
+}
+.shop-row.cosmetic .shop-price {
+  grid-column: 3;
+}
+.shop-row.cosmetic.equipped {
+  border-color: var(--acc);
+  box-shadow: inset 3px 0 0 var(--acc);
+}
+.cos-chip {
+  grid-row: span 2;
+  width: 22px;
+  height: 22px;
+  align-self: center;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(90deg, var(--a) 0 50%, var(--b) 50% 100%);
+}
+.cos-chip[data-slot="shipTrail"],
+.cos-chip[data-slot="jetTrail"],
+.cos-chip[data-slot="tankTrail"] {
+  background:
+    linear-gradient(180deg, transparent 0 38%, var(--a) 38% 62%, transparent 62%),
+    #0d2a40;
+}
+.cos-chip[data-slot="tankTrail"] {
+  background:
+    linear-gradient(180deg, transparent 0 30%, var(--a) 30% 42%, transparent 42% 58%, var(--a) 58% 70%, transparent 70%),
+    #3a3326;
+}
+.cos-chip[data-slot="tracer"] {
+  background:
+    linear-gradient(115deg, transparent 0 30%, var(--a) 30% 70%, transparent 70%),
+    #0d1a24;
+}

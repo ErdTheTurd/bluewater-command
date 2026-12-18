@@ -190,6 +190,8 @@ export interface UnitState {
   isBoss: boolean;
   /** Escort phantom (not a full unit for AI; tracked in world.escorts). */
   isEscort: boolean;
+  /** Enemy units this one has destroyed since it last spawned. Resets on death. */
+  kills: number;
 }
 
 export type AiMode =
@@ -362,7 +364,8 @@ export type WorldCmd =
   | { k: 'icbm'; targetId: number }
   | { k: 'capture'; territoryId: number }
   | { k: 'growLand'; territoryId: number; x: number; y: number }
-  | { k: 'newIsland'; x: number; y: number };
+  | { k: 'newIsland'; x: number; y: number }
+  | { k: 'spawnAt'; territoryId: number };
 
 export interface CaptureProgress {
   territoryId: number;
