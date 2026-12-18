@@ -86,6 +86,14 @@ export interface FactionState {
   respawnKind?: UnitKind | null;
   /** Control id handed to this faction's driver after a respawn made a new unit. */
   respawnControlId?: number;
+  /** Stored ICBM launches this navy's human reported, for autodrive jet strikes. */
+  icbmStock?: number;
+  /** This navy's human reported god mode, which makes autodrive strikes unlimited. */
+  icbmGod?: boolean;
+  /** Autodrive launches not yet paid for by the owning player. */
+  icbmAutoUsed?: number;
+  /** World time before which this navy's autodrive jets will not launch again. */
+  icbmAutoReadyAt?: number;
 }
 
 /** Short team radio line shown in the HUD comms feed. */
@@ -397,7 +405,11 @@ export type WorldCmd =
   | { k: 'teamRadio'; text: string }
   | { k: 'speed'; v: number }
   | { k: 'size'; v: number }
-  | { k: 'icbm'; targetId: number }
+  | { k: 'icbm'; targetId: number; island?: boolean }
+  /** Report this player's stored ICBM launches (and god mode) so autodrive jets can use them. */
+  | { k: 'icbmStock'; n: number; god: boolean }
+  /** The owning player paid for one autodrive launch out of their stored uses. */
+  | { k: 'icbmAutoAck' }
   | { k: 'capture'; territoryId: number }
   | { k: 'growLand'; territoryId: number; x: number; y: number }
   | { k: 'newIsland'; x: number; y: number }

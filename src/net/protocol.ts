@@ -17,7 +17,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 6 as const;
+export const PROTOCOL_VERSION = 7 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -84,6 +84,8 @@ export type FactionTuple = [
   isPlayer: number,
   /** bit0 sticky autoDrive intent */
   flags: number,
+  /** Autodrive ICBM launches not yet paid for by the owning player. */
+  icbmAutoUsed?: number,
 ];
 
 /** Compact sim event for client effects, audio and kill counter. */
@@ -453,6 +455,8 @@ export function worldToSnapshot(
       f.alive ? 1 : 0,
       f.isPlayer ? 1 : 0,
       f.autoDrive ? 1 : 0,
+      // Autodrive ICBM launches the owning player still has to pay for.
+      f.icbmAutoUsed || 0,
     ]),
     units: world.units.filter((u) => u.alive).map(unitToTuple),
     projectiles: world.projectiles.map(projectileToTuple),
