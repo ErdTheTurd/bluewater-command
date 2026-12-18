@@ -1,9 +1,12 @@
 /**
  * Host-authoritative match session over P2PTransport.
- * Host runs the sim; clients send inputs / optional worldcmds and render snapshots.
+ * Host runs the sim and sends true delta snapshots; clients send inputs / optional worldcmds
+ * and smoothly interpolate snapshots at 60 FPS.
  */
 
 import { commandFromTuple, commandToTuple } from '../sim/commands';
+import { MAP_H, MAP_W } from '../sim/constants';
+import { wrapCoord, wrapDelta1 } from '../sim/wrap';
 import { decodeCommand, encodeCommand } from '../sim/powers/worldCmd';
 import {
   createWorld,
@@ -13,17 +16,22 @@ import {
 } from '../sim/sim';
 import type { DifficultyId, FactionId, UnitCommand, WorldCmd, WorldState } from '../sim/types';
 import { applyDelta, applySnapshot, worldFromSnapshot } from './apply';
+import { ClientInterpolator } from './clientInterp';
 import { LOBBY_MS, NET, ROOM_CAPACITY, makeRoomCode, normalizeRoomCode } from './config';
 import {
   PROTOCOL_VERSION,
+  eventToTuple,
   projectileToTuple,
   unitToTuple,
   worldToSnapshot,
   type DeltaMsg,
+  type FactionTuple,
   type InputMsg,
   type LobbyMsg,
+  type NetEventTuple,
   type NetMessage,
   type StartMsg,
+  type UnitTuple,
 } from './protocol';
 import { P2PTransport } from './p2pTransport';
 import type { TransportPeer } from './transport';
@@ -47,6 +55,8 @@ export interface SessionStatus {
   room: string;
   isHost: boolean;
   cheats: boolean;
+  /** Host setting: put every human player on the same team (Navy 1) against AI. */
+  allHumansOneTeam: boolean;
   seats: Seat[];
   rttMs: number;
   path: 'direct' | 'relay' | 'none';
@@ -91,6 +101,49 @@ const CHEAT_KINDS = new Set<WorldCmd['k']>([
   'allNuke',
 ]);
 
+function hasEdgeAction(cmd: UnitCommand): boolean {
+  return Boolean(cmd.jumpNext || cmd.jumpPrev || cmd.jumpId > 0 || cmd.interact);
+}
+
+interface SentUnit {
+  tuple: UnitTuple;
+  time: number;
+}
+
+function tupleChanged(prev: SentUnit | undefined, b: UnitTuple, nowTime: number): boolean {
+  if (!prev) return true;
+  const a = prev.tuple;
+  if (
+    a[1] !== b[1] ||
+    a[2] !== b[2] ||
+    a[9] !== b[9] ||
+    a[10] !== b[10] ||
+    a[13] !== b[13] ||
+    a[14] !== b[14] ||
+    a[15] !== b[15] ||
+    a[16] !== b[16] ||
+    a[17] !== b[17]
+  ) {
+    return true;
+  }
+  const dt = Math.max(0, nowTime - prev.time);
+  if (dt >= 1.1) return true;
+  const ex = wrapCoord(a[3] + a[5] * dt, MAP_W);
+  const ey = wrapCoord(a[4] + a[6] * dt, MAP_H);
+  if (
+    Math.abs(wrapDelta1(b[3] - ex, MAP_W)) >= 3.5 ||
+    Math.abs(wrapDelta1(b[4] - ey, MAP_H)) >= 3.5 ||
+    Math.abs(a[5] - b[5]) >= 4 ||
+    Math.abs(a[6] - b[6]) >= 4 ||
+    Math.abs(a[7] - b[7]) >= 8 ||
+    Math.abs(a[8] - b[8]) >= 10 ||
+    Math.abs(a[12] - b[12]) >= 80
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export class MatchSession {
   private transport: P2PTransport | null = null;
   private handlers: SessionHandlers;
@@ -99,6 +152,7 @@ export class MatchSession {
   private room = '';
   private isHost = false;
   private cheats = false;
+  private allHumansOneTeam = false;
   private seats = new Map<string, Seat>();
   private localName = 'Commander';
   private localFaction: FactionId = 0;
@@ -109,11 +163,18 @@ export class MatchSession {
   private lobbyTimer = 0;
   private lastSnapAt = 0;
   private lastFullAt = 0;
-  private knownUnitIds = new Set<number>();
-  private knownProjIds = new Set<number>();
+  private deltaSeq = 0;
+  private lastSentUnits = new Map<number, SentUnit>();
+  private sentProjIds = new Set<number>();
+  private lastSentOwnership: number[] = [];
+  private lastSentControls = '';
+  private lastSentCommsId = 0;
+  private lastSentPhase = '';
+  private pendingEvents: NetEventTuple[] = [];
   private pendingWorldCmds: Array<{ peerId: string; unitId: number; cmd: WorldCmd }> = [];
   private lastInputSentAt = 0;
-  private lastInputTuple: string = '';
+  private lastInputTuple = '';
+  private interp = new ClientInterpolator();
 
   constructor(handlers: SessionHandlers = {}) {
     this.handlers = handlers;
@@ -126,6 +187,7 @@ export class MatchSession {
       room: this.room,
       isHost: this.isHost,
       cheats: this.cheats,
+      allHumansOneTeam: this.allHumansOneTeam,
       seats: [...this.seats.values()],
       rttMs: this.transport?.rttMs ?? 0,
       path: this.transport?.connectionPath ?? 'none',
@@ -145,6 +207,7 @@ export class MatchSession {
     this.difficulty = difficulty;
     this.room = makeRoomCode();
     this.cheats = false;
+    this.allHumansOneTeam = false;
     this.transport = new P2PTransport({
       role: 'host',
       name: this.localName,
@@ -226,6 +289,7 @@ export class MatchSession {
     this.difficulty = difficulty;
     this.room = room;
     this.cheats = false;
+    this.allHumansOneTeam = false;
     this.transport = new P2PTransport({
       role: 'host',
       name: this.localName,
@@ -255,12 +319,15 @@ export class MatchSession {
     const me = this.transport && this.seats.get(this.transport.id);
     if (!me) return;
     me.ready = ready;
-    this.transport?.broadcast({
-      v: PROTOCOL_VERSION,
-      kind: 'ready',
-      peerId: me.peerId,
-      ready,
-    });
+    this.transport?.broadcast(
+      {
+        v: PROTOCOL_VERSION,
+        kind: 'ready',
+        peerId: me.peerId,
+        ready,
+      },
+      { reliable: true },
+    );
     if (this.isHost) this.broadcastLobby();
     this.emitStatus();
   }
@@ -268,7 +335,18 @@ export class MatchSession {
   setCheats(enabled: boolean): void {
     if (!this.isHost) return;
     this.cheats = enabled;
-    this.transport?.broadcast({ v: PROTOCOL_VERSION, kind: 'cheats', enabled });
+    this.transport?.broadcast({ v: PROTOCOL_VERSION, kind: 'cheats', enabled }, { reliable: true });
+    this.broadcastLobby();
+    this.emitStatus();
+  }
+
+  setAllHumansOneTeam(enabled: boolean): void {
+    if (!this.isHost) return;
+    this.allHumansOneTeam = enabled;
+    this.transport?.broadcast(
+      { v: PROTOCOL_VERSION, kind: 'teamMode', allHumansOneTeam: enabled },
+      { reliable: true },
+    );
     this.broadcastLobby();
     this.emitStatus();
   }
@@ -284,6 +362,44 @@ export class MatchSession {
     if (Date.now() >= this.startsAt) this.beginPlaying();
   }
 
+  private peerControlsMap(): Record<string, number> {
+    const map: Record<string, number> = {};
+    for (const s of this.seats.values()) {
+      if (!s.ai && s.controlId > 0) map[s.peerId] = s.controlId;
+    }
+    return map;
+  }
+
+  private syncHumanLabels(world: WorldState): void {
+    const drivers: Record<number, string> = {};
+    const byFaction: Partial<Record<FactionId, string[]>> = {};
+    for (const seat of this.seats.values()) {
+      if (seat.ai) continue;
+      if (seat.controlId > 0) drivers[seat.controlId] = seat.name;
+      const list = (byFaction[seat.faction] ??= []);
+      if (!list.includes(seat.name)) list.push(seat.name);
+    }
+    world.humanDrivers = drivers;
+    world.factionHumans = byFaction;
+    world.playerName = this.localName;
+  }
+
+  private pickDistinctUnit(world: WorldState, faction: FactionId, taken: Set<number>): number {
+    const free = world.units.find(
+      (x) => x.alive && x.faction === faction && x.kind !== 'soldier' && !taken.has(x.id),
+    );
+    if (free) {
+      taken.add(free.id);
+      return free.id;
+    }
+    const fallback = world.units.find((x) => x.alive && x.faction === faction);
+    if (fallback) {
+      taken.add(fallback.id);
+      return fallback.id;
+    }
+    return 0;
+  }
+
   private beginPlaying(): void {
     if (!this.isHost || !this.transport) return;
     window.clearInterval(this.lobbyTimer);
@@ -291,9 +407,10 @@ export class MatchSession {
     this.assignFactions();
     const world = createWorld(this.seed, this.difficulty);
     this.markHumanFactions(world);
+    const taken = new Set<number>();
     for (const seat of this.seats.values()) {
-      const u = world.units.find((x) => x.alive && x.faction === seat.faction);
-      seat.controlId = u?.id ?? 0;
+      if (seat.ai) continue;
+      seat.controlId = this.pickDistinctUnit(world, seat.faction, taken);
     }
     const hostSeat = this.seats.get(this.transport.id);
     if (hostSeat) {
@@ -301,23 +418,27 @@ export class MatchSession {
       world.controlId = hostSeat.controlId;
       this.localFaction = hostSeat.faction;
     }
+    this.syncHumanLabels(world);
     this.world = world;
     this.phase = 'playing';
-    this.knownUnitIds = new Set(world.units.filter((u) => u.alive).map((u) => u.id));
-    this.knownProjIds = new Set(world.projectiles.map((p) => p.id));
+    this.resetDeltaTracking(world);
+
+    const peerControls = this.peerControlsMap();
     const start: StartMsg = {
       v: PROTOCOL_VERSION,
       kind: 'start',
       seed: this.seed,
       difficulty: this.difficulty,
       cheats: this.cheats,
+      allHumansOneTeam: this.allHumansOneTeam,
       assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
       snapshot: worldToSnapshot(
         world,
         [...this.seats.values()].map((s) => s.controlId),
+        peerControls,
       ),
     };
-    this.transport.broadcast(start);
+    this.transport.broadcast(start, { reliable: true });
     this.lastSnapAt = performance.now();
     this.lastFullAt = performance.now();
     this.emitStatus();
@@ -325,9 +446,27 @@ export class MatchSession {
     this.handlers.onWorld?.(world);
   }
 
+  private resetDeltaTracking(world: WorldState): void {
+    this.lastSentUnits.clear();
+    for (const u of world.units) {
+      if (u.alive) this.lastSentUnits.set(u.id, { tuple: unitToTuple(u), time: world.time });
+    }
+    this.sentProjIds = new Set(world.projectiles.map((p) => p.id));
+    this.lastSentOwnership = world.ownership.slice();
+    this.lastSentControls = JSON.stringify(this.peerControlsMap());
+    this.lastSentCommsId = world.comms.length ? world.comms[world.comms.length - 1]!.id : 0;
+    this.lastSentPhase = `${world.phase}:${world.winner ?? -1}`;
+    this.pendingEvents = [];
+    this.deltaSeq = 0;
+  }
+
   private assignFactions(): void {
     const humans = [...this.seats.values()].filter((s) => !s.ai);
     humans.sort((a, b) => a.peerId.localeCompare(b.peerId));
+    if (this.allHumansOneTeam) {
+      for (const s of humans) s.faction = 0 as FactionId;
+      return;
+    }
     let f = 0 as FactionId;
     for (const s of humans) {
       s.faction = f;
@@ -354,6 +493,7 @@ export class MatchSession {
     }
 
     const remotes: RemoteHumanInput[] = [];
+    const activeRemoteSeats: Seat[] = [];
     for (const seat of this.seats.values()) {
       if (seat.peerId === this.transport.id) continue;
       if (seat.ai) continue;
@@ -363,18 +503,32 @@ export class MatchSession {
         controlId: seat.controlId,
         cmd: stale ? null : seat.lastCmd,
       });
+      activeRemoteSeats.push(seat);
     }
 
     stepWorld(this.world, localCmd, { remotes });
-    let ri = 0;
-    for (const seat of this.seats.values()) {
-      if (seat.peerId === this.transport.id) {
-        seat.controlId = this.world.controlId;
-        continue;
-      }
-      if (seat.ai) continue;
-      const r = remotes[ri++];
+
+    // Consume one-shot edge triggers so a single button press never repeats across ticks.
+    for (let i = 0; i < activeRemoteSeats.length; i++) {
+      const seat = activeRemoteSeats[i]!;
+      const r = remotes[i];
       if (r) seat.controlId = r.controlId;
+      if (seat.lastCmd) {
+        seat.lastCmd.jumpNext = false;
+        seat.lastCmd.jumpPrev = false;
+        seat.lastCmd.jumpId = 0;
+        seat.lastCmd.interact = false;
+      }
+    }
+    const hostSeat = this.seats.get(this.transport.id);
+    if (hostSeat) hostSeat.controlId = this.world.controlId;
+    this.syncHumanLabels(this.world);
+
+    // Collect compact sim events for the next delta.
+    for (const ev of this.world.events) {
+      if (this.pendingEvents.length >= 24) break;
+      const t = eventToTuple(ev);
+      if (t) this.pendingEvents.push(t);
     }
 
     this.maybeBroadcastState(now);
@@ -382,16 +536,27 @@ export class MatchSession {
     return this.world;
   }
 
+  /** Advance smooth client-side interpolation, projectiles, and VFX between host deltas. */
+  clientStep(dt: number, localCmd: UnitCommand | null): WorldState | null {
+    if (this.isHost || this.phase !== 'playing' || !this.world) return this.world;
+    this.interp.step(this.world, dt, localCmd);
+    return this.world;
+  }
+
   sendInput(cmd: UnitCommand): void {
     if (this.isHost || !this.transport || this.phase !== 'playing') return;
+    const edge = hasEdgeAction(cmd);
     const tuple = commandToTuple(cmd);
     const key = tuple.join(',');
     const now = performance.now();
     const active = Math.abs(cmd.throttle) > 0.02 || Math.abs(cmd.steer) > 0.02 || cmd.fire;
     const changed = key !== this.lastInputTuple;
     const minGap = active ? NET.inputMinIntervalMs : NET.inputHeartbeatMs;
-    if (!changed && now - this.lastInputSentAt < minGap) return;
-    if (changed && now - this.lastInputSentAt < NET.inputMinIntervalMs * 0.5) return;
+
+    if (!edge) {
+      if (!changed && now - this.lastInputSentAt < minGap) return;
+      if (changed && now - this.lastInputSentAt < NET.inputMinIntervalMs * 0.5) return;
+    }
     this.lastInputSentAt = now;
     this.lastInputTuple = key;
     const msg: InputMsg = {
@@ -401,7 +566,7 @@ export class MatchSession {
       peerId: this.transport.id,
       cmd: tuple,
     };
-    this.transport.send(msg);
+    this.transport.send(msg, { reliable: edge });
   }
 
   requestWorldCmd(unitId: number, cmd: WorldCmd): { ok: boolean; message: string } {
@@ -421,13 +586,16 @@ export class MatchSession {
       queueWorldCmd(unitId, cmd);
       return { ok: true, message: 'Command queued.' };
     }
-    this.transport.send({
-      v: PROTOCOL_VERSION,
-      kind: 'worldcmd',
-      peerId: this.transport.id,
-      unitId,
-      wire: encodeCommand(cmd),
-    });
+    this.transport.send(
+      {
+        v: PROTOCOL_VERSION,
+        kind: 'worldcmd',
+        peerId: this.transport.id,
+        unitId,
+        wire: encodeCommand(cmd),
+      },
+      { reliable: true },
+    );
     return { ok: true, message: 'Sent to the host.' };
   }
 
@@ -443,9 +611,14 @@ export class MatchSession {
     seat.ai = true;
     seat.lastCmd = null;
     if (this.world) {
+      // Only hand the faction to AI if no other human player shares that faction.
+      const stillHuman = [...this.seats.values()].some(
+        (s) => !s.ai && s.faction === seat.faction,
+      );
       const f = this.world.factions[seat.faction];
-      if (f) f.isPlayer = false;
-      this.world.message = `${seat.name} dropped. Their navy is under AI control now.`;
+      if (f && !stillHuman) f.isPlayer = false;
+      this.syncHumanLabels(this.world);
+      this.world.message = `${seat.name} left the match.`;
       this.world.messageT = 2.5;
     }
     if (this.isHost) this.broadcastLobby();
@@ -454,45 +627,138 @@ export class MatchSession {
 
   private maybeBroadcastState(now: number): void {
     if (!this.world || !this.transport) return;
+    // Skip work if no remote peers are connected.
+    if (this.transport.getPeers().length === 0) return;
+
     const full = now - this.lastFullAt >= NET.fullResyncMs;
-    if (!full && now - this.lastSnapAt < (1000 / 60) * NET.ticksPerSnapshot) return;
+    const ticksPerDelta =
+      this.transport.connectionPath === 'direct'
+        ? NET.ticksPerSnapshot
+        : NET.ticksPerSnapshotRelay;
+    const intervalMs = (1000 / 60) * ticksPerDelta;
+    if (!full && now - this.lastSnapAt < intervalMs) return;
     this.lastSnapAt = now;
+
+    const peerControls = this.peerControlsMap();
     const controlIds = [...this.seats.values()].map((s) => s.controlId);
     if (full) {
       this.lastFullAt = now;
-      this.transport.broadcast(worldToSnapshot(this.world, controlIds));
-      this.knownUnitIds = new Set(this.world.units.filter((u) => u.alive).map((u) => u.id));
-      this.knownProjIds = new Set(this.world.projectiles.map((p) => p.id));
+      this.transport.broadcast(worldToSnapshot(this.world, controlIds, peerControls), {
+        reliable: true,
+      });
+      this.resetDeltaTracking(this.world);
       return;
     }
-    const liveUnits = this.world.units.filter((u) => u.alive);
-    const liveIds = new Set(liveUnits.map((u) => u.id));
-    const removedUnits = [...this.knownUnitIds].filter((id) => !liveIds.has(id));
-    const liveProjs = this.world.projectiles;
-    const liveP = new Set(liveProjs.map((p) => p.id));
-    const removedProjectiles = [...this.knownProjIds].filter((id) => !liveP.has(id));
+
+    this.deltaSeq++;
+    const changedUnits: UnitTuple[] = [];
+    const liveIds = new Set<number>();
+    const humanControlled = new Set<number>(Object.values(peerControls));
+
+    for (const u of this.world.units) {
+      if (!u.alive) continue;
+      liveIds.add(u.id);
+      const tuple = unitToTuple(u);
+      const prev = this.lastSentUnits.get(u.id);
+      const isHuman = humanControlled.has(u.id);
+      if (isHuman || tupleChanged(prev, tuple, this.world.time)) {
+        changedUnits.push(tuple);
+        this.lastSentUnits.set(u.id, { tuple, time: this.world.time });
+      }
+    }
+
+    const removedUnits: number[] = [];
+    for (const id of this.lastSentUnits.keys()) {
+      if (!liveIds.has(id)) {
+        removedUnits.push(id);
+        this.lastSentUnits.delete(id);
+      }
+    }
+
+    // Only transmit newly spawned projectiles and removed projectile ids;
+    // clients advance existing projectiles locally by velocity.
+    const newProjs = [];
+    const liveP = new Set<number>();
+    for (const p of this.world.projectiles) {
+      liveP.add(p.id);
+      if (!this.sentProjIds.has(p.id)) {
+        newProjs.push(projectileToTuple(p));
+      }
+    }
+    const removedProjectiles: number[] = [];
+    for (const id of this.sentProjIds) {
+      if (!liveP.has(id)) removedProjectiles.push(id);
+    }
+    this.sentProjIds = liveP;
+
+    // Ownership patch when any territory changed hands.
+    const ownershipPatch: number[] = [];
+    for (let i = 0; i < this.world.ownership.length; i++) {
+      const cur = this.world.ownership[i]!;
+      if (this.lastSentOwnership[i] !== cur) {
+        ownershipPatch.push(i, cur);
+        this.lastSentOwnership[i] = cur;
+      }
+    }
+
+    // Send peerControls whenever any human jumped or respawned on a new unit.
+    const ctrlKey = JSON.stringify(peerControls);
+    const sendControls = ctrlKey !== this.lastSentControls;
+    if (sendControls) this.lastSentControls = ctrlKey;
+
+    // Periodic faction treasury/alive sync (~every 10 deltas = ~1s).
+    let factions: FactionTuple[] | undefined;
+    if (this.deltaSeq % 10 === 0) {
+      factions = this.world.factions.map((f) => [
+        f.id,
+        Math.round(f.treasury),
+        f.alive ? 1 : 0,
+        f.isPlayer ? 1 : 0,
+        f.autoDrive ? 1 : 0,
+      ]);
+    }
+
+    const phaseKey = `${this.world.phase}:${this.world.winner ?? -1}`;
+    const phaseChanged = phaseKey !== this.lastSentPhase;
+    if (phaseChanged) this.lastSentPhase = phaseKey;
+
+    const newestCommId = this.world.comms.length
+      ? this.world.comms[this.world.comms.length - 1]!.id
+      : 0;
+    const commsChanged = newestCommId !== this.lastSentCommsId;
+    if (commsChanged) this.lastSentCommsId = newestCommId;
+
+    const events = this.pendingEvents.length ? this.pendingEvents.splice(0) : undefined;
+
     const delta: DeltaMsg = {
       v: PROTOCOL_VERSION,
       kind: 'delta',
       tick: this.world.tick,
       timeCenti: Math.round(this.world.time * 100),
-      units: liveUnits.map(unitToTuple),
-      projectiles: liveProjs.map(projectileToTuple),
+      units: changedUnits,
+      projectiles: newProjs,
       removedUnits: removedUnits.length ? removedUnits : undefined,
       removedProjectiles: removedProjectiles.length ? removedProjectiles : undefined,
-      controlId: this.world.controlId,
-      comms: this.world.comms.slice(-8).map((c) => [
-        c.id,
-        c.faction,
-        c.unitId,
-        Math.round(c.time * 100),
-        c.name.slice(0, 40),
-        c.text.slice(0, 160),
-      ]),
+      peerControls: sendControls ? peerControls : undefined,
+      ownershipPatch: ownershipPatch.length ? ownershipPatch : undefined,
+      factions,
+      phase: phaseChanged ? this.world.phase : undefined,
+      winner: phaseChanged ? (this.world.winner ?? -1) : undefined,
+      events,
+      comms: commsChanged
+        ? this.world.comms.slice(-8).map((c) => [
+            c.id,
+            c.faction,
+            c.unitId,
+            Math.round(c.time * 100),
+            c.name.slice(0, 40),
+            c.text.slice(0, 160),
+          ])
+        : undefined,
     };
-    this.transport.broadcast(delta);
-    this.knownUnitIds = liveIds;
-    this.knownProjIds = liveP;
+
+    const important = Boolean(ownershipPatch.length || phaseChanged || sendControls);
+    this.transport.broadcast(delta, { reliable: important });
   }
 
   private transportHandlers() {
@@ -501,12 +767,14 @@ export class MatchSession {
         if (!this.isHost) return;
         if (this.seats.size >= ROOM_CAPACITY) return;
         if (this.phase === 'playing') {
-          const used = new Set([...this.seats.values()].map((s) => s.faction));
           let faction = 0 as FactionId;
-          for (let i = 0; i < ROOM_CAPACITY; i++) {
-            if (!used.has(i as FactionId)) {
-              faction = i as FactionId;
-              break;
+          if (!this.allHumansOneTeam) {
+            const used = new Set([...this.seats.values()].map((s) => s.faction));
+            for (let i = 0; i < ROOM_CAPACITY; i++) {
+              if (!used.has(i as FactionId)) {
+                faction = i as FactionId;
+                break;
+              }
             }
           }
           const seat: Seat = {
@@ -523,20 +791,29 @@ export class MatchSession {
           if (this.world) {
             const f = this.world.factions[faction];
             if (f) f.isPlayer = true;
-            const u = this.world.units.find((x) => x.alive && x.faction === faction);
-            seat.controlId = u?.id ?? 0;
-            this.transport?.broadcast({
-              v: PROTOCOL_VERSION,
-              kind: 'start',
-              seed: this.seed,
-              difficulty: this.difficulty,
-              cheats: this.cheats,
-              assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
-              snapshot: worldToSnapshot(
-                this.world,
-                [...this.seats.values()].map((s) => s.controlId),
-              ),
-            });
+            const taken = new Set(
+              [...this.seats.values()].filter((s) => !s.ai && s.controlId > 0).map((s) => s.controlId),
+            );
+            seat.controlId = this.pickDistinctUnit(this.world, faction, taken);
+            this.syncHumanLabels(this.world);
+            const peerControls = this.peerControlsMap();
+            this.transport?.broadcast(
+              {
+                v: PROTOCOL_VERSION,
+                kind: 'start',
+                seed: this.seed,
+                difficulty: this.difficulty,
+                cheats: this.cheats,
+                allHumansOneTeam: this.allHumansOneTeam,
+                assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
+                snapshot: worldToSnapshot(
+                  this.world,
+                  [...this.seats.values()].map((s) => s.controlId),
+                  peerControls,
+                ),
+              },
+              { reliable: true },
+            );
           }
           this.emitStatus();
           return;
@@ -586,20 +863,46 @@ export class MatchSession {
           this.emitStatus();
         }
         break;
+      case 'teamMode':
+        if (!this.isHost) {
+          this.allHumansOneTeam = msg.allHumansOneTeam;
+          this.emitStatus();
+        }
+        break;
       case 'start':
         if (!this.isHost) this.onStartMsg(msg);
         break;
       case 'snapshot':
-        if (!this.isHost && this.world) {
-          applySnapshot(this.world, msg, this.localFaction);
+        if (!this.isHost && this.world && this.transport) {
+          applySnapshot(this.world, msg, this.localFaction, this.transport.id);
+          this.applyPeerControls(msg.peerControls);
+          this.syncHumanLabels(this.world);
+          this.interp.ingest(this.world);
           this.handlers.onWorld?.(this.world);
         }
         break;
       case 'delta':
-        if (!this.isHost && this.world) {
-          applyDelta(this.world, msg);
-          const me = this.transport && this.seats.get(this.transport.id);
-          if (me?.controlId) this.world.controlId = me.controlId;
+        if (!this.isHost && this.world && this.transport) {
+          if (msg.tick < this.world.tick) break;
+          // Preserve smooth rendered positions while updating authoritative targets.
+          const prevPos = new Map<number, [number, number, number, number]>();
+          for (const u of this.world.units) {
+            prevPos.set(u.id, [u.x, u.y, u.angle, u.turret]);
+          }
+          const updatedIds = new Set<number>(msg.units.map((t) => t[0]));
+          applyDelta(this.world, msg, this.transport.id);
+          this.applyPeerControls(msg.peerControls);
+          this.syncHumanLabels(this.world);
+          this.interp.ingest(this.world, updatedIds);
+          for (const u of this.world.units) {
+            const p = prevPos.get(u.id);
+            if (p) {
+              u.x = p[0];
+              u.y = p[1];
+              u.angle = p[2];
+              u.turret = p[3];
+            }
+          }
           this.handlers.onWorld?.(this.world);
         }
         break;
@@ -607,7 +910,15 @@ export class MatchSession {
         if (this.isHost) {
           const seat = this.seats.get(msg.peerId);
           if (!seat || seat.ai) break;
-          seat.lastCmd = commandFromTuple(msg.cmd);
+          const incoming = commandFromTuple(msg.cmd);
+          // Preserve any unconsumed edge flags if multiple inputs arrive before the next tick.
+          if (seat.lastCmd) {
+            incoming.jumpNext = incoming.jumpNext || seat.lastCmd.jumpNext;
+            incoming.jumpPrev = incoming.jumpPrev || seat.lastCmd.jumpPrev;
+            if (!incoming.jumpId && seat.lastCmd.jumpId) incoming.jumpId = seat.lastCmd.jumpId;
+            incoming.interact = incoming.interact || seat.lastCmd.interact;
+          }
+          seat.lastCmd = incoming;
           seat.lastInputAt = performance.now();
         }
         break;
@@ -630,6 +941,7 @@ export class MatchSession {
             this.world.controlId = msg.controlId;
           }
         }
+        if (this.world) this.syncHumanLabels(this.world);
         this.emitStatus();
         break;
       }
@@ -638,8 +950,21 @@ export class MatchSession {
     }
   }
 
+  private applyPeerControls(peerControls?: Record<string, number>): void {
+    if (!peerControls) return;
+    for (const [peerId, cid] of Object.entries(peerControls)) {
+      const seat = this.seats.get(peerId);
+      if (seat) seat.controlId = cid;
+    }
+    if (this.transport && this.world) {
+      const myCid = peerControls[this.transport.id];
+      if (myCid && myCid > 0) this.world.controlId = myCid;
+    }
+  }
+
   private onStartMsg(msg: StartMsg): void {
     this.cheats = msg.cheats;
+    this.allHumansOneTeam = Boolean(msg.allHumansOneTeam);
     this.seed = msg.seed;
     this.difficulty = msg.difficulty;
     for (const [peerId, faction] of msg.assignments) {
@@ -659,9 +984,14 @@ export class MatchSession {
       }
       if (this.transport && peerId === this.transport.id) this.localFaction = faction;
     }
-    this.world = worldFromSnapshot(msg.snapshot, this.localFaction);
-    const me = this.transport && this.seats.get(this.transport.id);
-    if (me) me.controlId = this.world.controlId;
+    const localId = this.transport?.id;
+    this.world = worldFromSnapshot(msg.snapshot, this.localFaction, localId);
+    this.applyPeerControls(msg.snapshot.peerControls);
+    const me = localId ? this.seats.get(localId) : undefined;
+    if (me && !me.controlId) me.controlId = this.world.controlId;
+    this.syncHumanLabels(this.world);
+    this.interp.clear();
+    this.interp.ingest(this.world);
     this.phase = 'playing';
     this.emitStatus();
     this.handlers.onStart?.(this.world);
@@ -674,8 +1004,11 @@ export class MatchSession {
     this.seed = msg.seed;
     this.startsAt = msg.startsAt;
     this.cheats = msg.cheats;
+    this.allHumansOneTeam = Boolean(msg.allHumansOneTeam);
     this.phase = msg.phase === 'playing' ? 'playing' : 'lobby';
+    const seen = new Set<string>();
     for (const seat of msg.seats) {
+      seen.add(seat.peerId);
       const cur = this.seats.get(seat.peerId);
       if (cur) {
         cur.name = seat.name;
@@ -694,6 +1027,9 @@ export class MatchSession {
         });
       }
     }
+    for (const id of [...this.seats.keys()]) {
+      if (!seen.has(id)) this.seats.delete(id);
+    }
     this.emitStatus();
   }
 
@@ -709,6 +1045,7 @@ export class MatchSession {
       seed: this.seed,
       startsAt: this.startsAt,
       cheats: this.cheats,
+      allHumansOneTeam: this.allHumansOneTeam,
       seats: [...this.seats.values()].map((s) => ({
         peerId: s.peerId,
         name: s.name,
@@ -716,7 +1053,7 @@ export class MatchSession {
         ready: s.ready,
       })),
     };
-    this.transport.broadcast(msg);
+    this.transport.broadcast(msg, { reliable: true });
   }
 
   private emitStatus(): void {
@@ -729,6 +1066,10 @@ export class MatchSession {
     this.transport = null;
     this.world = null;
     this.seats.clear();
+    this.lastSentUnits.clear();
+    this.sentProjIds.clear();
+    this.pendingEvents = [];
+    this.interp.clear();
     this.phase = 'closed';
     this.emitStatus();
     this.phase = 'idle';

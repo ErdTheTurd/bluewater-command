@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { commandFromTuple, commandToTuple, emptyCommand } from '../src/sim/commands';
+import { ClientInterpolator } from '../src/net/clientInterp';
+import { factionDisplayName, unitDisplayName } from '../src/sim/labels';
 import { createWorld, stepWorld } from '../src/sim/sim';
 import { encodeCommand, decodeCommand } from '../src/sim/powers/worldCmd';
 import {
@@ -139,6 +141,58 @@ run('applySnapshot ownership patch', () => {
 run('reject wrong protocol version', () => {
   assert.equal(decodeMessage(JSON.stringify({ v: 999, kind: 'ping', t: 1 })), null);
   assert.equal(decodeMessage('not-json'), null);
+});
+
+run('peerControls resolves distinct units for humans sharing a faction', () => {
+  const world = createWorld(101, 'patrol');
+  const f0 = world.units.filter((u) => u.alive && u.faction === 0 && u.kind !== 'soldier');
+  assert.ok(f0.length >= 2);
+  const peerControls = { peerA: f0[0]!.id, peerB: f0[1]!.id };
+  const snap = worldToSnapshot(world, [f0[0]!.id, f0[1]!.id], peerControls);
+  const clientB = worldFromSnapshot(snap, 0, 'peerB');
+  assert.equal(clientB.controlId, f0[1]!.id);
+  const delta: DeltaMsg = {
+    v: PROTOCOL_VERSION,
+    kind: 'delta',
+    tick: world.tick + 4,
+    timeCenti: Math.round((world.time + 0.1) * 100),
+    units: [],
+    projectiles: [],
+    peerControls: { peerA: f0[0]!.id, peerB: f0[2]?.id ?? f0[0]!.id },
+    ownershipPatch: [0, 0],
+    events: [[2, 500, 600, 99, 0, 1]],
+  };
+  applyDelta(clientB, delta, 'peerB');
+  assert.equal(clientB.controlId, f0[2]?.id ?? f0[0]!.id);
+  assert.equal(clientB.ownership[0], 0);
+  assert.equal(clientB.events.length, 1);
+  assert.equal(clientB.effects.length, 1);
+});
+
+run('client interpolator smooths unit positions and advances projectiles', () => {
+  const world = createWorld(42, 'patrol');
+  const interp = new ClientInterpolator();
+  const u = world.units.find((x) => x.alive && x.kind !== 'soldier')!;
+  const startX = u.x;
+  interp.ingest(world);
+  // Simulate an authoritative target 20 px east without snapping u.x
+  u.x = startX + 20;
+  interp.ingest(world, new Set([u.id]));
+  u.x = startX;
+  interp.step(world, 1 / 60, null);
+  assert.ok(u.x > startX && u.x < startX + 20, 'unit should move smoothly toward target');
+});
+
+run('labels tag bots with [BOT] and show plain usernames for humans', () => {
+  const world = createWorld(55, 'patrol');
+  const u0 = world.units.find((x) => x.alive && x.faction === 0)!;
+  const bot = world.units.find((x) => x.alive && x.id !== u0.id)!;
+  world.humanDrivers = { [u0.id]: 'Alice' };
+  world.factionHumans = { 0: ['Alice', 'Bob'] };
+  assert.equal(unitDisplayName(world, u0), 'Alice');
+  assert.equal(unitDisplayName(world, bot), `[BOT] ${bot.name}`);
+  assert.equal(factionDisplayName(world, 0), 'Alice, Bob');
+  assert.ok(factionDisplayName(world, 1).startsWith('[BOT] '));
 });
 
 console.log('net tests passed');

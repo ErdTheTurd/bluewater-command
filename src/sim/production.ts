@@ -1,3 +1,4 @@
+import { unitDisplayName } from './labels';
 import {
   AIR_SOFT_CAP,
   DT,
@@ -165,7 +166,7 @@ export function tickBingoDitch(world: WorldState, rng: Rng): void {
       value: 0,
     });
     if (u.faction === world.playerFaction) {
-      world.message = `${u.name} ran out of fuel and went down.`;
+      world.message = `${unitDisplayName(world, u)} ran out of fuel and went down.`;
       world.messageT = 2.5;
     }
   }
@@ -269,7 +270,7 @@ export function tickTankSink(world: WorldState, _rng: Rng): void {
       value: 0,
     });
     if (u.faction === world.playerFaction) {
-      world.message = `${u.name} drove into the water and sank.`;
+      world.message = `${unitDisplayName(world, u)} drove into the water and sank.`;
       world.messageT = 2.6;
     }
   }
