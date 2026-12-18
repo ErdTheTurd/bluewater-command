@@ -13,6 +13,7 @@ export interface MenuCallbacks {
   onLobbyStart?: () => void;
   onLobbyCancel?: () => void;
   onToggleCheats?: (on: boolean) => void;
+  onToggleHumansTeam?: (on: boolean) => void;
   onQuality: (q: QualityLevel) => void;
   onShop?: () => void;
 }
@@ -77,6 +78,8 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       <div class="m-lobby hidden" id="lobby">
         <div class="lobby-head"><span>Room <b id="lobby-code">-----</b></span><span id="lobby-path">…</span></div>
         <ul class="lobby-seats" id="lobby-seats"></ul>
+        <label class="lobby-cheats host-only"><input type="checkbox" id="humans-team-toggle" /> Put all human players on one team</label>
+        <p class="lobby-note hidden" id="lobby-team-note">All human players are on the same team against the AI.</p>
         <label class="lobby-cheats host-only"><input type="checkbox" id="cheat-toggle" /> Allow host cheats</label>
         <div class="lobby-actions">
           <button type="button" class="btn primary host-only" id="btn-lobby-start">Start match</button>
@@ -174,6 +177,9 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
 
   el.querySelector('#btn-lobby-start')!.addEventListener('click', () => cb.onLobbyStart?.());
   el.querySelector('#btn-lobby-cancel')!.addEventListener('click', () => cb.onLobbyCancel?.());
+  el.querySelector('#humans-team-toggle')!.addEventListener('change', (e) => {
+    cb.onToggleHumansTeam?.((e.target as HTMLInputElement).checked);
+  });
   el.querySelector('#cheat-toggle')!.addEventListener('change', (e) => {
     cb.onToggleCheats?.((e.target as HTMLInputElement).checked);
   });
@@ -226,14 +232,23 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
         s.rttMs > 0 ? `${path} · ${Math.round(s.rttMs)} ms` : path;
       const seats = el.querySelector('#lobby-seats') as HTMLElement;
       seats.innerHTML = s.seats
-        .map(
-          (seat, i) =>
-            `<li><b>${escapeHtml(seat.name)}</b><span>${s.phase === 'playing' ? `Navy ${seat.faction + 1}` : `Seat ${i + 1}`}</span><span>${seat.ai ? 'AI' : seat.ready ? 'Ready' : 'Waiting'}</span></li>`,
-        )
+        .map((seat, i) => {
+          const label = seat.ai ? `[BOT] ${seat.name}` : seat.name;
+          const slot = s.allHumansOneTeam
+            ? 'Team 1'
+            : s.phase === 'playing'
+              ? `Navy ${seat.faction + 1}`
+              : `Seat ${i + 1}`;
+          return `<li><b>${escapeHtml(label)}</b><span>${slot}</span><span>${seat.ai ? 'Bot' : seat.ready ? 'Ready' : 'Waiting'}</span></li>`;
+        })
         .join('');
       el.querySelectorAll('.host-only').forEach((n) => {
         (n as HTMLElement).style.display = s.isHost ? '' : 'none';
       });
+      const teamToggle = el.querySelector('#humans-team-toggle') as HTMLInputElement;
+      teamToggle.checked = s.allHumansOneTeam;
+      const teamNote = el.querySelector('#lobby-team-note') as HTMLElement;
+      teamNote.classList.toggle('hidden', s.isHost || !s.allHumansOneTeam);
       const cheat = el.querySelector('#cheat-toggle') as HTMLInputElement;
       cheat.checked = s.cheats;
     },

@@ -122,6 +122,8 @@ function main(): void {
   let spawnReason: 'start' | 'lost' | 'manual' = 'start';
   /** Kind of the unit that was lost, for the respawn text. */
   let lostKindLabel = '';
+  /** Kind this player last drove while it was alive. Clients don't run the sim, so they track it here for the respawn text. */
+  let lastDrivenKind: import('./sim/types').UnitKind | null = null;
   let groups: ControlGroups = emptyControlGroups();
   let freeCam = false;
   let challengeList: ChallengeProgress[] = [];
@@ -146,6 +148,7 @@ function main(): void {
     onLobbyStart: () => online?.startMatch(),
     onLobbyCancel: () => void closeOnline(),
     onToggleCheats: (on) => online?.setCheats(on),
+    onToggleHumansTeam: (on) => online?.setAllHumansOneTeam(on),
     onQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();
@@ -607,6 +610,14 @@ function main(): void {
     }
   }
 
+  function syncSoloLabels(w: WorldState): void {
+    const nameInput = document.getElementById('player-name') as HTMLInputElement | null;
+    const name = (nameInput?.value.trim() || w.playerName || 'Commander').slice(0, 24);
+    w.playerName = name;
+    w.humanDrivers = w.controlId > 0 ? { [w.controlId]: name } : {};
+    w.factionHumans = { [w.playerFaction]: [name] };
+  }
+
   function startGame(difficulty: DifficultyId, seedOverride?: number): void {
     if (!getTerrain()) return;
     sfx.resume();
@@ -615,7 +626,9 @@ function main(): void {
     hud.setNet(null);
     const seed =
       seedOverride !== undefined ? seedOverride >>> 0 : (Math.random() * 0xffffffff) >>> 0;
-    enterMatch(createWorld(seed, difficulty));
+    const w = createWorld(seed, difficulty);
+    syncSoloLabels(w);
+    enterMatch(w);
   }
 
   function makeSession(): MatchSession {
@@ -1061,10 +1074,12 @@ function main(): void {
               world = online.getWorld() ?? world;
             } else {
               online.sendInput(cmd);
+              online.clientStep(DT, cmd);
               world = online.getWorld() ?? world;
             }
           } else {
             stepWorld(world, cmd);
+            syncSoloLabels(world);
           }
           pruneControlGroups(groups, world);
           handleEvents(world);
@@ -1084,8 +1099,10 @@ function main(): void {
           ? world.units.find((x) => x.id === watchedControlId && x.alive)
           : null;
         const now = getControlled(world);
+        const watchedUnit = watchedControlId ? world.units.find((x) => x.id === watchedControlId) : null;
+        if (watchedUnit?.alive && watchedUnit.kind !== 'soldier') lastDrivenKind = watchedUnit.kind;
         if (watchedControlId && !prev && now && !now.autoDrive) {
-          const lost = world.factions[world.playerFaction]?.respawnKind ?? null;
+          const lost = world.factions[world.playerFaction]?.respawnKind ?? (online && !onlineHost ? lastDrivenKind : null);
           lostKindLabel = lost ? UNIT_STATS[lost].label.toLowerCase() : '';
           openSpawnPicker('lost');
         }

@@ -1,4 +1,5 @@
 import { UNIT_STATS } from '../constants';
+import { unitDisplayName } from '../labels';
 import { loseEmbarkedWithHost } from '../embark';
 import type { Rng } from '../rng';
 import type { Branch, UnitState, WorldState } from '../types';
@@ -81,12 +82,13 @@ export function damageUnit(
   });
 
   if (attacker && attacker.faction === world.playerFaction) {
+    const victimLabel = unitDisplayName(world, victim);
     world.message =
       victim.branch === 'sea'
-        ? `${victim.name} was sunk.`
+        ? `${victimLabel} was sunk.`
         : victim.branch === 'air'
-          ? `${victim.name} was shot down.`
-          : `${victim.name} was knocked out.`;
+          ? `${victimLabel} was shot down.`
+          : `${victimLabel} was knocked out.`;
     world.messageT = 2.5;
   }
 

@@ -31,6 +31,8 @@ export type {
   StartMsg,
   AssignMsg,
   WorldCmdMsg,
+  TeamModeMsg,
+  NetEventTuple,
   PeerRole,
   UnitTuple,
   ProjectileTuple,

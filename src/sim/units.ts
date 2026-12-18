@@ -510,9 +510,12 @@ export function cycleControl(
   faction: FactionId,
   currentId: number,
   dir: 1 | -1,
+  skip?: ReadonlySet<number>,
 ): number {
-  const list = friendlyUnits(world, faction).sort((a, b) => a.id - b.id);
-  if (list.length === 0) return 0;
+  const all = friendlyUnits(world, faction).sort((a, b) => a.id - b.id);
+  if (all.length === 0) return 0;
+  const free = skip && skip.size > 0 ? all.filter((u) => u.id === currentId || !skip.has(u.id)) : all;
+  const list = free.length > 0 ? free : all;
   const idx = list.findIndex((u) => u.id === currentId);
   const next = list[(idx + dir + list.length) % list.length]!;
   return next.id;

@@ -1,5 +1,7 @@
 /**
  * WebRTC data-channel transport with Supabase Realtime signaling and relay fallback.
+ * Star topology: the host initiates WebRTC offers to clients; clients never initiate offers
+ * or dial other clients, avoiding offer glare.
  */
 
 import { ICE_SERVERS, NET, ROOM_CAPACITY, normalizeRoomCode } from './config';
@@ -39,6 +41,7 @@ export class P2PTransport implements NetTransport {
   private hostId: string | null = null;
   private roomCode = '';
   private pingTimer = 0;
+  private helloRetryTimer = 0;
   private lastRtt = 0;
   private path: LinkPath = 'none';
   private pingSentAt = 0;
@@ -88,17 +91,28 @@ export class P2PTransport implements NetTransport {
     this.state = 'connected';
     this.handlers.onState?.('connected');
 
-    await room.send({
-      kind: 'hello',
-      name: this.name,
-      payload: JSON.stringify({ role: this.role }),
-    });
+    await this.sendHello();
 
     if (preferRelay) {
       this.path = 'relay';
     }
 
+    if (this.role === 'client') {
+      // Retry hello once if the host hadn't finished subscribing when we joined.
+      this.helloRetryTimer = window.setTimeout(() => {
+        if (!this.hostId && this.state === 'connected') void this.sendHello();
+      }, 1200);
+    }
+
     this.pingTimer = window.setInterval(() => this.tickPing(), NET.pingMs);
+  }
+
+  private async sendHello(): Promise<void> {
+    await this.room?.send({
+      kind: 'hello',
+      name: this.name,
+      payload: JSON.stringify({ role: this.role }),
+    });
   }
 
   private onPresence(list: PresenceMeta[]): void {
@@ -108,7 +122,7 @@ export class P2PTransport implements NetTransport {
       seen.add(m.peerId);
       if (!this.peers.has(m.peerId)) {
         if (this.peers.size + 1 >= ROOM_CAPACITY && this.role === 'host') {
-          /* still track; host enforces seats in session */
+          /* host enforces seats in session */
         }
         const peer: TransportPeer = {
           id: m.peerId,
@@ -121,7 +135,9 @@ export class P2PTransport implements NetTransport {
           this.hostId = m.peerId;
           this.handlers.onHostChange?.(m.peerId);
         }
-        void this.ensureLink(m.peerId, m.role === 'host');
+        if (this.role === 'host' || m.role === 'host') {
+          void this.ensureLink(m.peerId, m.role === 'host');
+        }
       }
     }
     for (const id of [...this.peers.keys()]) {
@@ -134,15 +150,20 @@ export class P2PTransport implements NetTransport {
 
   private async ensureLink(remoteId: string, remoteIsHost: boolean): Promise<void> {
     if (this.links.has(remoteId) || !this.room) return;
-    const polite = this.id > remoteId;
+    // Star topology: only host <-> client links.
+    if (this.role === 'client' && !remoteIsHost) return;
+    // Clients are always polite; host is always the initiator.
+    const polite = this.role === 'client';
     const link = new WebrtcLink(remoteId, this.room, {
       polite,
       handlers: {
         onOpen: (path) => {
           this.path = path;
+          this.handlers.onState?.(this.state);
         },
         onPath: (path) => {
           this.path = path;
+          this.handlers.onState?.(this.state);
         },
         onMessage: (msg) => this.handlers.onMessage?.(remoteId, msg, CHANNEL.game),
         onClose: () => {
@@ -155,8 +176,7 @@ export class P2PTransport implements NetTransport {
       link.useRelay();
       return;
     }
-    // Host dials clients; clients wait for offers (or dial if they are lower id for glare).
-    if (this.role === 'host' || (!remoteIsHost && this.id < remoteId)) {
+    if (this.role === 'host') {
       await link.startAsHost();
     } else {
       link.prepareAsClient();
@@ -184,7 +204,9 @@ export class P2PTransport implements NetTransport {
         this.hostId = peer.id;
         this.handlers.onHostChange?.(peer.id);
       }
-      await this.ensureLink(peer.id, peer.role === 'host');
+      if (this.role === 'host' || peer.role === 'host') {
+        await this.ensureLink(peer.id, peer.role === 'host');
+      }
       return;
     }
     if (env.kind === 'ping' && env.payload) {
@@ -202,9 +224,17 @@ export class P2PTransport implements NetTransport {
       this.dropPeer(env.from, 'leave');
       return;
     }
+    // If a client receives an offer or relay from the host before presence sync,
+    // recognize the sender as the host so we never mis-initiate an offer.
+    const senderIsHost =
+      this.role === 'client' && (env.kind === 'offer' || env.from === this.hostId || !this.hostId);
+    if (senderIsHost && this.hostId !== env.from) {
+      this.hostId = env.from;
+      this.handlers.onHostChange?.(env.from);
+    }
     let link = this.links.get(env.from);
-    if (!link) {
-      await this.ensureLink(env.from, false);
+    if (!link && (this.role === 'host' || senderIsHost)) {
+      await this.ensureLink(env.from, senderIsHost);
       link = this.links.get(env.from);
     }
     if (link) await link.handleSignal(env);
@@ -231,6 +261,7 @@ export class P2PTransport implements NetTransport {
 
   disconnect(): void {
     window.clearInterval(this.pingTimer);
+    window.clearTimeout(this.helloRetryTimer);
     for (const link of this.links.values()) link.close();
     this.links.clear();
     this.peers.clear();
@@ -241,28 +272,30 @@ export class P2PTransport implements NetTransport {
     this.handlers.onState?.('closed');
   }
 
-  send(msg: NetMessage, _opts?: { channel?: string; reliable?: boolean }): void {
+  send(msg: NetMessage, opts?: { channel?: string; reliable?: boolean }): void {
+    const reliable = opts?.reliable ?? true;
     const target = this.role === 'host' ? null : this.hostId;
     if (target) {
       const link = this.links.get(target);
       if (link) {
-        link.send(msg);
+        link.send(msg, reliable);
         return;
       }
       void this.room?.relay(msg, target);
       return;
     }
-    this.broadcast(msg);
+    this.broadcast(msg, opts);
   }
 
-  broadcast(msg: NetMessage, _opts?: { channel?: string; reliable?: boolean }): void {
+  broadcast(msg: NetMessage, opts?: { channel?: string; reliable?: boolean }): void {
+    const reliable = opts?.reliable ?? true;
     if (this.peers.size === 0) {
       void this.room?.relay(msg);
       return;
     }
     for (const id of this.peers.keys()) {
       const link = this.links.get(id);
-      if (link) link.send(msg);
+      if (link) link.send(msg, reliable);
       else void this.room?.relay(msg, id);
     }
   }
