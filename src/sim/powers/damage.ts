@@ -92,6 +92,11 @@ export function damageUnit(
     world.messageT = 2.5;
   }
 
+  // Kill credit for scaling. Only enemy units count, and escorts share their owner's tally.
+  if (attacker && attacker.alive && attacker.faction !== victim.faction) {
+    if (attacker.kind !== 'soldier') attacker.kills = (attacker.kills | 0) + 1;
+  }
+
   if (world.boss?.unitIds.includes(victim.id)) {
     const left = world.boss.unitIds.filter((id) => world.units.some((u) => u.id === id && u.alive));
     if (left.length === 0) {

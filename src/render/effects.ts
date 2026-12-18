@@ -1,4 +1,5 @@
 import type { Effect, Projectile, UnitState } from '../sim/types';
+import { cosmeticFor } from './cosmetics';
 
 const TAU = Math.PI * 2;
 
@@ -231,6 +232,8 @@ export function drawEffect(ctx: CanvasRenderingContext2D, e: Effect): void {
 }
 
 /** Shells read as short warm tracers; missiles as a small body with a smoke trail. */
+// cosmetic tint { cosmeticFor } from './cosmetics';
+
 export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile): void {
   const sp = Math.hypot(p.vx, p.vy) || 1;
   const nx = p.vx / sp;
@@ -272,6 +275,22 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile): vo
     ctx.beginPath();
     ctx.arc(p.x - nx * 7, p.y - ny * 7, 1.3, 0, TAU);
     ctx.fill();
+    return;
+  }
+  const tracer = cosmeticFor('tracer', p.faction);
+  if (tracer && p.kind !== 'bomb') {
+    const len = p.kind === 'cannon' ? 14 : 24;
+    const g = ctx.createLinearGradient(p.x, p.y, p.x - nx * len, p.y - ny * len);
+    g.addColorStop(0, `rgba(${tracer.rgb},0.95)`);
+    g.addColorStop(0.4, `rgba(${tracer.rgb},0.6)`);
+    g.addColorStop(1, `rgba(${tracer.rgb},0)`);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = p.kind === 'cannon' ? 2.8 : 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x - nx * len, p.y - ny * len);
+    ctx.stroke();
     return;
   }
   const len = p.kind === 'cannon' ? 14 : 24;

@@ -17,7 +17,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 3 as const;
+export const PROTOCOL_VERSION = 4 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -52,6 +52,8 @@ export type UnitTuple = [
   boostCenti: number,
   /** Island runway territory id while parked, or -1. */
   runwayId: number,
+  /** Enemy units destroyed by this unit since it spawned (kill scaling). */
+  kills?: number,
 ];
 
 export type ProjectileTuple = [
@@ -364,6 +366,7 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     u.embarkedOn | 0,
     centi(boost),
     u.runwayId ?? -1,
+    u.kills | 0,
   ];
 }
 

@@ -143,6 +143,16 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Raise a small new cay in open sea. Click a wide stretch of water after you run it.',
   },
   {
+    label: '/spawn',
+    fill: '/spawn',
+    desc: 'Opens the full map so you can move your unit to an island your side owns, or to an enemy island where you get no shield and they shoot right away. The same map comes up when a match starts and after the unit you were driving is lost.',
+  },
+  {
+    label: 'Kills',
+    fill: '',
+    desc: 'Every enemy unit you destroy makes that unit 3 percent faster and 6 percent stronger per kill, up to 10 kills. The bonus goes away when the unit is lost.',
+  },
+  {
     label: '/help',
     fill: '/help',
     desc: 'List every command.',

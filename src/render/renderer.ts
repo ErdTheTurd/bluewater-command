@@ -21,7 +21,8 @@ import {
 } from './strategic';
 import { ensureTheaterChart } from './theaterChart';
 import { getTerrain } from './terrain';
-import { drawContrails, drawWakes, updateTrails } from './trails';
+import { drawContrails, drawTankTrails, drawWakes, updateTrails } from './trails';
+import { drawUnitCosmetics } from './cosmeticArt';
 import { getSprite, setSpriteResolution, shadeUnit, type Sprite } from './unitArt';
 
 export interface RenderContext {
@@ -159,6 +160,7 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
     drawWakes(ctx, time);
     drawGroundUnits(rc, world, view, 'sea', fancy);
     drawDeckCargo(rc, world, view, fancy);
+    drawTankTrails(ctx, time);
     drawGroundUnits(rc, world, view, 'land', fancy);
     drawAirUnits(rc, world, view, time);
   } else {
@@ -354,6 +356,7 @@ function drawGroundUnits(
     if (branch === 'sea' && speed > 14) drawBowWave(ctx, u, speed);
     // Garrison infantry skip fancy shade — many pads on screen, look unchanged.
     drawBody(ctx, sp, u, fancy && u.kind !== 'soldier');
+    if (sink <= 0) drawUnitCosmetics(ctx, u, world.time);
     ctx.restore();
   }
 }
@@ -480,6 +483,7 @@ function drawAirUnits(rc: RenderContext, world: WorldState, view: View, time: nu
       ctx.fill();
     }
     drawBody(ctx, sp, u, fancy && !parked);
+    drawUnitCosmetics(ctx, u, time);
     ctx.restore();
   }
 }

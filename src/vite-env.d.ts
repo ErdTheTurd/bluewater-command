@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 interface Window {
-  __BWC?: {
+  __BWC?: BwcSpawnDebug & {
     world: () => import('./sim/types').WorldState | null;
     start: (difficulty?: import('./sim/types').DifficultyId, seed?: number) => void;
     setQuality: (q: import('./render/quality').QualityLevel) => void;
@@ -21,4 +21,9 @@ interface Window {
       quality: string;
     };
   };
+}
+
+interface BwcSpawnDebug {
+  openSpawn?: () => void;
+  spawnOpen?: () => boolean;
 }

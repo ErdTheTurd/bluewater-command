@@ -195,4 +195,26 @@ run('labels tag bots with [BOT] and show plain usernames for humans', () => {
   assert.ok(factionDisplayName(world, 1).startsWith('[BOT] '));
 });
 
+run('protocol v4 snapshot and delta sync unit kills for kill scaling', () => {
+  assert.equal(PROTOCOL_VERSION, 4);
+  const world = createWorld(77, 'patrol');
+  const u = world.units.find((x) => x.alive && x.kind !== 'soldier')!;
+  u.kills = 3;
+  const snap = worldToSnapshot(world);
+  const client = worldFromSnapshot(snap, 0);
+  const cu = client.units.find((x) => x.id === u.id)!;
+  assert.equal(cu.kills, 3);
+  u.kills = 5;
+  const delta: DeltaMsg = {
+    v: PROTOCOL_VERSION,
+    kind: 'delta',
+    tick: world.tick + 4,
+    timeCenti: Math.round((world.time + 0.1) * 100),
+    units: [unitToTuple(u)],
+    projectiles: [],
+  };
+  applyDelta(client, delta);
+  assert.equal(client.units.find((x) => x.id === u.id)!.kills, 5);
+});
+
 console.log('net tests passed');

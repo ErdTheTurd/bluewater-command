@@ -122,7 +122,8 @@ function tupleChanged(prev: SentUnit | undefined, b: UnitTuple, nowTime: number)
     a[14] !== b[14] ||
     a[15] !== b[15] ||
     a[16] !== b[16] ||
-    a[17] !== b[17]
+    a[17] !== b[17] ||
+    (a[18] ?? 0) !== (b[18] ?? 0)
   ) {
     return true;
   }
@@ -489,6 +490,12 @@ export class MatchSession {
     while (this.pendingWorldCmds.length) {
       const req = this.pendingWorldCmds.shift()!;
       if (!this.allowWorldCmd(req.peerId, req.cmd)) continue;
+      if (req.cmd.k === 'spawnAt') {
+        // A peer may only redeploy a unit of its own faction.
+        const seat = this.seats.get(req.peerId);
+        const unit = this.world?.units.find((x) => x.id === req.unitId && x.alive);
+        if (!seat || !unit || unit.faction !== seat.faction) continue;
+      }
       queueWorldCmd(req.unitId, req.cmd);
     }
 
