@@ -21,6 +21,8 @@ import { angleDiff, clamp, dist } from './math';
 import { wrapBearing, wrapDist, wrapPos } from './wrap';
 import { Rng } from './rng';
 import { tickAi } from './ai';
+import { tickDockedShips } from './shipfuel';
+import { steerSeeker, tickSeekerReloads, tryFireSeeker } from './seekers';
 import { checkVictory, countOwned, tickTerritory } from './territory';
 import {
   applyUnitCommand,
@@ -590,6 +592,7 @@ function driveHuman(
         aimX: auto.aimX,
         aimY: auto.aimY,
         fire: auto.fire || cmd.fire,
+        interact: (auto as { interact?: boolean }).interact || cmd.interact,
       };
     } else {
       cmd = { ...cmd, unitId: controlled.id };
@@ -597,6 +600,7 @@ function driveHuman(
     applyEmbarkCommand(world, controlled, cmd, rng);
     applyUnitCommand(world, controlled, cmd);
     if (cmd.fire) tryFire(world, controlled, cmd.aimX, cmd.aimY);
+    if (cmd.seeker) tryFireSeeker(world, controlled);
   }
   return nextControl;
 }
@@ -645,6 +649,8 @@ export function stepWorld(
 
   separateUnits(world); // rebuilds spatial hash after movement
   tickEmbark(world, rng);
+  tickDockedShips(world);
+  tickSeekerReloads(world);
   tickSupply(world);
   tickLandings(world, rng);
   // Landed tanks must be in the hash before projectile queries this tick.
@@ -673,7 +679,9 @@ export function stepWorld(
 function tickProjectiles(world: WorldState, rng: Rng): void {
   for (const p of world.projectiles) {
     // Homing steer
-    if (p.homing && p.targetId) {
+    if (p.kind === 'seeker') {
+      steerSeeker(world, p, rng);
+    } else if (p.homing && p.targetId) {
       const t = world.units.find((u) => u.id === p.targetId && u.alive && !u.ghost);
       if (t) {
         const want = wrapBearing(p.x, p.y, t.x, t.y);

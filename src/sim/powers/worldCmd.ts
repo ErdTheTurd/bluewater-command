@@ -575,7 +575,7 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
         ship.hp = Math.min(ship.maxHp, Math.max(ship.hp, ship.maxHp * 0.85));
       } else {
         const st = UNIT_STATS[ship.kind];
-        ship.maxHp = st.maxHp;
+        ship.maxHp = st.maxHp + (ship.kind === 'fighter' ? ship.vetHull || 0 : 0);
         ship.hp = Math.min(ship.hp, ship.maxHp);
       }
       return { ok: true, message: cmd.on ? 'Angel mode is on.' : 'Angel mode is off.' };

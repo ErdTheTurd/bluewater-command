@@ -2,12 +2,15 @@ import {
   CARRIER_JET_CAP,
   DIFFICULTIES,
   DT,
-  MAX_FUEL,
   RUNWAY_PAD_RADIUS,
   UNIT_STATS,
 } from './constants';
 import { angleDiff, clamp, dist, normAngle, polyCentroid } from './math';
 import { isLandKind, landAt } from './map';
+import { SHIP_FUEL_MAX } from './constants';
+import { jetFuelCap } from './veterancy';
+import { findSeekerLock, tryFireSeeker } from './seekers';
+import { dockTargetFor, isDocked, nearestShipRefuelPoint, shipNeedsFuel } from './shipfuel';
 import type { UnitCommand, UnitState, WorldState } from './types';
 import { emptyCommand } from './commands';
 import { nearestEnemy, nearFriendlyCarrier, tryFire } from './units';
@@ -35,13 +38,20 @@ export function aiCommand(
   rng: Rng,
 ): UnitCommand {
   const cmd = emptyCommand(u.id);
+  if (isDocked(u)) {
+    // Cast off once fueled and, if tanks were waiting, once loaded or no room left.
+    const full = u.fuel >= SHIP_FUEL_MAX - 1 && u.hp >= u.maxHp - 1;
+    const aboard = tanksAboard(world, u.id).length;
+    if (full && (aboard > 0 || rng.chance(0.08))) cmd.throttle = 1;
+    return cmd;
+  }
   if (u.sinkTimer > 0) {
     cmd.throttle = 0;
     return cmd;
   }
   // Parked jet: finish pad work, then launch.
   if (u.kind === 'fighter' && (u.embarkedOn > 0 || u.runwayId >= 0)) {
-    const ready = u.fuel >= MAX_FUEL - 1 && u.ammo >= u.maxAmmo - 1 && u.hp >= u.maxHp - 1;
+    const ready = u.fuel >= jetFuelCap(u) - 1 && u.ammo >= u.maxAmmo - 1 && u.hp >= u.maxHp - 1;
     if (ready && rng.chance(0.35)) cmd.throttle = 1;
     return cmd;
   }
@@ -168,6 +178,31 @@ export function aiCommand(
       cmd.throttle = dist(u.x, u.y, drop.x, drop.y) > 140 ? 0.85 : 0.2;
       if (shipCanUnload(world, u) && dist(u.x, u.y, drop.x, drop.y) < 200 && rng.chance(0.5)) {
         cmd.interact = true;
+      }
+    }
+  }
+
+  // Ships low on fuel, or waiting to pick up tanks at a friendly port, dock with E.
+  if (u.branch === 'sea' && u.embarkedOn <= 0) {
+    const wantsTanks =
+      u.aiMode === 'return' &&
+      tanksAboard(world, u.id).length < tankCapFor(u.kind) &&
+      world.units.some(
+        (t) => t.alive && t.kind === 'tank' && t.faction === u.faction && t.embarkedOn <= 0 && dist(t.x, t.y, u.x, u.y) < 500,
+      );
+    const wantsDock = shipNeedsFuel(u) || u.hp < u.maxHp * 0.6 || wantsTanks;
+    const target = wantsDock ? dockTargetFor(world, u) : null;
+    if (target) {
+      cmd.interact = true;
+      cmd.throttle = 0;
+    } else if (shipNeedsFuel(u) || wantsTanks) {
+      const spot = nearestShipRefuelPoint(world, u);
+      if (spot) {
+        const desired = wrapBearing(u.x, u.y, spot.x, spot.y);
+        const ad = angleDiff(u.angle, desired);
+        const d = dist(u.x, u.y, spot.x, spot.y);
+        cmd.steer = clamp(ad * 1.8, -1, 1);
+        cmd.throttle = d > 220 ? (Math.abs(ad) < 0.9 ? 1 : 0.45) : 0.3;
       }
     }
   }
@@ -530,8 +565,10 @@ export function tickAi(
       cmd.aimX = auto.aimX;
       cmd.aimY = auto.aimY;
       cmd.fire = auto.fire;
+      if (auto.interact) cmd.interact = true;
       applyCmd(u, cmd);
       if (cmd.fire) tryFire(world, u, cmd.aimX, cmd.aimY);
+      if (u.kind === 'fighter' && (cmd.fire || cmd.seeker) && findSeekerLock(world, u)) tryFireSeeker(world, u);
       continue;
     }
     // Friendly AI for player's other units + rival AI
@@ -540,6 +577,7 @@ export function tickAi(
     if (cmd.fire) {
       tryFire(world, u, cmd.aimX, cmd.aimY);
     }
+    if (u.kind === 'fighter' && (cmd.fire || cmd.seeker) && findSeekerLock(world, u)) tryFireSeeker(world, u);
   }
 }
 

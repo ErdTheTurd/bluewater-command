@@ -39,6 +39,84 @@ export const TAKEOFF_BOOST_TIME = 5;
 /** Peak speed multiplier while the takeoff boost lasts. */
 export const TAKEOFF_BOOST_SPEED = 1.4;
 
+/**
+ * Jet service upgrades. A land-then-takeoff cycle only counts if the jet flew
+ * at least VET_MIN_SORTIE seconds since its last takeoff (or spawn).
+ */
+export const VET_MIN_SORTIE = 20;
+/** Sortie length (seconds) at which a cycle gives the full engine and turn gain. */
+export const VET_FULL_SORTIE = 120;
+/** Engine speed gain per cycle: 0.25% after a short qualifying flight, 0.8% after a long one. */
+export const VET_SPEED_MIN = 0.0025;
+export const VET_SPEED_MAX = 0.008;
+/** Overall engine speed cap from service upgrades (+10%). */
+export const VET_SPEED_CAP = 0.1;
+/** Turn rate gain per cycle: 0.3% to 0.6%. */
+export const VET_TURN_MIN = 0.003;
+export const VET_TURN_MAX = 0.006;
+/** Overall turn rate cap (+8%). */
+export const VET_TURN_CAP = 0.08;
+/** Max hull added per cycle, and the overall hull cap. */
+export const VET_HULL_PER_CYCLE = 2;
+export const VET_HULL_CAP = 16;
+/** Missile capacity added per cycle, and the overall cap. */
+export const VET_AMMO_PER_CYCLE = 2;
+export const VET_AMMO_CAP = 16;
+/** Extra fuel seconds per cycle, and the overall cap. */
+export const VET_FUEL_PER_CYCLE = 1;
+export const VET_FUEL_CAP = 12;
+
+/** Ship fuel tank, in seconds. A ship cruising normally burns it in ten minutes. */
+export const SHIP_FUEL_MAX = 600;
+/** Fuel burn multiplier at a standstill, rising to 1 at normal cruise speed. */
+export const SHIP_FUEL_IDLE_BURN = 0.25;
+/** Extra burn per multiple of cruise speed above cruise, capped. */
+export const SHIP_FUEL_FAST_BURN = 0.5;
+export const SHIP_FUEL_MAX_BURN = 3;
+/** AI and autodrive head for fuel below this (seconds). */
+export const SHIP_FUEL_LOW = 120;
+/** Top crawl speed when a ship is out of fuel. */
+export const SHIP_CRAWL_SPEED = 14;
+/** Per-tick drag while a ship is out of fuel, so it drifts to a stop. */
+export const SHIP_DRY_DRAG = 0.955;
+/** Seconds of held forward throttle for ship acceleration to double. */
+export const SHIP_SPOOL_TIME = 12;
+/** Safety ceiling for ship speed so the sim stays stable (far above normal play). */
+export const SHIP_SPEED_SAFETY = 2400;
+/** Longest move a ship makes in one collision sub-step. */
+export const SHIP_SUBSTEP_DIST = 10;
+export const SHIP_REFUEL_PORT_RANGE = 170;
+export const SHIP_REFUEL_SHORE_DEPTH = 70;
+export const SHIP_REFUEL_CARRIER_RANGE = 150;
+/** How close a ship must be to a friendly port dock to dock with E. */
+export const SHIP_DOCK_RANGE = 175;
+/** Gap a ship keeps off the beach when docked at a runway island shore. */
+export const SHORE_DOCK_GAP = 34;
+/** A friendly tank this close to a docked ship boards it. */
+export const TANK_BOARD_RANGE = 120;
+/** A tank must be moving at least this fast to board a docked ship. */
+export const TANK_BOARD_MIN_SPEED = 6;
+/** Seconds after unloading before a tank can board again. */
+export const TANK_REBOARD_BLOCK = 5;
+
+/** Heat seekers carried by a fresh jet, plus one per upgrade level. */
+export const SEEKER_START = 2;
+/** Upgrade level at which a jet carries only heat seekers. */
+export const SEEKER_ONLY_LEVEL = 8;
+/** Seeker count for a seekers-only jet. */
+export const SEEKER_MAX_FULL = 12;
+export const SEEKER_DAMAGE = 44;
+export const SEEKER_SPEED = 540;
+/** Seeker steering limit, radians per second. */
+export const SEEKER_TURN = 2.4;
+export const SEEKER_LIFE = 3.4;
+export const SEEKER_RELOAD = 0.9;
+export const SEEKER_LOCK_RANGE = 720;
+/** Half-angle of the lock cone, radians (about 25 degrees each side). */
+export const SEEKER_CONE = 0.44;
+/** A decoy must be this much hotter than the current target to pull the seeker. */
+export const SEEKER_DECOY_BIAS = 1.25;
+
 /** Deck radius for landing / hovering near a carrier. */
 export const CARRIER_DECK_RADIUS = 78;
 

@@ -123,6 +123,36 @@ export interface UnitState {
    * Mutually exclusive with embarkedOn for fighters.
    */
   runwayId: number;
+  /**
+   * Docked ship berth: 0 = under way, positive = territory id + 1, negative = -carrier id.
+   */
+  shipDock: number;
+  /** Heat-seeking missiles left on this jet. */
+  seekers: number;
+  maxSeekers: number;
+  seekerReload: number;
+  /** Seconds before an unloaded tank may board a docked ship again. */
+  boardBlock: number;
+  /** Berth position a docked ship is held at. */
+  dockAnchorX: number;
+  dockAnchorY: number;
+  dockAnchorSet: boolean;
+  /** Seconds of forward throttle held, for ship acceleration spool-up. */
+  throttleHold: number;
+  /** Seconds this jet has flown since its last takeoff or spawn (service upgrades). */
+  sortieTime: number;
+  /** Completed land-then-takeoff cycles that earned upgrades. */
+  vetLevel: number;
+  /** Accumulated engine speed bonus as a fraction (0.008 = +0.8%). */
+  vetSpeed: number;
+  /** Accumulated turn rate bonus as a fraction. */
+  vetTurn: number;
+  /** Accumulated extra max hull from service upgrades. */
+  vetHull: number;
+  /** Accumulated extra missile capacity from service upgrades. */
+  vetAmmo: number;
+  /** Accumulated extra fuel seconds from service upgrades. */
+  vetFuel: number;
   /** Seconds of takeoff speed left after leaving a friendly carrier or runway. */
   takeoffBoost: number;
   /**
@@ -226,7 +256,7 @@ export interface Projectile {
   vy: number;
   life: number;
   damage: number;
-  kind: 'shell' | 'missile' | 'cannon' | 'bomb' | 'homing' | 'icbm';
+  kind: 'shell' | 'missile' | 'cannon' | 'bomb' | 'homing' | 'icbm' | 'seeker';
   /** Homing / pathing. */
   homing: boolean;
   pathing: boolean;
@@ -412,6 +442,8 @@ export interface UnitCommand {
   secondary: boolean;
   /** Load / unload tanks, or request a carrier landing / takeoff. */
   interact: boolean;
+  /** Launch a heat-seeking missile (jets, F key). */
+  seeker: boolean;
   jumpNext: boolean;
   jumpPrev: boolean;
   jumpId: number; // 0 = none
