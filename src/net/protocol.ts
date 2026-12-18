@@ -11,18 +11,19 @@ import type {
   DifficultyId,
   FactionId,
   GamePhase,
+  SimEvent,
   UnitKind,
   WorldState,
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 3 as const;
+export const PROTOCOL_VERSION = 4 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
-  /** Reliable ordered: joins, handoff, territory deltas, chat-free control. */
+  /** Reliable ordered: joins, handoff, territory deltas, edge inputs, world commands. */
   control: 'bwc-control-v1',
-  /** Unreliable-ish game ticks (WebRTC unordered maxRetransmits:0); relay may be ordered. */
+  /** Unreliable low-latency game ticks (WebRTC unordered maxRetransmits:0); relay may be ordered. */
   game: 'bwc-game-v1',
 } as const;
 
@@ -77,6 +78,16 @@ export type FactionTuple = [
   flags: number,
 ];
 
+/** Compact sim event for client effects, audio and kill counter. */
+export type NetEventTuple = [
+  kindCode: number, // 0 fire, 1 hit, 2 kill, 3 capture, 4 splash, 5 jump
+  x: number,
+  y: number,
+  unitId: number,
+  faction: number, // -1 if none
+  otherId: number, // 0 if none
+];
+
 /** Full join / host-handoff snapshot. Territory ownership sent once here, then deltas. */
 export interface SnapshotMsg {
   v: typeof PROTOCOL_VERSION;
@@ -95,7 +106,9 @@ export interface SnapshotMsg {
   factions: FactionTuple[];
   units: UnitTuple[];
   projectiles: ProjectileTuple[];
-  controlIds: number[]; // per-faction controlled unit (future multiplayer)
+  controlIds: number[]; // legacy fallback
+  /** Explicit peerId -> controlled unitId map (works for shared-team co-op). */
+  peerControls?: Record<string, number>;
   /**
    * Runtime land edits (grown coasts + new cays). Empty when the theater is still stock.
    * Each patch: [id, kindCode, income, bornAtCenti, growthCount, polyDoubles...]
@@ -108,7 +121,7 @@ export interface SnapshotMsg {
   comms?: Array<[number, number, number, number, string, string]>;
 }
 
-/** Periodic host broadcast — units/projectiles only. */
+/** Periodic host broadcast — true delta (only changed units and newly spawned projectiles). */
 export interface DeltaMsg {
   v: typeof PROTOCOL_VERSION;
   kind: 'delta';
@@ -119,6 +132,16 @@ export interface DeltaMsg {
   removedUnits?: number[];
   removedProjectiles?: number[];
   controlId?: number;
+  /** Updated peerId -> controlled unitId map when any human's controlled unit changed. */
+  peerControls?: Record<string, number>;
+  /** Flat pairs [territoryId, newOwnerId, ...] when any island changed hands. */
+  ownershipPatch?: number[];
+  /** Periodic faction treasury / alive / isPlayer sync. */
+  factions?: FactionTuple[];
+  phase?: GamePhase;
+  winner?: number;
+  /** Compact combat/capture events since last delta for client VFX & audio. */
+  events?: NetEventTuple[];
   /** Optional team radio sync for clients. */
   comms?: Array<[number, number, number, number, string, string]>;
 }
@@ -184,6 +207,7 @@ export interface LobbyMsg {
   seed: number;
   startsAt: number;
   cheats: boolean;
+  allHumansOneTeam?: boolean;
   seats: Array<{ peerId: string; name: string; faction: FactionId; ready: boolean }>;
 }
 
@@ -193,6 +217,7 @@ export interface StartMsg {
   seed: number;
   difficulty: DifficultyId;
   cheats: boolean;
+  allHumansOneTeam?: boolean;
   /** peerId → faction */
   assignments: Array<[string, FactionId]>;
   snapshot: SnapshotMsg;
@@ -228,6 +253,12 @@ export interface CheatsMsg {
   enabled: boolean;
 }
 
+export interface TeamModeMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'teamMode';
+  allHumansOneTeam: boolean;
+}
+
 export type NetMessage =
   | SnapshotMsg
   | DeltaMsg
@@ -242,7 +273,8 @@ export type NetMessage =
   | AssignMsg
   | WorldCmdMsg
   | ReadyMsg
-  | CheatsMsg;
+  | CheatsMsg
+  | TeamModeMsg;
 
 const UNIT_KINDS: UnitKind[] = [
   'destroyer',
@@ -256,6 +288,33 @@ const UNIT_KINDS: UnitKind[] = [
 ];
 
 const PROJ_KINDS = ['shell', 'missile', 'cannon', 'bomb', 'homing', 'icbm'] as const;
+
+const NET_EVENT_KINDS = ['fire', 'hit', 'kill', 'capture', 'splash', 'jump'] as const;
+
+export function eventToTuple(ev: SimEvent): NetEventTuple | null {
+  const code = (NET_EVENT_KINDS as readonly string[]).indexOf(ev.type);
+  if (code < 0) return null;
+  return [
+    code,
+    Math.round(ev.x),
+    Math.round(ev.y),
+    ev.unitId ?? 0,
+    ev.faction ?? -1,
+    ev.otherId ?? 0,
+  ];
+}
+
+export function eventFromTuple(t: NetEventTuple): SimEvent {
+  const type = NET_EVENT_KINDS[t[0] | 0] ?? 'hit';
+  return {
+    type,
+    x: t[1],
+    y: t[2],
+    unitId: t[3] || undefined,
+    faction: t[4] >= 0 ? (t[4] as FactionId) : undefined,
+    otherId: t[5] || undefined,
+  };
+}
 
 export function unitKindCode(k: UnitKind): number {
   const i = UNIT_KINDS.indexOf(k);
@@ -275,8 +334,7 @@ const q1 = (v: number): number => Math.round(v * 10) / 10;
 const centi = (v: number): number => Math.round(v * 100);
 
 export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
-  // Tanks piggy-back sink remaining on the fuel slot so clients can fade/tilt
-  // without a protocol bump (jets are the only units that use fuel).
+  // Tanks piggy-back sink remaining on the fuel slot so clients can fade/tilt.
   const fuelOrSink = u.kind === 'tank' && u.sinkTimer > 0 ? u.sinkTimer : u.fuel;
   let flags = u.alive ? 1 : 0;
   if (u.godMode) flags |= 2;
@@ -346,7 +404,6 @@ function landPatchesFromWorld(world: WorldState): number[][] {
     }
     out.push(row);
   }
-  // Always include brand-new cays even if growthCount is 0 (bornAt set at create).
   for (const t of world.territories) {
     if (t.kind === 'sea') continue;
     if (t.id < 61) continue;
@@ -358,7 +415,11 @@ function landPatchesFromWorld(world: WorldState): number[][] {
   return out;
 }
 
-export function worldToSnapshot(world: WorldState, controlIds: number[] = []): SnapshotMsg {
+export function worldToSnapshot(
+  world: WorldState,
+  controlIds: number[] = [],
+  peerControls?: Record<string, number>,
+): SnapshotMsg {
   const patches = landPatchesFromWorld(world);
   return {
     v: PROTOCOL_VERSION,
@@ -384,6 +445,7 @@ export function worldToSnapshot(world: WorldState, controlIds: number[] = []): S
     units: world.units.filter((u) => u.alive).map(unitToTuple),
     projectiles: world.projectiles.map(projectileToTuple),
     controlIds: controlIds.length ? controlIds : [world.controlId],
+    peerControls,
     landPatches: patches.length ? patches : undefined,
     materials: [
       world.materials.sand,

@@ -491,4 +491,10 @@ export interface WorldState {
   aaTimer: number[];
   /** Territory id the player can capture right now, or -1. */
   capturePromptId: number;
+  /** Map of unitId -> human username for units currently driven by a real person. */
+  humanDrivers?: Record<number, string>;
+  /** Map of factionId -> list of human usernames on that faction. */
+  factionHumans?: Partial<Record<FactionId, string[]>>;
+  /** Local player display name (used in solo and multiplayer). */
+  playerName?: string;
 }

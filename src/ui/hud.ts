@@ -1,4 +1,5 @@
 import { CARRIER_JET_CAP, MAX_FUEL, UNIT_STATS } from '../sim/constants';
+import { unitDisplayName } from '../sim/labels';
 import type { ControlGroups } from '../sim/controlGroups';
 import { tankCapFor } from '../sim/embark';
 import { getControlled, summarizeFactions } from '../sim/sim';
@@ -327,7 +328,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       const unit = getControlled(world);
       if (unit) {
         const st = UNIT_STATS[unit.kind];
-        el.name.textContent = unit.name;
+        el.name.textContent = unitDisplayName(world, unit);
         el.cls.textContent = `${unit.name}-class ${st.label.toLowerCase()}`;
         el.branch.textContent = branchTagFor(unit);
         const hullFrac = unit.hp / unit.maxHp;
@@ -422,7 +423,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         );
         const total = world.territories.length;
         const need = Math.ceil(total * world.config.winShare);
-        const me = rows.find((r) => r.isPlayer)!;
+        const me = rows.find((r) => r.id === world.playerFaction) ?? rows.find((r) => r.isPlayer)!;
         el.winLabel.textContent = `Hold ${need} of ${total}`;
         el.need.textContent = `${me.territories} / ${need}`;
         el.fill.style.width = `${Math.min(100, (me.territories / need) * 100)}%`;
@@ -447,7 +448,7 @@ export function mountHud(parent: HTMLElement): HudApi {
         const nodes = el.rows.children;
         rows.forEach((r, i) => {
           const n = nodes[i] as HTMLElement;
-          n.className = `t-row${r.isPlayer ? ' you' : ''}${r.alive ? '' : ' out'}`;
+          n.className = `t-row${r.id === world.playerFaction ? ' you' : ''}${r.alive ? '' : ' out'}`;
           n.style.setProperty('--c', r.color);
           const c = n.children;
           (c[1] as HTMLElement).textContent = r.name;

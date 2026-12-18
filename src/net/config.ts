@@ -23,24 +23,27 @@ export const QUICK_POOL_SIZE = 12;
 export const JOIN_TIMEOUT_MS = 8000;
 export const LOBBY_MS = 45_000;
 
-/** Public STUN for ICE. TURN is not required for the free P2P path. */
+/** Public free STUN servers for ICE. Strict symmetric NATs fall back to Realtime relay. */
 export const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 export const NET = {
-  /** Host snapshot rate (60 / 4 = 15 Hz). */
+  /** Host delta rate over direct WebRTC (60 / 4 = 15 Hz). */
   ticksPerSnapshot: 4,
-  /** Full resync for late joiners. */
-  fullResyncMs: 12_000,
+  /** Host delta rate over Realtime relay (60 / 6 = 10 Hz) to stay well within relay limits. */
+  ticksPerSnapshotRelay: 6,
+  /** Periodic full resync safety net (deltas already sync ownership, factions, events and controls). */
+  fullResyncMs: 45_000,
   /** Client render delay behind newest host tick. */
-  interpDelayMs: 100,
+  interpDelayMs: 90,
   /** How long to wait for WebRTC before falling back to Realtime relay. */
-  webrtcTimeoutMs: 6_000,
+  webrtcTimeoutMs: 5_000,
   /** Input send cadence. */
   inputMinIntervalMs: 50,
-  inputHeartbeatMs: 200,
+  inputHeartbeatMs: 220,
   /** Drop stale remote inputs and treat the peer as idle. */
   inputStaleMs: 4_000,
   /** Ping interval. */

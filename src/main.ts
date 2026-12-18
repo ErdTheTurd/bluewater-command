@@ -141,6 +141,7 @@ function main(): void {
     onLobbyStart: () => online?.startMatch(),
     onLobbyCancel: () => void closeOnline(),
     onToggleCheats: (on) => online?.setCheats(on),
+    onToggleHumansTeam: (on) => online?.setAllHumansOneTeam(on),
     onQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();
@@ -589,6 +590,14 @@ function main(): void {
     }
   }
 
+  function syncSoloLabels(w: WorldState): void {
+    const nameInput = document.getElementById('player-name') as HTMLInputElement | null;
+    const name = (nameInput?.value.trim() || w.playerName || 'Commander').slice(0, 24);
+    w.playerName = name;
+    w.humanDrivers = w.controlId > 0 ? { [w.controlId]: name } : {};
+    w.factionHumans = { [w.playerFaction]: [name] };
+  }
+
   function startGame(difficulty: DifficultyId, seedOverride?: number): void {
     if (!getTerrain()) return;
     sfx.resume();
@@ -597,7 +606,9 @@ function main(): void {
     hud.setNet(null);
     const seed =
       seedOverride !== undefined ? seedOverride >>> 0 : (Math.random() * 0xffffffff) >>> 0;
-    enterMatch(createWorld(seed, difficulty));
+    const w = createWorld(seed, difficulty);
+    syncSoloLabels(w);
+    enterMatch(w);
   }
 
   function makeSession(): MatchSession {
@@ -1043,10 +1054,12 @@ function main(): void {
               world = online.getWorld() ?? world;
             } else {
               online.sendInput(cmd);
+              online.clientStep(DT, cmd);
               world = online.getWorld() ?? world;
             }
           } else {
             stepWorld(world, cmd);
+            syncSoloLabels(world);
           }
           pruneControlGroups(groups, world);
           handleEvents(world);

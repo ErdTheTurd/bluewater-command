@@ -1,5 +1,6 @@
 import { MAP_H, MAP_W, NEUTRAL_COLOR, TANK_SINK_TIME, UNIT_STATS } from '../sim/constants';
 import { clamp } from '../sim/math';
+import { unitDisplayName, unitIsHuman } from '../sim/labels';
 import { isNeutralDefender } from '../sim/powers/spare';
 import { GOD_AURA_RADIUS } from '../sim/powers/stats';
 import type { UnitState, WorldState } from '../sim/types';
@@ -204,7 +205,10 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
     }
   }
 
-  if (!icons) drawHealthBars(ctx, world, view, zoom, controlled);
+  if (!icons) {
+    drawHealthBars(ctx, world, view, zoom, controlled);
+    if (zoom >= 0.52) drawUnitLabels(ctx, world, view, zoom, controlled);
+  }
   if (opts.chrome && controlled && !icons) {
     drawSelection(ctx, controlled, opts.aim ?? null, zoom, time);
   }
@@ -512,6 +516,99 @@ function drawHealthBars(
       for (let i = 1; i < 5; i++) ctx.fillRect(x + (bw * i) / 5 - 0.4, y, 0.8, bh);
     }
   }
+}
+
+const labelWidthCache = new Map<string, number>();
+
+function cachedTextWidth(ctx: CanvasRenderingContext2D, key: string, text: string): number {
+  let w = labelWidthCache.get(key);
+  if (w === undefined) {
+    if (labelWidthCache.size > 500) labelWidthCache.clear();
+    w = ctx.measureText(text).width;
+    labelWidthCache.set(key, w);
+  }
+  return w;
+}
+
+function drawUnitLabels(
+  ctx: CanvasRenderingContext2D,
+  world: WorldState,
+  view: View,
+  zoom: number,
+  controlled: UnitState | null,
+): void {
+  const k = Math.max(0.9, 0.95 / zoom);
+  const showBots = zoom >= 0.68;
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  // Pass 1: Bot unit labels ("[BOT] Name"), quieter so human usernames stand out cleanly.
+  if (showBots) {
+    const botFontPx = 10.5 * k;
+    ctx.font = `500 ${botFontPx.toFixed(1)}px "Barlow Condensed", sans-serif`;
+    const padX = 4.5 * k;
+    const h = 14.5 * k;
+    for (const u of world.units) {
+      if (!u.alive || u.sinkTimer > 0 || u.kind === 'soldier' || u.embarkedOn > 0) continue;
+      if (unitIsHuman(world, u.id)) continue;
+      const offs = unitVisible(u, view, 48);
+      if (!offs.length) continue;
+      const label = unitDisplayName(world, u);
+      const tw = cachedTextWidth(ctx, `b:${botFontPx.toFixed(0)}:${label}`, label);
+      const bw = tw + padX * 2;
+      const stats = UNIT_STATS[u.kind];
+      const airOff = u.branch === 'air' ? 22 : 0;
+      const barOff = u.hp < u.maxHp ? 7 * k : 0;
+      for (const { ox, oy } of offs) {
+        const cx = u.x + ox;
+        const y = u.y + oy - stats.radius - 16 * k - airOff - barOff - h;
+        const x = cx - bw / 2;
+        ctx.fillStyle = 'rgba(7,15,24,0.62)';
+        ctx.fillRect(x, y, bw, h);
+        ctx.fillStyle = '#c5d3e0';
+        ctx.fillText(label, x + padX, y + h * 0.54);
+      }
+    }
+  }
+
+  // Pass 2: Human player labels (plain username, high contrast, drawn on top).
+  const humFontPx = 12.5 * k;
+  ctx.font = `600 ${humFontPx.toFixed(1)}px "Barlow Condensed", sans-serif`;
+  const hPadX = 6 * k;
+  const accentW = 2.6 * k;
+  const hh = 17.5 * k;
+  for (const u of world.units) {
+    if (!u.alive || u.sinkTimer > 0 || u.embarkedOn > 0) continue;
+    if (!unitIsHuman(world, u.id)) continue;
+    const offs = unitVisible(u, view, 60);
+    if (!offs.length) continue;
+    const label = unitDisplayName(world, u);
+    const tw = cachedTextWidth(ctx, `h:${humFontPx.toFixed(0)}:${label}`, label);
+    const bw = tw + hPadX * 2 + accentW;
+    const stats = UNIT_STATS[u.kind];
+    const airOff = u.branch === 'air' ? 22 : 0;
+    const isLocal = Boolean(controlled && u.id === controlled.id);
+    const f = world.factions[u.faction];
+    const barOff = isLocal || u.hp < u.maxHp ? 8 * k : 0;
+    for (const { ox, oy } of offs) {
+      const cx = u.x + ox;
+      const y = u.y + oy - stats.radius - 17 * k - airOff - barOff - hh;
+      const x = cx - bw / 2;
+      ctx.fillStyle = 'rgba(7,16,26,0.86)';
+      ctx.fillRect(x, y, bw, hh);
+      ctx.fillStyle = isLocal ? C.amber : (f?.color ?? '#7fd3ff');
+      ctx.fillRect(x, y, accentW, hh);
+      ctx.strokeStyle = isLocal ? 'rgba(245,165,36,0.55)' : 'rgba(255,255,255,0.24)';
+      ctx.lineWidth = Math.max(0.8, 0.9 / zoom);
+      ctx.strokeRect(x, y, bw, hh);
+      ctx.fillStyle = '#f6f8fa';
+      ctx.fillText(label, x + accentW + hPadX, y + hh * 0.54);
+    }
+  }
+
+  ctx.restore();
 }
 
 function drawSelection(

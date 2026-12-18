@@ -1,5 +1,7 @@
 /**
- * One WebRTC data-channel link to a peer, with ICE exchange over RoomChannel.
+ * One WebRTC peer link with dual data channels (reliable control + unreliable game)
+ * and ICE exchange over RoomChannel, falling back to Realtime relay when direct ICE
+ * cannot connect (e.g. symmetric NATs without TURN).
  */
 
 import { ICE_SERVERS, NET } from './config';
@@ -15,10 +17,14 @@ export interface WebrtcLinkHandlers {
   onPath?: (path: LinkPath) => void;
 }
 
+const CTRL_LABEL = 'bwc-control';
+const GAME_LABEL = 'bwc-game';
+
 export class WebrtcLink {
   readonly remoteId: string;
   private pc: RTCPeerConnection | null = null;
-  private dc: RTCDataChannel | null = null;
+  private ctrlDc: RTCDataChannel | null = null;
+  private gameDc: RTCDataChannel | null = null;
   private path: LinkPath = 'none';
   private readonly room: RoomChannel;
   private readonly handlers: WebrtcLinkHandlers;
@@ -46,8 +52,10 @@ export class WebrtcLink {
 
   async startAsHost(): Promise<void> {
     this.ensurePc();
-    this.dc = this.pc!.createDataChannel('bwc-game', { ordered: true });
-    this.wireDc(this.dc);
+    this.ctrlDc = this.pc!.createDataChannel(CTRL_LABEL, { ordered: true });
+    this.gameDc = this.pc!.createDataChannel(GAME_LABEL, { ordered: false, maxRetransmits: 0 });
+    this.wireDc(this.ctrlDc, true);
+    this.wireDc(this.gameDc, false);
     await this.negotiate();
     this.armFallback();
   }
@@ -71,10 +79,7 @@ export class WebrtcLink {
       });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        this.setPath('direct');
-        window.clearTimeout(this.fallbackTimer);
-      } else if (
+      if (
         pc.connectionState === 'failed' ||
         pc.connectionState === 'disconnected' ||
         pc.connectionState === 'closed'
@@ -83,21 +88,31 @@ export class WebrtcLink {
       }
     };
     pc.ondatachannel = (ev) => {
-      this.dc = ev.channel;
-      this.wireDc(this.dc);
+      const ch = ev.channel;
+      if (ch.label === GAME_LABEL) {
+        this.gameDc = ch;
+        this.wireDc(ch, false);
+      } else {
+        this.ctrlDc = ch;
+        this.wireDc(ch, true);
+      }
     };
   }
 
-  private wireDc(dc: RTCDataChannel): void {
+  private wireDc(dc: RTCDataChannel, isControl: boolean): void {
     dc.binaryType = 'arraybuffer';
     dc.onopen = () => {
-      this.setPath('direct');
-      window.clearTimeout(this.fallbackTimer);
-      this.handlers.onOpen?.('direct');
+      if (isControl) {
+        this.setPath('direct');
+        window.clearTimeout(this.fallbackTimer);
+        this.handlers.onOpen?.('direct');
+      }
     };
     dc.onclose = () => {
-      if (this.path === 'direct') this.useRelay();
-      this.handlers.onClose?.();
+      if (isControl) {
+        if (this.path === 'direct') this.useRelay();
+        this.handlers.onClose?.();
+      }
     };
     dc.onmessage = (ev) => {
       const raw = typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data);
@@ -140,9 +155,11 @@ export class WebrtcLink {
         payload: JSON.stringify(pc.localDescription),
       });
     } else if (env.kind === 'answer' && env.payload) {
-      const answer = JSON.parse(env.payload) as RTCSessionDescriptionInit;
-      await pc.setRemoteDescription(answer);
-      await this.flushIce();
+      if (pc.signalingState === 'have-local-offer') {
+        const answer = JSON.parse(env.payload) as RTCSessionDescriptionInit;
+        await pc.setRemoteDescription(answer);
+        await this.flushIce();
+      }
     } else if (env.kind === 'ice' && env.payload) {
       const cand = JSON.parse(env.payload) as RTCIceCandidateInit;
       if (pc.remoteDescription) {
@@ -155,12 +172,10 @@ export class WebrtcLink {
         this.iceQueue.push(cand);
       }
     } else if (env.kind === 'relay' && env.payload) {
-      // Host/client may deliver game traffic over Realtime while ICE is pending.
-      if (this.path !== 'direct') {
-        this.setPath('relay');
-        const msg = decodeMessage(env.payload);
-        if (msg) this.handlers.onMessage?.(msg);
-      }
+      // Always deliver relay messages so messages in flight during direct cutover are never dropped.
+      if (this.path === 'none') this.setPath('relay');
+      const msg = decodeMessage(env.payload);
+      if (msg) this.handlers.onMessage?.(msg);
     } else if (env.kind === 'leave') {
       this.close();
     }
@@ -181,7 +196,7 @@ export class WebrtcLink {
   private armFallback(): void {
     window.clearTimeout(this.fallbackTimer);
     this.fallbackTimer = window.setTimeout(() => {
-      if (this.path === 'none' || this.path === 'relay') this.useRelay();
+      if (this.path === 'none') this.useRelay();
     }, NET.webrtcTimeoutMs);
   }
 
@@ -197,15 +212,23 @@ export class WebrtcLink {
     this.handlers.onPath?.(path);
   }
 
-  send(msg: NetMessage): void {
+  send(msg: NetMessage, reliable = true): void {
     if (this.closed) return;
     const raw = encodeMessage(msg);
-    if (this.path === 'direct' && this.dc && this.dc.readyState === 'open') {
-      try {
-        this.dc.send(raw);
-        return;
-      } catch {
-        this.useRelay();
+    if (this.path === 'direct') {
+      const dc =
+        !reliable && this.gameDc && this.gameDc.readyState === 'open'
+          ? this.gameDc
+          : this.ctrlDc;
+      if (dc && dc.readyState === 'open') {
+        try {
+          // Drop unreliable packets if the send buffer is backed up rather than adding latency.
+          if (!reliable && dc.bufferedAmount > 64 * 1024) return;
+          dc.send(raw);
+          return;
+        } catch {
+          this.useRelay();
+        }
       }
     }
     void this.room.relay(msg, this.remoteId);
@@ -215,7 +238,12 @@ export class WebrtcLink {
     this.closed = true;
     window.clearTimeout(this.fallbackTimer);
     try {
-      this.dc?.close();
+      this.ctrlDc?.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.gameDc?.close();
     } catch {
       /* ignore */
     }
@@ -224,7 +252,8 @@ export class WebrtcLink {
     } catch {
       /* ignore */
     }
-    this.dc = null;
+    this.ctrlDc = null;
+    this.gameDc = null;
     this.pc = null;
     this.path = 'none';
   }
