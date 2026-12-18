@@ -1,12 +1,17 @@
 import { MAP_H, MAP_W } from '../sim/constants';
 import type { WorldState } from '../sim/types';
 import { getTerrain } from '../render/terrain';
+import { isLandKind, pointInTerritory } from '../sim/map';
+import { NEUTRAL_OWNER } from '../sim/constants';
+
+/** Chart target: a unit id, or an island territory id. */
+export type IcbmTarget = { id: number; island: boolean };
 
 export interface IcbmChartApi {
   open(world: WorldState, uses: number, unlimited: boolean): void;
   close(): void;
   isOpen(): boolean;
-  onLaunch: ((targetId: number) => void) | null;
+  onLaunch: ((target: IcbmTarget) => void) | null;
 }
 
 export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
@@ -17,7 +22,7 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
     <div class="dialog chart-dialog">
       <div class="p-head">Strike<span class="r" id="icbm-uses">0</span></div>
       <div class="d-body chart-body">
-        <p class="sub">Pick a target to lock and launch.</p>
+        <p class="sub">Pick an enemy unit or an island to lock and launch.</p>
         <canvas id="icbm-canvas" width="480" height="280"></canvas>
         <div id="icbm-list" class="icbm-list"></div>
         <button type="button" class="btn" id="icbm-close">Close</button>
@@ -87,6 +92,29 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
         ctx.fill();
       }
     }
+    // Strike rings on enemy and neutral islands, so islands read as targets too.
+    for (const t of world.territories) {
+      if (!isLandKind(t.kind) || world.ownership[t.id] === world.playerFaction) continue;
+      const x = t.depot.x * sx;
+      const y = t.depot.y * sy;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(240, 214, 140, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y);
+      ctx.lineTo(x - 3, y);
+      ctx.moveTo(x + 3, y);
+      ctx.lineTo(x + 7, y);
+      ctx.moveTo(x, y - 7);
+      ctx.lineTo(x, y - 3);
+      ctx.moveTo(x, y + 3);
+      ctx.lineTo(x, y + 7);
+      ctx.stroke();
+      ctx.restore();
+    }
     for (const u of world.units) {
       if (!u.alive || u.isEscort) continue;
       ctx.fillStyle = world.factions[u.faction]?.color ?? '#fff';
@@ -101,7 +129,10 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
     const foes = world.units
       .filter((u) => u.alive && !u.isEscort && u.faction !== world!.playerFaction && !u.ghost)
       .sort((a, b) => a.name.localeCompare(b.name));
-    list.innerHTML = foes
+    const islands = world.territories
+      .filter((t) => isLandKind(t.kind) && world!.ownership[t.id] !== world!.playerFaction)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const unitRows = foes
       .slice(0, 12)
       .map(
         (u) =>
@@ -110,8 +141,18 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
             <span>${u.name}</span>
             <b>${u.kind}</b>
           </button>`,
-      )
-      .join('');
+      );
+    const islandRows = islands.map((t) => {
+      const owner = world!.ownership[t.id]!;
+      const color = owner === NEUTRAL_OWNER ? '#c9bd98' : world!.factions[owner]?.color ?? '#fff';
+      const who = owner === NEUTRAL_OWNER ? 'neutral island' : 'enemy island';
+      return `<button type="button" class="icbm-row" data-island="${t.id}">
+            <i style="background:${color}"></i>
+            <span>${t.name}</span>
+            <b>${who}</b>
+          </button>`;
+    });
+    list.innerHTML = unitRows.join('') + islandRows.join('');
   };
 
   const api: IcbmChartApi = {
@@ -135,11 +176,16 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
   };
 
   list.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest('button[data-id]') as HTMLButtonElement | null;
+    const btn = (e.target as HTMLElement).closest('button[data-id], button[data-island]') as HTMLButtonElement | null;
     if (!btn) return;
+    if (btn.dataset.island !== undefined) {
+      api.onLaunch?.({ id: Number(btn.dataset.island), island: true });
+      api.close();
+      return;
+    }
     const id = Number(btn.dataset.id);
     if (!id) return;
-    api.onLaunch?.(id);
+    api.onLaunch?.({ id, island: false });
     api.close();
   });
   canvas.addEventListener('click', (e) => {
@@ -158,8 +204,17 @@ export function mountIcbmChart(root: HTMLElement): IcbmChartApi {
       }
     }
     if (best) {
-      api.onLaunch?.(best);
+      api.onLaunch?.({ id: best, island: false });
       api.close();
+      return;
+    }
+    // No unit under the click: an enemy or neutral island there is a target.
+    for (const t of world.territories) {
+      if (!isLandKind(t.kind) || world.ownership[t.id] === world.playerFaction) continue;
+      if (!pointInTerritory(t, x, y)) continue;
+      api.onLaunch?.({ id: t.id, island: true });
+      api.close();
+      return;
     }
   });
   el.querySelector('#icbm-close')!.addEventListener('click', () => api.close());

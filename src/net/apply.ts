@@ -340,6 +340,7 @@ export function applySnapshot(
     f.alive = !!ft[2];
     f.isPlayer = !!ft[3];
     f.autoDrive = !!ft[4];
+    f.icbmAutoUsed = ft[5] ?? 0;
   }
   if (snap.materials && snap.materials.length >= 5) {
     world.materials = {
@@ -402,6 +403,7 @@ export function applyDelta(
       f.alive = !!ft[2];
       f.isPlayer = !!ft[3];
       f.autoDrive = !!ft[4];
+    f.icbmAutoUsed = ft[5] ?? 0;
     }
   }
 

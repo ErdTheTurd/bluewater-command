@@ -33,6 +33,7 @@ export type CommandAction =
   | { kind: 'prompt'; res: CommandResult }
   | { kind: 'openTp' }
   | { kind: 'openIcbm' }
+  | { kind: 'icbmDirect'; targetId: number; island: boolean }
   | { kind: 'placeGrow' }
   | { kind: 'openSpawn' }
   | { kind: 'placeIsland' }
@@ -204,7 +205,18 @@ export function resolveSlash(
       },
     };
   }
-  if (cmd === 'icbm') return { kind: 'openIcbm' };
+  if (cmd === 'icbm') {
+    if (!args.length) return { kind: 'openIcbm' };
+    const islandWord = args[0] === 'island' || args[0] === 'isle';
+    const id = Number(islandWord ? args[1] : args[0]);
+    if (!Number.isInteger(id) || id < 0 || (!islandWord && id < 1)) {
+      return {
+        kind: 'notice',
+        res: { ok: false, message: 'Use /icbm to open the chart, or /icbm <id> or /icbm island <id> to strike by id.' },
+      };
+    }
+    return { kind: 'icbmDirect', targetId: id, island: islandWord };
+  }
   if (cmd === 'mines' || cmd === 'mine') {
     const p = parseMinesArgs(args);
     if (p.kind === 'error') return { kind: 'notice', res: { ok: false, message: p.message } };

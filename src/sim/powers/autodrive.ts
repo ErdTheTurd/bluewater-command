@@ -8,8 +8,20 @@ import {
   canCaptureTerritory,
   factionNearTerritory,
 } from '../capture';
-import { CAPTURE_RANGE, NEUTRAL_OWNER } from '../constants';
+import { CAPTURE_RANGE, NEUTRAL_OWNER, RUNWAY_PAD_RADIUS } from '../constants';
 import { dockTargetFor, isDocked, nearestShipRefuelPoint, shipNeedsFuel } from '../shipfuel';
+import {
+  nearFriendlyRunway,
+  parkedJetsOn,
+  parkedJetsOnRunway,
+  runwayCap,
+  runwayOwnerOk,
+} from '../embark';
+import { nearFriendlyCarrier } from '../units';
+import { CARRIER_JET_CAP } from '../constants';
+import { jetFuelCap } from '../veterancy';
+import { spawnIcbm, launchIslandIcbm, ICBM_BLAST } from './worldCmd';
+import { sparedByOwner } from './spare';
 import { SHIP_FUEL_MAX } from '../constants';
 import { isLandKind, nearestShore, pointInTerritory } from '../map';
 import { dist, polyCentroid } from '../math';
@@ -132,7 +144,8 @@ function soldiersOnTerritory(
   for (const s of world.units) {
     if (!s.alive || s.kind !== 'soldier') continue;
     if (s.homeTerritory !== tid) continue;
-    if (s.faction === faction) continue;
+    // Neutral garrisons wear a navy's color for art but fight everyone.
+    if (s.faction === faction && world.ownership[tid] !== NEUTRAL_OWNER) continue;
     out.push(s);
   }
   return out;
@@ -155,6 +168,26 @@ function nearestHostileSoldier(
   return best;
 }
 
+
+/** Opening stretch of a match, when neutral land is the prize. */
+export const EARLY_GAME_SECONDS = 180;
+
+function earlyJet(world: WorldState, u: UnitState): boolean {
+  return u.kind === 'fighter' && world.time < EARLY_GAME_SECONDS;
+}
+
+/** Early jet targets on neutral land count as much closer, so they win over enemy islands. */
+function earlyNeutralBias(
+  world: WorldState,
+  u: UnitState,
+  owner: number,
+  d: number,
+): number {
+  if (earlyJet(world, u) && owner === NEUTRAL_OWNER) return d * 0.35;
+  if (earlyJet(world, u)) return d + 900;
+  return d;
+}
+
 /** Prefer islands we can clear or claim near this unit. */
 function findConquestTarget(
   world: WorldState,
@@ -168,7 +201,7 @@ function findConquestTarget(
     const owner = world.ownership[t.id]!;
     const c = polyCentroid(t.poly);
     const d = wrapDist(u.x, u.y, c.x, c.y);
-    if (d > 2200) continue;
+    if (d > (earlyJet(world, u) ? 6000 : 2200)) continue;
 
     if (owner === u.faction) {
       // Defend: hostile soldiers somehow still on our ground, or foes nearby.
@@ -181,12 +214,15 @@ function findConquestTarget(
 
     const enemies = soldiersOnTerritory(world, t.id, u.faction);
     if (enemies.length) {
-      if (!best || d < best.d) best = { tid: t.id, mode: 'clear', d };
+      // Early on, jets go for neutral islands before enemy held ones.
+      const score = earlyNeutralBias(world, u, owner, d);
+      if (!best || score < best.d) best = { tid: t.id, mode: 'clear', d: score };
       continue;
     }
     // Clear of defenders — claim if we can get close, else expand toward it.
     if (canCaptureTerritory(world, t.id, u.faction)) {
-      if (!best || d < best.d - 40) best = { tid: t.id, mode: 'claim', d };
+      const score = earlyNeutralBias(world, u, owner, d);
+      if (!best || score < best.d - 40) best = { tid: t.id, mode: 'claim', d: score };
     } else if (owner === NEUTRAL_OWNER || owner !== u.faction) {
       if (!best || (best.mode === 'expand' && d < best.d)) {
         if (!best || best.mode === 'expand' || d < best.d * 0.7) {
@@ -326,6 +362,9 @@ export function autodriveCommand(
 ): AutodriveHelm | null {
   if (!u.autoDrive || !u.alive) return null;
 
+  const landing = jetLandingHelm(world, u);
+  if (landing) return landing;
+
   // Ships running low on fuel break off, dock somewhere friendly, and refuel.
   if (u.branch === 'sea' && u.embarkedOn <= 0) {
     if (isDocked(u)) {
@@ -345,7 +384,17 @@ export function autodriveCommand(
   const conquest = findConquestTarget(world, u);
 
   // Answer teammates (human or auto) asking for help, a claim, or an attack.
-  if (order && (!conquest || conquest.mode === 'expand' || order.kind !== 'help')) {
+  // Early on, a jet with neutral land to go after stays on that instead of following radio calls.
+  const earlyNeutralFocus =
+    earlyJet(world, u) &&
+    !!conquest &&
+    conquest.mode !== 'defend' &&
+    world.ownership[conquest.tid] === NEUTRAL_OWNER;
+  if (
+    order &&
+    !earlyNeutralFocus &&
+    (!conquest || conquest.mode === 'expand' || order.kind !== 'help')
+  ) {
     const dHelp = wrapDist(u.x, u.y, order.x, order.y);
     const speakerId = recentComm(world, u)?.unitId;
     if (
@@ -466,6 +515,150 @@ export function autodriveCommand(
     }
   }
   return steerTo(u, tx, ty, 420);
+}
+
+
+type JetPad = { x: number; y: number; d: number };
+
+/** Nearest friendly carrier deck or runway with room, for an autodrive jet. */
+function nearestJetPad(world: WorldState, u: UnitState): JetPad | null {
+  let best: JetPad | null = null;
+  for (const c of world.units) {
+    if (!c.alive || c.kind !== 'carrier' || c.faction !== u.faction) continue;
+    const parked = parkedJetsOn(world, c.id);
+    if (parked.length >= CARRIER_JET_CAP && !parked.some((p) => p.id === u.id)) continue;
+    const d = wrapDist(u.x, u.y, c.x, c.y);
+    if (!best || d < best.d) best = { x: c.x, y: c.y, d };
+  }
+  for (const t of world.territories) {
+    if (!t.hasRunway || !runwayOwnerOk(world, t, u.faction)) continue;
+    const parked = parkedJetsOnRunway(world, t.id);
+    if (parked.length >= runwayCap(t) && !parked.some((p) => p.id === u.id)) continue;
+    const d = wrapDist(u.x, u.y, t.depot.x, t.depot.y);
+    if (!best || d < best.d) best = { x: t.depot.x, y: t.depot.y, d };
+  }
+  return best;
+}
+
+/** Seconds of flying before an autodrive jet goes back to land for a service upgrade. */
+const JET_SERVICE_SORTIE = 45;
+const JET_LOW_FUEL_FRAC = 0.3;
+
+/**
+ * Landing priorities for autodrive jets. Returns a helm while the jet is parked,
+ * on approach, or heading home to refuel or earn a landing upgrade. Null means
+ * the jet should keep fighting.
+ */
+function jetLandingHelm(world: WorldState, u: UnitState): AutodriveHelm | null {
+  if (u.kind !== 'fighter') return null;
+  if (u.embarkedOn > 0 || u.runwayId >= 0) {
+    const ready =
+      u.fuel >= jetFuelCap(u) - 1 && u.ammo >= u.maxAmmo - 1 && u.hp >= u.maxHp - 1;
+    // Throttle up launches, the same as a player holding W.
+    return { throttle: ready ? 1 : 0, steer: 0, aimX: u.x, aimY: u.y, fire: false };
+  }
+  if (u.landingProgress > 0) {
+    // Let the approach finish; ease off so the jet settles onto the pad.
+    return { throttle: 0.3, steer: 0, aimX: u.x, aimY: u.y, fire: false };
+  }
+  const cap = jetFuelCap(u);
+  const lowFuel = u.fuel < Math.max(14, cap * JET_LOW_FUEL_FRAC) || u.bingoTimer > 0;
+  const hurt = u.hp < u.maxHp * 0.45;
+  const serviceDue = (u.sortieTime || 0) >= JET_SERVICE_SORTIE;
+  if (!lowFuel && !hurt && !serviceDue) return null;
+  const pad = nearestJetPad(world, u);
+  if (!pad) return null;
+  // A service trip is only worth it when a pad is reasonably close, unless fuel is low.
+  if (!lowFuel && !hurt && pad.d > 2600) return null;
+  // Press E once over a friendly pad, like the AI does when it comes home.
+  const strip = nearFriendlyRunway(world, u, RUNWAY_PAD_RADIUS);
+  const deck = nearFriendlyCarrier(world, u, 90);
+  const overPad =
+    (!!strip && parkedJetsOnRunway(world, strip.id).length < runwayCap(strip)) ||
+    (!!deck && parkedJetsOn(world, deck.id).length < CARRIER_JET_CAP);
+  const helm = steerTo(u, pad.x, pad.y, 0);
+  helm.fire = false;
+  if (pad.d < 260) helm.throttle = Math.min(helm.throttle, 0.45);
+  if (overPad && pad.d < 120) {
+    helm.interact = true;
+    helm.throttle = 0.3;
+  }
+  return helm;
+}
+
+/** Seconds between autodrive ICBM launches for one navy. */
+export const AUTO_ICBM_COOLDOWN = 25;
+
+function autoIcbmAvailable(world: WorldState, u: UnitState): boolean {
+  const fac = world.factions[u.faction];
+  if (!fac) return false;
+  if (world.time < (fac.icbmAutoReadyAt || 0)) return false;
+  if (u.godMode || fac.icbmGod) return true;
+  // Keep launches the autodrive already fired but the player has not paid for yet.
+  return (fac.icbmStock || 0) - (fac.icbmAutoUsed || 0) > 0;
+}
+
+/**
+ * Autodrive jets call down ICBM strikes on worthwhile targets: a neutral or enemy
+ * island they are working on with defenders left, or a cluster of enemy units.
+ * Uses the same availability as /icbm and never grants god mode.
+ */
+export function stepAutodriveIcbm(world: WorldState): void {
+  for (const u of world.units) {
+    if (!u.alive || !u.autoDrive || u.kind !== 'fighter') continue;
+    if (u.embarkedOn > 0 || u.runwayId >= 0) continue;
+    if ((world.tick + u.id) % 10 !== 0) continue;
+    if (!autoIcbmAvailable(world, u)) continue;
+    const fac = world.factions[u.faction]!;
+
+    let launched = false;
+    // Island first: the conquest target, if it still has hostile defenders.
+    const conquest = findConquestTarget(world, u);
+    if (conquest && (conquest.mode === 'clear' || conquest.mode === 'defend')) {
+      const t = world.territories[conquest.tid]!;
+      const guards = soldiersOnTerritory(world, t.id, u.faction);
+      const d = wrapDist(u.x, u.y, t.depot.x, t.depot.y);
+      if (guards.length >= 2 && d < 1800 && world.ownership[t.id] !== u.faction) {
+        launched = launchIslandIcbm(world, u, t.id).ok;
+      }
+    }
+    if (!launched) {
+      // Otherwise the densest group of enemy units within reach.
+      let best: UnitState | null = null;
+      let bestScore = 0;
+      for (const o of world.units) {
+        if (!o.alive || o.ghost || o.isEscort || o.kind === 'soldier') continue;
+        if (o.faction === u.faction) continue;
+        if (sparedByOwner(world, u.id, o)) continue;
+        const d = wrapDist(u.x, u.y, o.x, o.y);
+        if (d > 2400) continue;
+        let near = 0;
+        for (const q of world.units) {
+          if (!q.alive || q.ghost || q.isEscort || q.faction === u.faction) continue;
+          if (wrapDist(o.x, o.y, q.x, q.y) < 260) near++;
+        }
+        const score = near * 10 + (o.kind === 'carrier' ? 6 : 0) - d / 800;
+        if (!best || score > bestScore) {
+          best = o;
+          bestScore = score;
+        }
+      }
+      // Don't spend a launch on a lone small ship far away.
+      if (best && (bestScore >= 10 || best.kind === 'carrier' || wrapDist(u.x, u.y, best.x, best.y) < 900)) {
+        spawnIcbm(world, u, best.x, best.y, best.id, ICBM_BLAST);
+        launched = true;
+      }
+    }
+    if (!launched) continue;
+    fac.icbmAutoReadyAt = world.time + AUTO_ICBM_COOLDOWN;
+    if (!(u.godMode || fac.icbmGod)) {
+      fac.icbmAutoUsed = (fac.icbmAutoUsed || 0) + 1;
+    }
+    if (canSpeak(u, world)) {
+      pushTeamComm(world, u, `I called in an ICBM strike to soften things up ahead of us.`);
+      spoke(u, world);
+    }
+  }
 }
 
 /** Capture for autodrive units using the same rules as Shift+C. */

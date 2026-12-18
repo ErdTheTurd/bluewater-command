@@ -4,7 +4,7 @@
  */
 import { DT, MAP_H, MAP_W, UNIT_STATS } from '../constants';
 import { dist } from '../math';
-import { clampToMap, landAt, nearestShore } from '../map';
+import { clampToMap, isLandKind, landAt, nearestShore } from '../map';
 import type { Rng } from '../rng';
 import { createUnit, findSpawn, shoreClearance, validSpot } from '../units';
 import type {
@@ -103,8 +103,13 @@ export function encodeCommand(c: WorldCmd): string {
       return 'sp:' + c.v;
     case 'size':
       return 'sz:' + c.v;
+    case 'icbmStock':
+      return 'ics:' + (c.n | 0) + ',' + (c.god ? 1 : 0);
+    case 'icbmAutoAck':
+      return 'ica';
     case 'icbm':
-      return 'ic:' + (c.targetId | 0);
+      // Islands ride as "i<territory id>" so they never collide with unit ids.
+      return c.island ? 'ic:i' + (c.targetId | 0) : 'ic:' + (c.targetId | 0);
     case 'capture':
       return 'cp:' + (c.territoryId | 0);
     case 'growLand':
@@ -187,10 +192,22 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
     return { k: 'size', v };
   }
   if (head === 'ic') {
+    if (arg.startsWith('i')) {
+      const tid = Number(arg.slice(1));
+      if (!Number.isInteger(tid) || tid < 0) return null;
+      return { k: 'icbm', targetId: tid, island: true };
+    }
     const id = Number(arg);
     if (!Number.isInteger(id) || id < 1) return null;
     return { k: 'icbm', targetId: id };
   }
+  if (head === 'ics') {
+    const [ns, gs] = arg.split(',');
+    const n = Number(ns);
+    if (!Number.isInteger(n) || n < 0 || n > 99_999) return null;
+    return { k: 'icbmStock', n, god: gs === '1' };
+  }
+  if (head === 'ica') return { k: 'icbmAutoAck' };
   if (head === 'rsh') return { k: 'respawnHome' };
   if (head === 'spw') {
     const id = Number(arg);
@@ -508,6 +525,65 @@ function launchNukeAll(world: WorldState, owner: UnitState): number {
   }
   owner.nukeReadyAt = world.time + NUKE_COOLDOWN;
   return n;
+}
+
+export const ICBM_BLAST = 110;
+/** Island strikes land on the depot, where the garrison stands, and reach a bit farther. */
+export const ICBM_ISLAND_BLAST = 170;
+
+/** Drop one ICBM onto a point. Shared by player launches and autodrive jets. */
+export function spawnIcbm(
+  world: WorldState,
+  owner: UnitState,
+  x: number,
+  y: number,
+  targetId: number,
+  blast: number,
+): void {
+  world.projectiles.push({
+    id: world.nextId++,
+    ownerId: owner.id,
+    faction: owner.faction,
+    x,
+    y: y - 500,
+    vx: 0,
+    vy: 320,
+    life: 1.55,
+    damage: 220,
+    kind: 'icbm',
+    homing: false,
+    pathing: false,
+    turnRate: 0,
+    targetId,
+    blast,
+    ownerBranch: owner.branch,
+  });
+  world.effects.push({
+    id: world.nextId++,
+    kind: 'nuke',
+    x,
+    y,
+    angle: 0,
+    life: 1.55,
+    maxLife: 1.55,
+    scale: 1,
+    faction: owner.faction,
+  });
+}
+
+/** Strike an enemy or neutral island at its depot. Your own islands are refused. */
+export function launchIslandIcbm(
+  world: WorldState,
+  ship: UnitState,
+  tid: number,
+): CommandOutcome {
+  const t = world.territories[tid];
+  if (!t || !isLandKind(t.kind)) return { ok: false, message: 'No valid lock.' };
+  if (world.ownership[tid] === ship.faction) {
+    return { ok: false, message: 'That island is yours, so the strike will not lock on.' };
+  }
+  spawnIcbm(world, ship, t.depot.x, t.depot.y, 0, ICBM_ISLAND_BLAST);
+  return { ok: true, message: `ICBM launched at ${t.name}.` };
 }
 
 export function dismissBoss(world: WorldState): boolean {
@@ -853,42 +929,33 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
     }
     case 'icbm': {
       if (!afloat) return { ok: false, message: 'You need a unit for that.' };
+      if (cmd.island) return launchIslandIcbm(world, ship, cmd.targetId);
       const target = world.units.find((u) => u.id === cmd.targetId && u.alive);
-      if (!target) return { ok: false, message: 'No valid lock.' };
+      if (!target) {
+        // Typed /icbm <id>: if no unit has that id, try it as an island id.
+        const t = world.territories[cmd.targetId];
+        if (t && isLandKind(t.kind)) return launchIslandIcbm(world, ship, cmd.targetId);
+        return { ok: false, message: 'No valid lock.' };
+      }
       if (sparedByOwner(world, ship.id, target)) return { ok: false, message: 'That target is spared.' };
       if (target.faction === ship.faction) {
         return { ok: false, message: 'That is one of yours, so the strike will not lock on.' };
       }
-      world.projectiles.push({
-        id: world.nextId++,
-        ownerId: ship.id,
-        faction: ship.faction,
-        x: target.x,
-        y: target.y - 500,
-        vx: 0,
-        vy: 320,
-        life: 1.55,
-        damage: 220,
-        kind: 'icbm',
-        homing: false,
-        pathing: false,
-        turnRate: 0,
-        targetId: target.id,
-        blast: 110,
-        ownerBranch: ship.branch,
-      });
-      world.effects.push({
-        id: world.nextId++,
-        kind: 'nuke',
-        x: target.x,
-        y: target.y,
-        angle: 0,
-        life: 1.55,
-        maxLife: 1.55,
-        scale: 1,
-        faction: ship.faction,
-      });
+      spawnIcbm(world, ship, target.x, target.y, target.id, ICBM_BLAST);
       return { ok: true, message: 'ICBM launched.' };
+    }
+    case 'icbmStock': {
+      const fac = world.factions[ship.faction];
+      if (fac) {
+        fac.icbmStock = Math.max(0, Math.floor(cmd.n));
+        fac.icbmGod = !!cmd.god;
+      }
+      return { ok: true, message: '' };
+    }
+    case 'icbmAutoAck': {
+      const fac = world.factions[ship.faction];
+      if (fac && (fac.icbmAutoUsed || 0) > 0) fac.icbmAutoUsed = (fac.icbmAutoUsed || 0) - 1;
+      return { ok: true, message: '' };
     }
     case 'respawnHome': {
       const res = applyRespawnHome(world, rng, ship);
