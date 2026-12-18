@@ -75,12 +75,14 @@ export function createInputManager(canvas: HTMLCanvasElement): InputManager {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (typingTarget(e.target)) return;
+    const inSheet = document.body.classList.contains('sheet-open');
     if (
-      e.code === 'ArrowUp' ||
-      e.code === 'ArrowDown' ||
-      e.code === 'ArrowLeft' ||
-      e.code === 'ArrowRight' ||
-      e.code === 'Space'
+      !inSheet &&
+      (e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Space')
     ) {
       e.preventDefault();
     }

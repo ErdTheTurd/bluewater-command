@@ -1703,13 +1703,100 @@ body.sheet-open #challenge-panel {
 }
 
 .shop-dialog {
-  width: min(440px, calc(100vw - 24px));
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(calc(100vh - 24px), 700px);
+  max-height: min(calc(100dvh - 24px), 700px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.shop-dialog .p-head {
+  flex: 0 0 auto;
+}
+.shop-dialog .shop-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 18px 16px;
+}
+.shop-dialog .shop-sub {
+  margin: 0 0 10px;
+  flex: 0 0 auto;
+  font-size: 14px;
+}
+.shop-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin: 0 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.shop-tab {
+  padding: 5px 10px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--head);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+.shop-tab:hover {
+  border-color: var(--line2);
+  color: var(--text);
+}
+.shop-tab.on {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg0);
 }
 .shop-rows {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 12px 0 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 6px 4px 0;
+  margin: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) var(--bg0);
+}
+.shop-rows:focus {
+  outline: none;
+}
+.shop-rows:focus-visible {
+  outline: 1px solid var(--line2);
+  outline-offset: 2px;
+}
+.shop-rows::-webkit-scrollbar {
+  width: 8px;
+}
+.shop-rows::-webkit-scrollbar-track {
+  background: var(--bg0);
+}
+.shop-rows::-webkit-scrollbar-thumb {
+  background: var(--line2);
+  border-radius: 2px;
+}
+.shop-rows::-webkit-scrollbar-thumb:hover {
+  background: var(--mut);
+}
+.shop-foot {
+  flex: 0 0 auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.shop-foot .btn {
+  margin-top: 0;
 }
 .shop-row {
   display: grid;
@@ -1720,6 +1807,11 @@ body.sheet-open #challenge-panel {
   border: 1px solid var(--line);
   background: #0c1218;
   text-align: left;
+  flex-shrink: 0;
+}
+.shop-row:hover:not(:disabled) {
+  border-color: var(--line2);
+  background: #101820;
 }
 .shop-row:disabled {
   opacity: 0.45;
@@ -1924,17 +2016,24 @@ body.sheet-open #challenge-panel {
 /* Cosmetics section in the shop. */
 .shop-sec {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
-  margin: 16px 0 6px;
+  gap: 4px 10px;
+  margin: 14px 0 4px;
   padding-top: 10px;
   border-top: 1px solid var(--line2);
+  flex-shrink: 0;
   font-family: var(--head);
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text);
+}
+.shop-sec:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 .shop-sec small {
   font-family: var(--body);

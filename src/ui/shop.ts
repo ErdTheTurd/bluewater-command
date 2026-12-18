@@ -30,6 +30,17 @@ export interface ShopApi {
   onChange: ((s: CoinSave) => void) | null;
 }
 
+type ShopCategory = 'all' | 'upgrades' | 'materials' | 'trails' | 'paint' | 'tracers';
+
+const CATEGORIES: readonly { id: ShopCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'upgrades', label: 'Upgrades' },
+  { id: 'materials', label: 'Materials' },
+  { id: 'trails', label: 'Trails' },
+  { id: 'paint', label: 'Paint & flags' },
+  { id: 'tracers', label: 'Tracers' },
+];
+
 const PATH_COST = 100_000_000;
 const TANK_PLATE_COST = 500_000;
 const TANK_PLATE_MAX = 3;
@@ -66,80 +77,83 @@ export function mountShop(root: HTMLElement): ShopApi {
   el.innerHTML = `
     <div class="dialog shop-dialog">
       <div class="p-head">Shop<span class="r" id="shop-coins">0</span></div>
-      <div class="d-body">
-        <p class="sub">Buy upgrades and strike gear with the coins you've earned.</p>
-        <div class="shop-rows" id="shop-rows"></div>
-        <button type="button" class="btn" id="shop-close">Close</button>
+      <div class="d-body shop-body">
+        <p class="sub shop-sub">Spend the coins you earn on upgrades, building materials, and visual extras.</p>
+        <div class="shop-tabs" id="shop-tabs" role="tablist" aria-label="Shop categories">
+          ${CATEGORIES.map(
+            (c, i) =>
+              `<button type="button" class="shop-tab${i === 0 ? ' on' : ''}" role="tab" aria-selected="${i === 0 ? 'true' : 'false'}" data-cat="${c.id}">${c.label}</button>`,
+          ).join('')}
+        </div>
+        <div class="shop-rows" id="shop-rows" tabindex="0" role="tabpanel"></div>
+        <div class="shop-foot">
+          <button type="button" class="btn" id="shop-close">Close</button>
+        </div>
       </div>
     </div>
   `;
   root.appendChild(el);
-  const rows = el.querySelector('#shop-rows')!;
-  const coinEl = el.querySelector('#shop-coins')!;
+  const rows = el.querySelector('#shop-rows') as HTMLElement;
+  const tabs = el.querySelector('#shop-tabs') as HTMLElement;
+  const coinEl = el.querySelector('#shop-coins') as HTMLElement;
 
   let open = false;
-  const api: ShopApi = {
-    onChange: null,
-    open() {
-      open = true;
-      el.classList.remove('hidden');
-      document.body.classList.add('sheet-open');
-      api.refresh();
-    },
-    close() {
-      open = false;
-      el.classList.add('hidden');
-      document.body.classList.remove('sheet-open');
-    },
-    isOpen: () => open,
-    refresh() {
-      const s = loadCoins();
-      coinEl.textContent = fmt(s.coins) + ' coins';
-      const homingCost = HOMING_BASE_COST * Math.pow(2, s.homing);
-      const plate = lvl(s, 'tankPlate');
-      const rockets = lvl(s, 'rockets');
-      const jets = lvl(s, 'jetStock');
-      rows.innerHTML = `
-        <button type="button" class="shop-row" data-buy="icbm">
-          <span class="shop-name">ICBM pack</span>
-          <span class="shop-blurb">Adds ${ICBM_PACK_USES} launches (you have ${s.icbmUses}).</span>
-          <span class="shop-price">${fmt(ICBM_PACK_COST)}</span>
-        </button>
-        <button type="button" class="shop-row" data-buy="homing" ${s.homing >= HOMING_SHOP_MAX ? 'disabled' : ''}>
-          <span class="shop-name">Homing missiles</span>
-          <span class="shop-blurb">Missile tracking, level ${s.homing} of ${HOMING_SHOP_MAX}.</span>
-          <span class="shop-price">${s.homing >= HOMING_SHOP_MAX ? 'Max' : fmt(homingCost)}</span>
-        </button>
-        <button type="button" class="shop-row" data-buy="path" ${s.pathing ? 'disabled' : ''}>
-          <span class="shop-name">Pathing missiles</span>
-          <span class="shop-blurb">Missiles steer around islands.</span>
-          <span class="shop-price">${s.pathing ? 'Owned' : fmt(PATH_COST)}</span>
-        </button>
-        <button type="button" class="shop-row" data-buy="rockets" ${rockets >= ROCKET_MAX ? 'disabled' : ''}>
-          <span class="shop-name">Rocket pods</span>
-          <span class="shop-blurb">Stronger jet rockets, level ${rockets} of ${ROCKET_MAX}.</span>
-          <span class="shop-price">${rockets >= ROCKET_MAX ? 'Max' : fmt(ROCKET_COST * Math.pow(2, rockets))}</span>
-        </button>
-        <button type="button" class="shop-row" data-buy="plate" ${plate >= TANK_PLATE_MAX ? 'disabled' : ''}>
-          <span class="shop-name">Tank plate</span>
-          <span class="shop-blurb">Extra tank armor, level ${plate} of ${TANK_PLATE_MAX}.</span>
-          <span class="shop-price">${plate >= TANK_PLATE_MAX ? 'Max' : fmt(TANK_PLATE_COST * Math.pow(2, plate))}</span>
-        </button>
-        <button type="button" class="shop-row" data-buy="jet" ${jets >= JET_STOCK_MAX ? 'disabled' : ''}>
-          <span class="shop-name">Extra jet</span>
-          <span class="shop-blurb">One more jet at match start (${jets} of ${JET_STOCK_MAX}).</span>
-          <span class="shop-price">${jets >= JET_STOCK_MAX ? 'Max' : fmt(JET_STOCK_COST)}</span>
-        </button>
-        ${materialRow(s, 'sand', 'Sand', 'Soft fill for a natural beach when you push a coastline out.')}
-        ${materialRow(s, 'rock', 'Rock fill', 'Heavier fill that holds a new cape in place.')}
-        ${materialRow(s, 'metal', 'Metal', 'Rebar and plate for a brand new cay in open water.')}
-        ${materialRow(s, 'concrete', 'Concrete', 'Sets the core of grown shore and new islands.')}
-        ${materialRow(s, 'water', 'Fresh water', 'For desalination gear and crops on young land.')}
-        <div class="shop-sec" id="shop-cosmetics"><span>Cosmetics</span><small>Looks only, nothing here changes how a unit fights.</small></div>
-        ${cosmeticRows()}
-      `;
-    },
-  };
+  let activeCat: ShopCategory = 'all';
+
+  function setCategory(cat: ShopCategory): void {
+    activeCat = cat;
+    tabs.querySelectorAll<HTMLButtonElement>('button[data-cat]').forEach((btn) => {
+      const on = btn.dataset.cat === cat;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    api.refresh();
+    rows.scrollTop = 0;
+  }
+
+  function sectionHead(title: string, note: string, id?: string): string {
+    const idAttr = id ? ` id="${id}"` : '';
+    return `<div class="shop-sec"${idAttr}><span>${title}</span><small>${note}</small></div>`;
+  }
+
+  function upgradesHtml(s: CoinSave): string {
+    const homingCost = HOMING_BASE_COST * Math.pow(2, s.homing);
+    const plate = lvl(s, 'tankPlate');
+    const rockets = lvl(s, 'rockets');
+    const jets = lvl(s, 'jetStock');
+    return `
+      <button type="button" class="shop-row" data-buy="icbm">
+        <span class="shop-name">ICBM pack</span>
+        <span class="shop-blurb">Adds ${ICBM_PACK_USES} launches (you have ${s.icbmUses}).</span>
+        <span class="shop-price">${fmt(ICBM_PACK_COST)}</span>
+      </button>
+      <button type="button" class="shop-row" data-buy="homing" ${s.homing >= HOMING_SHOP_MAX ? 'disabled' : ''}>
+        <span class="shop-name">Homing missiles</span>
+        <span class="shop-blurb">Missile tracking, level ${s.homing} of ${HOMING_SHOP_MAX}.</span>
+        <span class="shop-price">${s.homing >= HOMING_SHOP_MAX ? 'Max' : fmt(homingCost)}</span>
+      </button>
+      <button type="button" class="shop-row" data-buy="path" ${s.pathing ? 'disabled' : ''}>
+        <span class="shop-name">Pathing missiles</span>
+        <span class="shop-blurb">Missiles steer around islands.</span>
+        <span class="shop-price">${s.pathing ? 'Owned' : fmt(PATH_COST)}</span>
+      </button>
+      <button type="button" class="shop-row" data-buy="rockets" ${rockets >= ROCKET_MAX ? 'disabled' : ''}>
+        <span class="shop-name">Rocket pods</span>
+        <span class="shop-blurb">Stronger jet rockets, level ${rockets} of ${ROCKET_MAX}.</span>
+        <span class="shop-price">${rockets >= ROCKET_MAX ? 'Max' : fmt(ROCKET_COST * Math.pow(2, rockets))}</span>
+      </button>
+      <button type="button" class="shop-row" data-buy="plate" ${plate >= TANK_PLATE_MAX ? 'disabled' : ''}>
+        <span class="shop-name">Tank plate</span>
+        <span class="shop-blurb">Extra tank armor, level ${plate} of ${TANK_PLATE_MAX}.</span>
+        <span class="shop-price">${plate >= TANK_PLATE_MAX ? 'Max' : fmt(TANK_PLATE_COST * Math.pow(2, plate))}</span>
+      </button>
+      <button type="button" class="shop-row" data-buy="jet" ${jets >= JET_STOCK_MAX ? 'disabled' : ''}>
+        <span class="shop-name">Extra jet</span>
+        <span class="shop-blurb">One more jet at match start (${jets} of ${JET_STOCK_MAX}).</span>
+        <span class="shop-price">${jets >= JET_STOCK_MAX ? 'Max' : fmt(JET_STOCK_COST)}</span>
+      </button>
+    `;
+  }
 
   function materialRow(s: CoinSave, kind: MaterialKind, title: string, blurb: string): string {
     const key = materialUpgradeKey(kind);
@@ -147,18 +161,26 @@ export function mountShop(root: HTMLElement): ShopApi {
     const pack = MATERIAL_PACK[kind];
     const cost = MATERIAL_PACK_COST[kind];
     return `<button type="button" class="shop-row" data-buy="mat-${kind}">
-          <span class="shop-name">${title}</span>
-          <span class="shop-blurb">${blurb} You have ${have}; this pack adds ${pack}.</span>
-          <span class="shop-price">${fmt(cost)}</span>
-        </button>`;
+      <span class="shop-name">${title}</span>
+      <span class="shop-blurb">${blurb} You have ${have}; this pack adds ${pack}.</span>
+      <span class="shop-price">${fmt(cost)}</span>
+    </button>`;
   }
 
+  function materialsHtml(s: CoinSave): string {
+    return `
+      ${materialRow(s, 'sand', 'Sand', 'Soft fill for a natural beach when you push a coastline out.')}
+      ${materialRow(s, 'rock', 'Rock fill', 'Heavier fill that holds a new cape in place.')}
+      ${materialRow(s, 'metal', 'Metal', 'Rebar and plate for a brand new cay in open water.')}
+      ${materialRow(s, 'concrete', 'Concrete', 'Sets the core of grown shore and new islands.')}
+      ${materialRow(s, 'water', 'Fresh water', 'For desalination gear and crops on young land.')}
+    `;
+  }
 
-  function cosmeticRows(): string {
-    const slots: CosmeticSlot[] = ['shipTrail', 'jetTrail', 'tankTrail', 'paint', 'flag', 'tracer'];
+  function cosmeticSlotsHtml(slots: readonly CosmeticSlot[], showSlotLabels: boolean): string {
     let html = '';
     for (const slot of slots) {
-      html += `<div class="shop-slot">${SLOT_LABEL[slot]}</div>`;
+      if (showSlotLabels) html += `<div class="shop-slot">${SLOT_LABEL[slot]}</div>`;
       for (const c of COSMETICS.filter((x) => x.slot === slot)) {
         const owned = isOwned(c.id);
         const on = equippedId(slot) === c.id;
@@ -173,6 +195,61 @@ export function mountShop(root: HTMLElement): ShopApi {
     }
     return html;
   }
+
+  const api: ShopApi = {
+    onChange: null,
+    open() {
+      open = true;
+      el.classList.remove('hidden');
+      document.body.classList.add('sheet-open');
+      api.refresh();
+      rows.scrollTop = 0;
+      rows.focus({ preventScroll: true });
+    },
+    close() {
+      open = false;
+      el.classList.add('hidden');
+      document.body.classList.remove('sheet-open');
+    },
+    isOpen: () => open,
+    refresh() {
+      const s = loadCoins();
+      const prevScroll = rows.scrollTop;
+      coinEl.textContent = fmt(s.coins) + ' coins';
+
+      let html = '';
+      if (activeCat === 'all' || activeCat === 'upgrades') {
+        html += sectionHead('Upgrades', 'Combat gear and extra units that carry into your matches.', 'shop-upgrades');
+        html += upgradesHtml(s);
+      }
+      if (activeCat === 'all' || activeCat === 'materials') {
+        html += sectionHead('Materials', 'Fill and supplies for expanding coasts or building new islands.', 'shop-materials');
+        html += materialsHtml(s);
+      }
+      if (activeCat === 'all' || activeCat === 'trails') {
+        html += sectionHead('Trails', 'Visual effects only, nothing here changes how a unit fights.', 'shop-trails');
+        html += cosmeticSlotsHtml(['shipTrail', 'jetTrail', 'tankTrail'], true);
+      }
+      if (activeCat === 'all' || activeCat === 'paint') {
+        html += sectionHead('Paint & flags', 'Hull paint and unit flags for your own fleet, visual only.', 'shop-paint');
+        html += cosmeticSlotsHtml(['paint', 'flag'], true);
+      }
+      if (activeCat === 'all' || activeCat === 'tracers') {
+        html += sectionHead('Tracers', 'Colored rounds and shells for your units, visual only.', 'shop-tracers');
+        html += cosmeticSlotsHtml(['tracer'], false);
+      }
+
+      rows.innerHTML = html;
+      rows.scrollTop = prevScroll;
+    },
+  };
+
+  tabs.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('button[data-cat]') as HTMLButtonElement | null;
+    if (!btn) return;
+    const cat = btn.dataset.cat as ShopCategory;
+    if (cat && cat !== activeCat) setCategory(cat);
+  });
 
   rows.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-buy], button[data-cos]') as HTMLButtonElement | null;
@@ -251,6 +328,15 @@ export function mountShop(root: HTMLElement): ShopApi {
     }
     api.refresh();
     api.onChange?.(s);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!open) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      api.close();
+    }
   });
 
   el.querySelector('#shop-close')!.addEventListener('click', () => api.close());
