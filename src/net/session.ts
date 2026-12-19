@@ -14,12 +14,13 @@ import {
   stepWorld,
   type RemoteHumanInput,
 } from '../sim/sim';
-import type { DifficultyId, FactionId, UnitCommand, WorldCmd, WorldState } from '../sim/types';
+import type { DifficultyId, FactionId, GameModeId, UnitCommand, WorldCmd, WorldState } from '../sim/types';
 import { applyDelta, applySnapshot, worldFromSnapshot } from './apply';
 import { ClientInterpolator } from './clientInterp';
 import { LOBBY_MS, NET, ROOM_CAPACITY, makeRoomCode, normalizeRoomCode } from './config';
 import {
   PROTOCOL_VERSION,
+  modeTreatyFields,
   eventToTuple,
   projectileToTuple,
   unitToTuple,
@@ -57,6 +58,8 @@ export interface SessionStatus {
   cheats: boolean;
   /** Host setting: put every human player on the same team (Navy 1) against AI. */
   allHumansOneTeam: boolean;
+  /** Game mode the host picked for this room. */
+  gameMode: GameModeId;
   seats: Seat[];
   rttMs: number;
   path: 'direct' | 'relay' | 'none';
@@ -158,6 +161,7 @@ export class MatchSession {
   private isHost = false;
   private cheats = false;
   private allHumansOneTeam = false;
+  private gameMode: GameModeId = 'standard';
   private seats = new Map<string, Seat>();
   private localName = 'Commander';
   private localFaction: FactionId = 0;
@@ -193,6 +197,7 @@ export class MatchSession {
       isHost: this.isHost,
       cheats: this.cheats,
       allHumansOneTeam: this.allHumansOneTeam,
+      gameMode: this.gameMode,
       seats: [...this.seats.values()],
       rttMs: this.transport?.rttMs ?? 0,
       path: this.transport?.connectionPath ?? 'none',
@@ -345,6 +350,17 @@ export class MatchSession {
     this.emitStatus();
   }
 
+  setGameMode(mode: GameModeId): void {
+    if (!this.isHost) return;
+    this.gameMode = mode;
+    this.transport?.broadcast(
+      { v: PROTOCOL_VERSION, kind: 'gameMode', mode },
+      { reliable: true },
+    );
+    this.broadcastLobby();
+    this.emitStatus();
+  }
+
   setAllHumansOneTeam(enabled: boolean): void {
     if (!this.isHost) return;
     this.allHumansOneTeam = enabled;
@@ -411,7 +427,7 @@ export class MatchSession {
     this.seed = (Math.random() * 0xffffffff) >>> 0;
     this.assignFactions();
     const humanCount = [...this.seats.values()].filter((s) => !s.ai).length;
-    const world = createWorld(this.seed, this.difficulty, Math.max(2, humanCount));
+    const world = createWorld(this.seed, this.difficulty, Math.max(2, humanCount), this.gameMode);
     this.markHumanFactions(world);
     const taken = new Set<number>();
     for (const seat of this.seats.values()) {
@@ -437,6 +453,7 @@ export class MatchSession {
       difficulty: this.difficulty,
       cheats: this.cheats,
       allHumansOneTeam: this.allHumansOneTeam,
+      mode: this.gameMode,
       assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
       snapshot: worldToSnapshot(
         world,
@@ -499,7 +516,8 @@ export class MatchSession {
         req.cmd.k === 'spawnAt' ||
         req.cmd.k === 'respawnHome' ||
         req.cmd.k === 'icbmStock' ||
-        req.cmd.k === 'icbmAutoAck'
+        req.cmd.k === 'icbmAutoAck' ||
+        req.cmd.k === 'treaty'
       ) {
         // A peer may only redeploy a unit of its own faction.
         const seat = this.seats.get(req.peerId);
@@ -763,6 +781,8 @@ export class MatchSession {
       phase: phaseChanged ? this.world.phase : undefined,
       winner: phaseChanged ? (this.world.winner ?? -1) : undefined,
       events,
+      mode: this.world.config.mode ?? 'standard',
+      ...modeTreatyFields(this.world),
       comms: commsChanged
         ? this.world.comms.slice(-8).map((c) => [
             c.id,
@@ -823,6 +843,7 @@ export class MatchSession {
                 difficulty: this.difficulty,
                 cheats: this.cheats,
                 allHumansOneTeam: this.allHumansOneTeam,
+                mode: this.gameMode,
                 assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
                 snapshot: worldToSnapshot(
                   this.world,
@@ -878,6 +899,12 @@ export class MatchSession {
       case 'cheats':
         if (!this.isHost) {
           this.cheats = msg.enabled;
+          this.emitStatus();
+        }
+        break;
+      case 'gameMode':
+        if (!this.isHost && msg.mode) {
+          this.gameMode = msg.mode;
           this.emitStatus();
         }
         break;
@@ -984,6 +1011,7 @@ export class MatchSession {
   private onStartMsg(msg: StartMsg): void {
     this.cheats = msg.cheats;
     this.allHumansOneTeam = Boolean(msg.allHumansOneTeam);
+    if (msg.mode) this.gameMode = msg.mode;
     this.seed = msg.seed;
     this.difficulty = msg.difficulty;
     for (const [peerId, faction] of msg.assignments) {
@@ -1024,6 +1052,7 @@ export class MatchSession {
     this.startsAt = msg.startsAt;
     this.cheats = msg.cheats;
     this.allHumansOneTeam = Boolean(msg.allHumansOneTeam);
+    if (msg.mode) this.gameMode = msg.mode;
     this.phase = msg.phase === 'playing' ? 'playing' : 'lobby';
     const seen = new Set<string>();
     for (const seat of msg.seats) {
@@ -1065,6 +1094,7 @@ export class MatchSession {
       startsAt: this.startsAt,
       cheats: this.cheats,
       allHumansOneTeam: this.allHumansOneTeam,
+      mode: this.gameMode,
       seats: [...this.seats.values()].map((s) => ({
         peerId: s.peerId,
         name: s.name,

@@ -8,6 +8,7 @@
  */
 import { NEUTRAL_OWNER } from '../constants';
 import type { FactionId, Projectile, UnitState, WorldState } from '../types';
+import { areAllied } from '../treaties';
 
 export interface SpareContext {
   attackerId: number;
@@ -43,6 +44,7 @@ export function isSpared(
     if (isNeutralDefender(world, victim)) return false;
     return true;
   }
+  if (world.treaties?.active.length && areAllied(world, victim.faction, ctx.attackerFaction)) return true;
   return false;
 }
 
@@ -63,6 +65,7 @@ export function projectileSkipsUnit(
     if (isNeutralDefender(world, victim)) return false;
     return true;
   }
+  if (world.treaties?.active.length && areAllied(world, victim.faction, p.faction)) return true;
   return false;
 }
 

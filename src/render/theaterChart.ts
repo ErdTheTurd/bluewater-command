@@ -1,3 +1,4 @@
+import { ownerFill, treatyChartSig } from './treatyPattern';
 import { MAP_H, MAP_W, NEUTRAL_COLOR, NEUTRAL_OWNER } from '../sim/constants';
 import { isLandKind } from '../sim/map';
 import type { TerritoryDef, WorldState } from '../sim/types';
@@ -141,7 +142,7 @@ function chartKeyFor(world: WorldState, terrain: Terrain): string {
   }
   const ownershipSig = world.ownership.join(',');
   refreshContestedIfNeeded(world, ownershipSig);
-  return `${ownershipSig}|${terrain.islands.length}|${landSig}|${cachedSliceSig}`;
+  return `${ownershipSig}|${terrain.islands.length}|${landSig}|${cachedSliceSig}|${treatyChartSig(world)}`;
 }
 
 function drawProportionalSlices(
@@ -252,7 +253,7 @@ export function ensureTheaterChart(terrain: Terrain, world: WorldState): HTMLCan
     if (slices && slices.length >= 2) {
       drawProportionalSlices(ctx, world, a.t, a.path, slices);
     } else {
-      ctx.fillStyle = tint;
+      ctx.fillStyle = ownerFill(ctx, world, ownerId, tint, 70);
       ctx.fill(a.path);
     }
     ctx.lineJoin = 'round';

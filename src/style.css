@@ -2173,3 +2173,123 @@ body.sheet-open #challenge-panel {
     margin-top: 8px;
   }
 }
+
+/* Game mode picker on the menu and in the lobby. */
+.diff.gmode {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.diff.gmode button {
+  min-height: 30px;
+}
+.gmode-info {
+  margin-bottom: 10px;
+}
+.lobby-mode select {
+  margin-left: 6px;
+  background: var(--bg2);
+  color: var(--text);
+  border: 1px solid var(--line2);
+  border-radius: 2px;
+  padding: 2px 4px;
+  font: inherit;
+}
+#treaty-prompt {
+  position: absolute;
+  left: 50%;
+  top: 84px;
+  transform: translateX(-50%);
+  max-width: 520px;
+  padding: 8px 14px;
+  background: rgba(14, 19, 23, 0.92);
+  border: 1px solid var(--line2);
+  border-left: 3px solid #f5a524;
+  border-radius: 2px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+#treaty-prompt.hidden {
+  display: none;
+}
+.t-ally {
+  display: block;
+  font-size: 10px;
+  color: var(--mut);
+  line-height: 1.2;
+}
+.diff.gmode button .dn {
+  white-space: normal;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+@media (min-width: 761px) and (max-height: 960px) {
+  .m-panel {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  .m-title h1 {
+    font-size: 36px;
+  }
+  .m-lede {
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+  .m-title .m-rule {
+    margin-top: 6px;
+    margin-bottom: 6px;
+  }
+  .m-title {
+    margin-bottom: 6px;
+  }
+  .m-specs {
+    margin-top: 4px;
+    margin-bottom: 4px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+  .mode {
+    margin-bottom: 4px;
+  }
+  .m-online {
+    margin-bottom: 2px;
+  }
+  .m-tools {
+    margin-top: 4px;
+  }
+  .btn.primary {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  .m-foot {
+    margin-top: 6px;
+  }
+  .m-label {
+    margin-top: 6px;
+    margin-bottom: 4px;
+  }
+  .mode button {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+  .diff.gmode button {
+    min-height: 26px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .diff-info {
+    margin-bottom: 8px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+}
+
+@media (min-width: 761px) and (max-height: 960px) {
+  .m-specs {
+    display: none;
+  }
+  .m-title h1 {
+    font-size: 34px;
+  }
+}

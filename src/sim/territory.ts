@@ -17,7 +17,9 @@ import { dist, polyCentroid } from './math';
 import { isLandKind, pointInTerritory } from './map';
 import type { FactionId, OwnerId, UnitKind, WorldState } from './types';
 import { createUnit, findSpawn } from './units';
-import type { Rng } from './rng';
+import { Rng } from './rng';
+import { checkModeVictory } from './modes';
+import { hasTreaty } from './treaties';
 
 export function tickTerritory(world: WorldState, rng: Rng): void {
   // Land conquest is now garrison-clear + explicit capture (player key / AI).
@@ -40,7 +42,13 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
           best = f;
         }
       }
-      if (best !== null && bestN >= 1 && best !== world.ownership[t.id]) {
+      const cur = world.ownership[t.id]!;
+      if (
+        best !== null &&
+        bestN >= 1 &&
+        best !== cur &&
+        !(cur >= 0 && world.treaties?.active.length && hasTreaty(world, cur, best))
+      ) {
         let cap = world.captures.find((c) => c.territoryId === t.id);
         if (!cap) {
           cap = { territoryId: t.id, byFaction: best, progress: 0 };
@@ -200,7 +208,11 @@ export function isNeutralOwner(owner: OwnerId): boolean {
   return owner === NEUTRAL_OWNER;
 }
 
-export function checkVictory(world: WorldState): void {
+export function checkVictory(world: WorldState, rng?: Rng): void {
+  if (world.config.mode && world.config.mode !== 'standard') {
+    checkModeVictory(world, rng ?? new Rng(world.rngSeed ^ world.tick), DT);
+    return;
+  }
   const total = world.territories.length;
   const need = Math.ceil(total * world.config.winShare);
 

@@ -28,6 +28,8 @@ import {
 } from './embark';
 import { getSpatialHash } from './spatial';
 import type { Rng } from './rng';
+import { gameModeOf, modeObjectiveZones } from './modes';
+import { areAllied } from './treaties';
 import { wrapBearing } from './wrap';
 import { isNeutralDefender } from './powers/spare';
 import { autodriveCommand } from './powers/autodrive';
@@ -76,6 +78,7 @@ export function aiCommand(
   u.aiTimer -= DT;
   if (u.aiTimer <= 0) {
     pickMode(world, u, rng, diff);
+    focusModeObjective(world, u, rng);
     u.aiTimer = rng.range(diff.aiReactMin, diff.aiReactMax);
   }
 
@@ -506,6 +509,40 @@ function nearestEnemyShip(_world: WorldState, u: UnitState, maxRange: number): U
     }
   }
   return best;
+}
+
+
+/**
+ * In Key Islands and King of the Hill, units often head for the islands that win the match.
+ * In Last Fleet Standing and Survival they lean harder on hunting enemy units.
+ */
+function focusModeObjective(world: WorldState, u: UnitState, rng: Rng): void {
+  const mode = gameModeOf(world);
+  if (mode === 'standard' || mode === 'roman') return;
+  if (u.kind === 'carrier') return;
+  const goals = modeObjectiveZones(world).filter((id) => world.ownership[id] !== u.faction);
+  if (goals.length && (u.aiMode !== 'attack' || rng.chance(0.5)) && rng.chance(0.6)) {
+    let best = goals[0]!;
+    let bestD = Infinity;
+    for (const id of goals) {
+      const t = world.territories[id]!;
+      const d = dist(u.x, u.y, t.depot.x, t.depot.y);
+      if (d < bestD) {
+        bestD = d;
+        best = id;
+      }
+    }
+    u.aiTarget = best;
+    u.aiMode = u.kind === 'amphib' ? 'invade' : 'capture';
+    return;
+  }
+  if ((mode === 'lastfleet' || mode === 'survival') && u.aiMode !== 'attack' && rng.chance(0.45)) {
+    const foe = nearestEnemy(world, u, 2600);
+    if (foe && !areAllied(world, foe.faction, u.faction)) {
+      u.aiMode = 'attack';
+      u.aiTarget = foe.id;
+    }
+  }
 }
 
 function resolveTarget(

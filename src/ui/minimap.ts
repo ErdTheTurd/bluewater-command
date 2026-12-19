@@ -1,3 +1,4 @@
+import { ownerFill, treatyChartSig } from '../render/treatyPattern';
 import { MAP_H, MAP_W, NEUTRAL_COLOR } from '../sim/constants';
 import type { WorldState } from '../sim/types';
 import type { Camera } from '../render/camera';
@@ -31,7 +32,7 @@ export function sizeMinimap(canvas: HTMLCanvasElement): void {
 }
 
 function ownershipKey(world: WorldState): string {
-  return world.ownership.join(',');
+  return world.ownership.join(',') + '|' + treatyChartSig(world);
 }
 
 /**
@@ -85,7 +86,7 @@ function ensureLandLayer(w: number, h: number, world: WorldState): HTMLCanvasEle
     ctx.save();
     ctx.scale(sx, sy);
     ctx.globalAlpha = ownerId === -1 ? 0.4 : 0.55;
-    ctx.fillStyle = tint;
+    ctx.fillStyle = ownerFill(ctx, world, ownerId, tint, 150);
     ctx.fill(a.path);
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1.2 / sx;

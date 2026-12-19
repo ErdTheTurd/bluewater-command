@@ -157,4 +157,9 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     fill: '/help',
     desc: 'List every command.',
   },
+  {
+    label: '/?treaty [color]',
+    fill: '/?treaty ',
+    desc: 'Offers a treaty to another navy by its color, like /?treaty green or /?treatyred, and /treaty green works too. The colors are blue, red, purple, green, silver and brown. The other navy has to accept before the treaty starts. If they offer you one, type /accept green to agree or /decline green to say no, and you can end a treaty later with /?breaktreaty green. While a treaty holds, the two navies do not attack each other or claim each other\'s land, and their islands show up checkered in both colors on the map.',
+  },
 ];

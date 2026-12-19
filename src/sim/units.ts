@@ -28,6 +28,7 @@ import type { Rng } from './rng';
 import { constrainSoldier } from './garrison';
 import { fireEscortVolley } from './powers/escorts';
 import { isNeutralDefender, sparedByOwner } from './powers/spare';
+import { areAllied } from './treaties';
 import { effectiveStats } from './powers/stats';
 import { nearCarrier } from './embark';
 
@@ -482,6 +483,7 @@ export function tryFire(
       if (!o.alive || o.isEscort) continue;
       if (sparedByOwner(world, u.id, o)) continue;
       if (o.faction === u.faction) continue;
+      if (world.treaties?.active.length && areAllied(world, o.faction, u.faction)) continue;
       if (o.ghost) continue;
       // Jets prefer ships and tanks for strike lock.
       const prefer =
@@ -617,6 +619,7 @@ export function nearestEnemy(
     if (!o.alive || o.id === u.id || o.ghost || o.isEscort) continue;
     const neutral = isNeutralDefender(world, o);
     if (o.faction === u.faction && !neutral) continue;
+    if (!neutral && world.treaties?.active.length && o.faction !== u.faction && areAllied(world, o.faction, u.faction)) continue;
     // Neutral defenders do not target each other.
     if (u.kind === 'soldier' && neutral && o.kind === 'soldier') continue;
     const d = wrapDist(u.x, u.y, o.x, o.y);
