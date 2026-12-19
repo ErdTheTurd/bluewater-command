@@ -1,19 +1,21 @@
 import { DIFFICULTIES, DIFFICULTY_ORDER } from '../sim/constants';
-import type { DifficultyId } from '../sim/types';
+import type { DifficultyId, GameModeId } from '../sim/types';
+import { GAME_MODES, gameModeDef } from '../sim/modes';
 import type { QualityLevel } from '../render/quality';
 import type { MatchMode, SessionStatus } from '../net/session';
 
 export type MenuPlayMode = 'ai' | 'host' | 'join' | 'quick';
 
 export interface MenuCallbacks {
-  onStartAi: (difficulty: DifficultyId) => void;
-  onHost: (difficulty: DifficultyId, name: string) => void;
+  onStartAi: (difficulty: DifficultyId, mode: GameModeId) => void;
+  onHost: (difficulty: DifficultyId, name: string, mode: GameModeId) => void;
   onJoin: (code: string, name: string) => void;
-  onQuick: (difficulty: DifficultyId, name: string) => void;
+  onQuick: (difficulty: DifficultyId, name: string, mode: GameModeId) => void;
   onLobbyStart?: () => void;
   onLobbyCancel?: () => void;
   onToggleCheats?: (on: boolean) => void;
   onToggleHumansTeam?: (on: boolean) => void;
+  onGameMode?: (mode: GameModeId) => void;
   onQuality: (q: QualityLevel) => void;
   onShop?: () => void;
 }
@@ -59,6 +61,14 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
         <label class="m-field">Name<input id="player-name" maxlength="24" placeholder="Commander" autocomplete="nickname" /></label>
         <label class="m-field join-only hidden">Room code<input id="room-code" maxlength="8" placeholder="ABCDE" autocomplete="off" spellcheck="false" /></label>
       </div>
+      <p class="m-label">Game mode</p>
+      <div class="diff gmode" id="gmode" role="radiogroup" aria-label="Game mode">
+        ${GAME_MODES.map(
+          (m) =>
+            `<button type="button" role="radio" data-gmode="${m.id}" class="${m.id === 'standard' ? 'on' : ''}" aria-checked="${m.id === 'standard'}"><span class="dn">${m.name}</span></button>`,
+        ).join('')}
+      </div>
+      <div class="diff-info gmode-info" id="gmode-info"><span class="diff-blurb" id="gmode-goal">${GAME_MODES[0]!.goal}</span></div>
       <p class="m-label">Difficulty</p>
       <div class="diff" id="diff" role="radiogroup" aria-label="Difficulty">
         ${diffs
@@ -78,6 +88,8 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       <div class="m-lobby hidden" id="lobby">
         <div class="lobby-head"><span>Room <b id="lobby-code">-----</b></span><span id="lobby-path">…</span></div>
         <ul class="lobby-seats" id="lobby-seats"></ul>
+        <label class="lobby-cheats host-only lobby-mode">Game mode <select id="lobby-mode">${GAME_MODES.map((m) => `<option value="${m.id}">${m.name}</option>`).join('')}</select></label>
+        <p class="lobby-note" id="lobby-mode-note"></p>
         <label class="lobby-cheats host-only"><input type="checkbox" id="humans-team-toggle" /> Put all human players on one team</label>
         <p class="lobby-note hidden" id="lobby-team-note">All human players are on the same team against the AI.</p>
         <label class="lobby-cheats host-only"><input type="checkbox" id="cheat-toggle" /> Allow host cheats</label>
@@ -107,6 +119,7 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
   root.appendChild(el);
 
   let difficulty: DifficultyId = 'fleet';
+  let gameMode: GameModeId = 'standard';
   let playMode: MenuPlayMode = 'ai';
   let ready = false;
   let busy = false;
@@ -159,6 +172,20 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       b.setAttribute('aria-checked', String(b === btn));
     });
   });
+  const gmodeGoal = el.querySelector('#gmode-goal') as HTMLElement;
+  el.querySelector('#gmode')!.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('button[data-gmode]') as HTMLButtonElement | null;
+    if (!btn) return;
+    gameMode = btn.dataset.gmode as GameModeId;
+    gmodeGoal.textContent = gameModeDef(gameMode).goal;
+    el.querySelectorAll('#gmode button').forEach((b) => {
+      b.classList.toggle('on', b === btn);
+      b.setAttribute('aria-checked', String(b === btn));
+    });
+  });
+  el.querySelector('#lobby-mode')!.addEventListener('change', (e) => {
+    cb.onGameMode?.((e.target as HTMLSelectElement).value as GameModeId);
+  });
   el.querySelector('#btn-shop')!.addEventListener('click', () => cb.onShop?.());
   el.querySelector('#qual')!.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-q]') as HTMLButtonElement | null;
@@ -169,10 +196,10 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
   start.addEventListener('click', () => {
     if (!ready || busy) return;
     const name = nameInput.value.trim() || 'Commander';
-    if (playMode === 'ai') cb.onStartAi(difficulty);
-    else if (playMode === 'host') cb.onHost(difficulty, name);
+    if (playMode === 'ai') cb.onStartAi(difficulty, gameMode);
+    else if (playMode === 'host') cb.onHost(difficulty, name, gameMode);
     else if (playMode === 'join') cb.onJoin(codeInput.value, name);
-    else cb.onQuick(difficulty, name);
+    else cb.onQuick(difficulty, name, gameMode);
   });
 
   el.querySelector('#btn-lobby-start')!.addEventListener('click', () => cb.onLobbyStart?.());
@@ -249,6 +276,11 @@ export function mountMenu(root: HTMLElement, quality: QualityLevel, cb: MenuCall
       teamToggle.checked = s.allHumansOneTeam;
       const teamNote = el.querySelector('#lobby-team-note') as HTMLElement;
       teamNote.classList.toggle('hidden', s.isHost || !s.allHumansOneTeam);
+      const lobbyMode = el.querySelector('#lobby-mode') as HTMLSelectElement;
+      lobbyMode.value = s.gameMode;
+      const modeNote = el.querySelector('#lobby-mode-note') as HTMLElement;
+      const md = gameModeDef(s.gameMode);
+      modeNote.textContent = (s.isHost ? '' : 'Game mode: ' + md.name + '. ') + md.goal;
       const cheat = el.querySelector('#cheat-toggle') as HTMLInputElement;
       cheat.checked = s.cheats;
     },

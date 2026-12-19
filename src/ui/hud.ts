@@ -1,3 +1,5 @@
+import { modeHud } from '../sim/modes';
+import { factionColorWord, pendingOffersTo, treatyPartners } from '../sim/treaties';
 import { CARRIER_JET_CAP, SHIP_FUEL_MAX, UNIT_STATS } from '../sim/constants';
 import { unitDisplayName } from '../sim/labels';
 import type { ControlGroups } from '../sim/controlGroups';
@@ -193,6 +195,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <span><kbd>Ctrl</kbd><kbd>#</kbd>Bind</span>
       <span><kbd>Esc</kbd>Pause</span>
     </div>
+    <div id="treaty-prompt" class="hidden" aria-live="polite"></div>
     <div id="capture-prompt" class="hidden" aria-live="polite">This island is clear. Press Shift+C to claim it.</div>
     <div id="dock-prompt" class="hidden" aria-live="polite"></div>
     <div id="net-badge" class="hidden" aria-live="polite"><span id="net-path">…</span><span id="net-rtt"></span></div>
@@ -471,9 +474,17 @@ export function mountHud(parent: HTMLElement): HudApi {
         const total = world.territories.length;
         const need = Math.ceil(total * world.config.winShare);
         const me = rows.find((r) => r.id === world.playerFaction) ?? rows.find((r) => r.isPlayer)!;
-        el.winLabel.textContent = `Hold ${need} of ${total}`;
-        el.need.textContent = `${me.territories} / ${need}`;
-        el.fill.style.width = `${Math.min(100, (me.territories / need) * 100)}%`;
+        const mh = modeHud(world, me.id);
+        if (mh) {
+          el.winLabel.textContent = mh.label;
+          el.need.textContent = mh.value;
+          el.fill.style.width = `${Math.min(100, Math.max(0, mh.frac) * 100)}%`;
+        } else {
+          el.winLabel.textContent = `Hold ${need} of ${total}`;
+          el.need.textContent = `${me.territories} / ${need}`;
+          el.fill.style.width = `${Math.min(100, (me.territories / need) * 100)}%`;
+        }
+        updateTreatyPrompt(root, world);
         el.clock.textContent = clock(world.time);
         el.hOwn.textContent = `${me.territories}/${need}`;
         el.hCash.textContent = String(me.treasury);
@@ -522,6 +533,14 @@ export function mountHud(parent: HTMLElement): HudApi {
           n.className = `t-row${r.id === world.playerFaction ? ' you' : ''}${r.alive ? '' : ' out'}`;
           n.style.setProperty('--c', r.color);
           const c = n.children;
+          const partners = treatyPartners(world, r.id);
+          const chip = c[0] as HTMLElement;
+          if (partners.length) {
+            const cols = [r.color, ...partners.map((p) => world.factions[p]?.color ?? r.color)];
+            chip.style.background = checkerCss(cols);
+          } else {
+            chip.style.background = '';
+          }
           (c[1] as HTMLElement).textContent = r.name;
           (c[2] as HTMLElement).textContent = String(r.territories);
           (c[3] as HTMLElement).textContent = String(r.units);
@@ -538,7 +557,10 @@ export function mountHud(parent: HTMLElement): HudApi {
             const foe = rows.find((r) => r.id === world.winner)?.name ?? 'Them';
             $(root, '#end-head').textContent = won ? 'Win' : 'Loss';
             $(root, '#end-title').textContent = won ? 'You win' : 'Defeat';
-            $(root, '#end-body').textContent = won
+            const modeMsg = world.config.mode && world.config.mode !== 'standard' ? world.message : '';
+            $(root, '#end-body').textContent = modeMsg
+              ? modeMsg
+              : won
               ? kills > 0
                 ? `You control enough of the map to win. You sank ${kills}.`
                 : 'You control enough of the map to win.'
@@ -651,4 +673,26 @@ export function mountHud(parent: HTMLElement): HudApi {
   });
 
   return api;
+}
+
+function checkerCss(cols: string[]): string {
+  const a = cols[0]!;
+  const b = cols[1] ?? a;
+  return `repeating-conic-gradient(${a} 0% 25%, ${b} 0% 50%) 0 0 / 6px 6px`;
+}
+
+function updateTreatyPrompt(root: HTMLElement, world: WorldState): void {
+  const el = root.querySelector('#treaty-prompt') as HTMLElement | null;
+  if (!el) return;
+  const offers = world.phase === 'playing' ? pendingOffersTo(world, world.playerFaction) : [];
+  if (!offers.length) {
+    el.classList.add('hidden');
+    return;
+  }
+  const from = offers[0]!;
+  const nm = world.factions[from]?.name ?? 'Another navy';
+  const color = factionColorWord(from);
+  const text = `${nm} offered you a treaty. Type /accept ${color} to agree, or /decline ${color} to say no.`;
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.remove('hidden');
 }

@@ -1,3 +1,4 @@
+import { ownerFill } from './treatyPattern';
 import { MAP_H, MAP_W, NEUTRAL_COLOR, TANK_SINK_TIME, UNIT_STATS } from '../sim/constants';
 import { clamp } from '../sim/math';
 import { unitDisplayName, unitIsHuman } from '../sim/labels';
@@ -129,7 +130,7 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
       const ownerColor =
         ownerId === -1 ? NEUTRAL_COLOR : world.factions[ownerId]?.color ?? NEUTRAL_COLOR;
       for (const { ox, oy } of offs) {
-        drawLand(ctx, a, ownerColor, time, zoom, mix, ox, oy);
+        drawLand(ctx, a, mix > 0.02 ? ownerFill(ctx, world, ownerId, ownerColor, 70) : ownerColor, time, zoom, mix, ox, oy);
         if (!drawFacilities) continue;
         ctx.save();
         ctx.translate(ox, oy);

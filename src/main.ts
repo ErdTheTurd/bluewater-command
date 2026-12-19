@@ -39,7 +39,7 @@ import {
 import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
 import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
 import { UNIT_STATS } from './sim/constants';
-import type { DifficultyId, UnitCommand, WorldState } from './sim/types';
+import type { DifficultyId, GameModeId, UnitCommand, WorldState } from './sim/types';
 import { ownedJets, pickRandomOwnedJet } from './sim/units';
 import { CommandBar } from './ui/commandBar';
 import { mountHelpPanel } from './ui/helpPanel';
@@ -138,13 +138,14 @@ function main(): void {
   const spawnPick = mountSpawnPick(uiRoot);
 
   const menu = mountMenu(uiRoot, quality.level, {
-    onStartAi: (diff) => {
+    onStartAi: (diff, mode) => {
       void closeOnline();
-      startGame(diff);
+      startGame(diff, undefined, mode);
     },
-    onHost: (diff, name) => void beginHost(diff, name),
+    onHost: (diff, name, mode) => void beginHost(diff, name, mode),
     onJoin: (code, name) => void beginJoin(code, name),
-    onQuick: (diff, name) => void beginQuick(diff, name),
+    onQuick: (diff, name, mode) => void beginQuick(diff, name, mode),
+    onGameMode: (mode) => online?.setGameMode(mode),
     onLobbyStart: () => online?.startMatch(),
     onLobbyCancel: () => void closeOnline(),
     onToggleCheats: (on) => online?.setCheats(on),
@@ -618,7 +619,7 @@ function main(): void {
     w.factionHumans = { [w.playerFaction]: [name] };
   }
 
-  function startGame(difficulty: DifficultyId, seedOverride?: number): void {
+  function startGame(difficulty: DifficultyId, seedOverride?: number, mode: GameModeId = 'standard'): void {
     if (!getTerrain()) return;
     sfx.resume();
     clearTrails();
@@ -626,7 +627,7 @@ function main(): void {
     hud.setNet(null);
     const seed =
       seedOverride !== undefined ? seedOverride >>> 0 : (Math.random() * 0xffffffff) >>> 0;
-    const w = createWorld(seed, difficulty);
+    const w = createWorld(seed, difficulty, 2, mode);
     syncSoloLabels(w);
     enterMatch(w);
   }
@@ -657,7 +658,7 @@ function main(): void {
     });
   }
 
-  async function beginHost(diff: DifficultyId, name: string): Promise<void> {
+  async function beginHost(diff: DifficultyId, name: string, mode: GameModeId = 'standard'): Promise<void> {
     if (!getTerrain()) return;
     menu.setError(null);
     menu.setBusy(true, 'Opening lobby…');
@@ -665,6 +666,7 @@ function main(): void {
       online = makeSession();
       onlineHost = true;
       await online.host(name, diff);
+      online.setGameMode(mode);
       menu.setBusy(false);
       menu.setNetStatus(online.status);
     } catch (e) {
@@ -696,7 +698,7 @@ function main(): void {
     }
   }
 
-  async function beginQuick(diff: DifficultyId, name: string): Promise<void> {
+  async function beginQuick(diff: DifficultyId, name: string, mode: GameModeId = 'standard'): Promise<void> {
     if (!getTerrain()) return;
     menu.setError(null);
     menu.setBusy(true, 'Looking for a match…');
@@ -704,6 +706,7 @@ function main(): void {
       online = makeSession();
       const room = await online.quickMatch(name, diff);
       onlineHost = online.status.isHost;
+      if (onlineHost) online.setGameMode(mode);
       if (!onlineHost) online.setReady(true);
       menu.setBusy(false);
       menu.setNetStatus(online.status);

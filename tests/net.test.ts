@@ -195,8 +195,8 @@ run('labels tag bots with [BOT] and show plain usernames for humans', () => {
   assert.ok(factionDisplayName(world, 1).startsWith('[BOT] '));
 });
 
-run('protocol v6 snapshot and delta sync unit kills for kill scaling', () => {
-  assert.equal(PROTOCOL_VERSION, 6);
+run('protocol v7 snapshot and delta sync unit kills for kill scaling', () => {
+  assert.equal(PROTOCOL_VERSION, 7);
   const world = createWorld(77, 'patrol');
   const u = world.units.find((x) => x.alive && x.kind !== 'soldier')!;
   u.kills = 3;

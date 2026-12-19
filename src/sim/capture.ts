@@ -1,3 +1,4 @@
+import { hasTreaty } from './treaties';
 import { CAPTURE_RANGE, NEUTRAL_OWNER } from './constants';
 import { ejectRunwayIntruders } from './embark';
 import { reseatGarrison } from './garrison';
@@ -78,6 +79,7 @@ export function canCaptureTerritory(
   if (!t || !isLandKind(t.kind)) return false;
   const owner = world.ownership[tid]!;
   if (owner === faction) return false;
+  if (owner >= 0 && world.treaties?.active.length && hasTreaty(world, owner, faction)) return false;
   if (byHome) {
     if (hasEnemySoldier(byHome, tid, faction)) return false;
   } else {

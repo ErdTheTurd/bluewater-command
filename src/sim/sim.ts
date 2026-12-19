@@ -25,6 +25,8 @@ import { tickDockedShips } from './shipfuel';
 import { steerSeeker, tickSeekerReloads, tryFireSeeker } from './seekers';
 import { factionDisplayName } from './labels';
 import { checkVictory, countOwned, tickTerritory } from './territory';
+import { initModeState } from './modes';
+import { tickTreaties } from './treaties';
 import {
   applyUnitCommand,
   createUnit,
@@ -62,6 +64,7 @@ import type {
   WorldCmd,
   WorldConfig,
   WorldState,
+  GameModeId,
 } from './types';
 
 const projectileHitScratch: UnitState[] = [];
@@ -83,6 +86,7 @@ export function createWorld(
   seed: number,
   difficulty: DifficultyId = 'fleet',
   minFactions = 2,
+  mode: GameModeId = 'standard',
 ): WorldState {
   const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES.fleet;
   const rivals = Math.min(FACTION_NAMES.length - 1, Math.max(diff.rivalCount, minFactions - 1));
@@ -91,6 +95,7 @@ export function createWorld(
     difficulty,
     rivalCount: rivals,
     winShare: WIN_SHARE,
+    mode,
     mapWidth: MAP_W,
     mapHeight: MAP_H,
   };
@@ -229,6 +234,8 @@ export function createWorld(
   const playerUnits = friendlyUnits(world, 0);
   world.controlId = playerUnits[0]?.id ?? 0;
   world.rngSeed = rng.seed();
+  world.treaties = { active: [], offers: [], broken: [] };
+  initModeState(world);
   return world;
 }
 
@@ -687,7 +694,8 @@ export function stepWorld(
   noteLosses(world, aliveBefore);
   tickEffects(world);
   tickTerritory(world, rng);
-  checkVictory(world);
+  tickTreaties(world, rng, DT);
+  checkVictory(world, rng);
 
   if (world.messageT > 0) world.messageT -= DT;
 

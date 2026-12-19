@@ -39,6 +39,7 @@ import { applyRespawnHome, applySpawnAt } from '../spawnPick';
 import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
 import { pushTeamComm } from './autodrive';
+import { applyTreatyCommand } from '../treaties';
 
 export interface CommandOutcome {
   ok: boolean;
@@ -115,6 +116,8 @@ export function encodeCommand(c: WorldCmd): string {
       return 'spw:' + (c.territoryId | 0);
     case 'newIsland':
       return 'ni:' + Math.round(c.x) + ',' + Math.round(c.y);
+    case 'treaty':
+      return 'ty:' + c.action[0] + ',' + (c.target | 0);
   }
 }
 
@@ -123,6 +126,14 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
   const cut = raw.indexOf(':');
   const head = cut < 0 ? raw : raw.slice(0, cut);
   const arg = cut < 0 ? '' : raw.slice(cut + 1);
+  if (head === 'ty') {
+    const [a, ts] = arg.split(',');
+    const target = Number(ts);
+    const actions = { o: 'offer', a: 'accept', d: 'decline', b: 'break' } as const;
+    const action = actions[(a ?? '') as keyof typeof actions];
+    if (!action || !Number.isInteger(target) || target < 0 || target > 5) return null;
+    return { k: 'treaty', action, target: target as FactionId };
+  }
   if (head === 'tp') {
     if (arg === 'l' || arg === 'b') return { k: 'tpLeader' };
     if (arg === 'h') return { k: 'tpHere' };
@@ -570,6 +581,10 @@ export function spawnBoss(world: WorldState, rng: Rng, near: UnitState): void {
 export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, rng: Rng): CommandOutcome {
   const ship = world.units.find((u) => u.id === unitId && u.alive);
   if (!ship) return { ok: false, message: 'You need a unit for that.' };
+  if (cmd.k === 'treaty') {
+    const res = applyTreatyCommand(world, ship.faction, cmd.action, cmd.target);
+    return res;
+  }
   const afloat = ship.alive;
 
   switch (cmd.k) {

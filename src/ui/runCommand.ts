@@ -25,6 +25,7 @@ import {
   parseWindArgs,
 } from '../sim/powers/parse';
 import type { WorldCmd } from '../sim/types';
+import { factionColorWord, parseTreatyCommand } from '../sim/treaties';
 import type { CommandResult } from './commandBar';
 
 export type CommandAction =
@@ -52,6 +53,34 @@ export function resolveSlash(
   },
 ): CommandAction {
   if (cmd === 'help' || cmd === '?') return { kind: 'help' };
+
+  const treaty = parseTreatyCommand(cmd, args);
+  if (treaty) {
+    if ('error' in treaty) return { kind: 'notice', res: { ok: false, message: treaty.error } };
+    if (treaty.target === null) {
+      return {
+        kind: 'notice',
+        res: {
+          ok: false,
+          message: 'Add the color of the navy you want a treaty with, like /?treaty green or /treatyred. You can also use /accept green, /decline green or /?breaktreaty green.',
+        },
+      };
+    }
+    const color = factionColorWord(treaty.target);
+    const said =
+      treaty.action === 'offer'
+        ? 'Sending a treaty offer to the ' + color + ' navy.'
+        : treaty.action === 'accept'
+          ? 'Accepting the treaty with the ' + color + ' navy.'
+          : treaty.action === 'decline'
+            ? 'Turning down the treaty with the ' + color + ' navy.'
+            : 'Ending the treaty with the ' + color + ' navy.';
+    return {
+      kind: 'world',
+      cmd: { k: 'treaty', action: treaty.action, target: treaty.target },
+      res: { ok: true, message: said },
+    };
+  }
 
   if (cmd === 'god-mode' || cmd === 'godmode' || cmd === 'god') {
     const on = parseGodModeArgs(args, flags.god);

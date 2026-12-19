@@ -369,6 +369,8 @@ export function applySnapshot(
     world.controlId = snap.controlId;
   }
   applyComms(world, snap.comms);
+  applyModeTreaty(world, snap);
+  if (snap.mode) world.config.mode = snap.mode;
   updateCapturePrompt(world);
 }
 
@@ -382,6 +384,8 @@ export function applyDelta(
   world.time = delta.timeCenti / 100;
 
   if (delta.phase) world.phase = delta.phase;
+  applyModeTreaty(world, delta);
+  if (delta.mode) world.config.mode = delta.mode;
   if (delta.winner !== undefined) {
     world.winner = delta.winner < 0 ? null : (delta.winner as FactionId);
   }
@@ -439,4 +443,44 @@ export function applyDelta(
 
 export function parseInputCmd(tuple: CommandTuple) {
   return commandFromTuple(tuple);
+}
+
+/** Copy treaties and mode progress from a host snapshot or delta onto the client world. */
+export function applyModeTreaty(
+  world: WorldState,
+  msg: {
+    treaties?: number[];
+    treatyOffers?: number[];
+    modeState?: number[];
+    keyIslands?: number[];
+  },
+): void {
+  if (!world.treaties) world.treaties = { active: [], offers: [], broken: [] };
+  const active: Array<[FactionId, FactionId]> = [];
+  for (let i = 0; msg.treaties && i + 1 < msg.treaties.length; i += 2) {
+    active.push([msg.treaties[i] as FactionId, msg.treaties[i + 1] as FactionId]);
+  }
+  world.treaties.active = active;
+  const offers: Array<[FactionId, FactionId, number]> = [];
+  for (let i = 0; msg.treatyOffers && i + 2 < msg.treatyOffers.length; i += 3) {
+    offers.push([msg.treatyOffers[i] as FactionId, msg.treatyOffers[i + 1] as FactionId, msg.treatyOffers[i + 2]! / 100]);
+  }
+  world.treaties.offers = offers;
+  if (msg.modeState && msg.modeState.length >= 2) {
+    const n = world.factions.length;
+    const arr = msg.modeState;
+    const prev = world.modeState;
+    world.modeState = {
+      keyIslands: msg.keyIslands ? msg.keyIslands.slice() : prev?.keyIslands ?? [],
+      hillId: arr[0]!,
+      wave: arr[1]!,
+      hillHold: arr.slice(2, 2 + n).map((v) => v / 100),
+      scores: arr.slice(2 + n, 2 + 2 * n),
+      scoreClock: 0,
+      waveTimer: 0,
+      waveUnits: prev?.waveUnits ?? [],
+    };
+  } else if (msg.keyIslands) {
+    if (world.modeState) world.modeState.keyIslands = msg.keyIslands.slice();
+  }
 }

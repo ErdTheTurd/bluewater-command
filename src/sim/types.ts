@@ -1,5 +1,7 @@
 export type FactionId = 0 | 1 | 2 | 3 | 4 | 5;
 
+export type TreatyAction = 'offer' | 'accept' | 'decline' | 'break';
+
 /** Territory owner: a navy, or -1 for unowned neutral land. */
 export type OwnerId = FactionId | -1;
 
@@ -29,6 +31,16 @@ export interface MaterialStock {
 }
 
 export type DifficultyId = 'calm' | 'light' | 'patrol' | 'fleet' | 'war' | 'fierce' | 'brutal';
+
+export type GameModeId =
+  | 'standard'
+  | 'roman'
+  | 'lastfleet'
+  | 'keyislands'
+  | 'scorerace'
+  | 'kinghill'
+  | 'survival'
+  | 'allies';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'defeat';
 
@@ -402,7 +414,8 @@ export type WorldCmd =
   | { k: 'growLand'; territoryId: number; x: number; y: number }
   | { k: 'newIsland'; x: number; y: number }
   | { k: 'spawnAt'; territoryId: number }
-  | { k: 'respawnHome' };
+  | { k: 'respawnHome' }
+  | { k: 'treaty'; action: TreatyAction; target: FactionId };
 
 export interface CaptureProgress {
   territoryId: number;
@@ -464,6 +477,8 @@ export interface WorldConfig {
   difficulty: DifficultyId;
   rivalCount: number; // 1..5
   winShare: number; // 0..1 territory share to win
+  /** Game mode. Missing means the standard hold-37 mode. */
+  mode?: GameModeId;
   mapWidth: number;
   mapHeight: number;
 }
@@ -536,4 +551,28 @@ export interface WorldState {
   factionHumans?: Partial<Record<FactionId, string[]>>;
   /** Local player display name (used in solo and multiplayer). */
   playerName?: string;
+  /** Active treaties and open offers. */
+  treaties?: TreatyState;
+  /** Progress for the current game mode. */
+  modeState?: ModeState;
+}
+
+export interface TreatyState {
+  /** Active treaties as [a, b] with a < b. */
+  active: Array<[FactionId, FactionId]>;
+  /** Open offers: from, to, world time offered. */
+  offers: Array<[FactionId, FactionId, number]>;
+  /** Recent breaks, so the same pair does not instantly re-offer: [a, b, time]. */
+  broken: Array<[FactionId, FactionId, number]>;
+}
+
+export interface ModeState {
+  keyIslands: number[];
+  hillId: number;
+  hillHold: number[];
+  scores: number[];
+  scoreClock: number;
+  wave: number;
+  waveTimer: number;
+  waveUnits: number[];
 }

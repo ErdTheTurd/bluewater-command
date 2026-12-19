@@ -144,7 +144,7 @@ export function drawSurf(
 export function drawLand(
   ctx: CanvasRenderingContext2D,
   a: IslandArt,
-  owner: string,
+  owner: string | CanvasPattern,
   time: number,
   zoom: number,
   strategicMix: number,

@@ -1,3 +1,4 @@
+import { areAllied } from './treaties';
 /**
  * Heat-seeking missiles. Every jet carries its own stock. A seeker locks onto
  * the hottest enemy in a forward cone, preferring jets and their engines, and
@@ -48,6 +49,7 @@ export function heatOf(u: UnitState): number {
 function hostile(_world: WorldState, u: UnitState, o: UnitState): boolean {
   if (!o.alive || o.ghost || o.id === u.id || o.isEscort) return false;
   if (o.faction === u.faction) return false;
+  if (_world.treaties?.active.length && areAllied(_world, o.faction, u.faction)) return false;
   if (o.embarkedOn > 0 && o.kind === 'tank') return false;
   return true;
 }
@@ -124,7 +126,7 @@ export function steerSeeker(world: WorldState, p: WorldState['projectiles'][numb
     let bestHeat = target ? heatOf(target) : 0;
     let pick: UnitState | null = null;
     for (const o of world.units) {
-      if (!o.alive || o.ghost || o.isEscort || o.faction === p.faction || o.id === p.targetId) continue;
+      if (!o.alive || o.ghost || o.isEscort || o.faction === p.faction || (world.treaties?.active.length && areAllied(world, o.faction, p.faction)) || o.id === p.targetId) continue;
       const d = wrapDist(p.x, p.y, o.x, o.y);
       if (d > 260) continue;
       const b = wrapBearing(p.x, p.y, o.x, o.y);

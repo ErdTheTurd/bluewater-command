@@ -9,6 +9,7 @@
 import type { CommandTuple } from '../sim/commands';
 import type {
   DifficultyId,
+  GameModeId,
   FactionId,
   GamePhase,
   SimEvent,
@@ -17,7 +18,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 6 as const;
+export const PROTOCOL_VERSION = 7 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -105,6 +106,8 @@ export interface SnapshotMsg {
   phase: GamePhase;
   seed: number;
   difficulty: DifficultyId;
+  /** Game mode chosen by the host. Missing means standard. */
+  mode?: GameModeId;
   playerFaction: FactionId;
   controlId: number;
   nextId: number;
@@ -127,6 +130,13 @@ export interface SnapshotMsg {
   builtIslands?: number;
   /** Recent team radio lines: [id, faction, unitId, timeCenti, name, text] */
   comms?: Array<[number, number, number, number, string, string]>;
+  /** Active treaties as flat [a, b, ...] pairs. */
+  treaties?: number[];
+  /** Open treaty offers as flat [from, to, timeCenti, ...]. */
+  treatyOffers?: number[];
+  /** Mode progress: [hillId, wave, ...hillHold centiseconds, ...scores]. */
+  modeState?: number[];
+  keyIslands?: number[];
 }
 
 /** Periodic host broadcast — true delta (only changed units and newly spawned projectiles). */
@@ -152,6 +162,14 @@ export interface DeltaMsg {
   events?: NetEventTuple[];
   /** Optional team radio sync for clients. */
   comms?: Array<[number, number, number, number, string, string]>;
+  mode?: GameModeId;
+  /** Active treaties as flat [a, b, ...] pairs. */
+  treaties?: number[];
+  /** Open treaty offers as flat [from, to, timeCenti, ...]. */
+  treatyOffers?: number[];
+  /** Mode progress: [hillId, wave, ...hillHold centiseconds, ...scores]. */
+  modeState?: number[];
+  keyIslands?: number[];
 }
 
 export type TerritoryEventKind = 'capture' | 'income' | 'spawn' | 'eliminated' | 'win';
@@ -216,6 +234,7 @@ export interface LobbyMsg {
   startsAt: number;
   cheats: boolean;
   allHumansOneTeam?: boolean;
+  mode?: GameModeId;
   seats: Array<{ peerId: string; name: string; faction: FactionId; ready: boolean }>;
 }
 
@@ -226,6 +245,7 @@ export interface StartMsg {
   difficulty: DifficultyId;
   cheats: boolean;
   allHumansOneTeam?: boolean;
+  mode?: GameModeId;
   /** peerId → faction */
   assignments: Array<[string, FactionId]>;
   snapshot: SnapshotMsg;
@@ -267,6 +287,12 @@ export interface TeamModeMsg {
   allHumansOneTeam: boolean;
 }
 
+export interface GameModeMsg {
+  v: typeof PROTOCOL_VERSION;
+  kind: 'gameMode';
+  mode: GameModeId;
+}
+
 export type NetMessage =
   | SnapshotMsg
   | DeltaMsg
@@ -282,7 +308,8 @@ export type NetMessage =
   | WorldCmdMsg
   | ReadyMsg
   | CheatsMsg
-  | TeamModeMsg;
+  | TeamModeMsg
+  | GameModeMsg;
 
 const UNIT_KINDS: UnitKind[] = [
   'destroyer',
@@ -441,6 +468,7 @@ export function worldToSnapshot(
     phase: world.phase,
     seed: world.config.seed,
     difficulty: world.config.difficulty,
+    mode: world.config.mode ?? 'standard',
     playerFaction: world.playerFaction,
     controlId: world.controlId,
     nextId: world.nextId,
@@ -475,6 +503,26 @@ export function worldToSnapshot(
       c.name.slice(0, 40),
       c.text.slice(0, 160),
     ]),
+    ...modeTreatyFields(world),
+  };
+}
+
+/** Treaty and mode progress fields shared by snapshots and deltas. */
+export function modeTreatyFields(world: WorldState): {
+  treaties?: number[];
+  treatyOffers?: number[];
+  modeState?: number[];
+  keyIslands?: number[];
+} {
+  const t = world.treaties;
+  const ms = world.modeState;
+  return {
+    treaties: t ? t.active.flat() : [],
+    treatyOffers: t ? t.offers.flatMap((o) => [o[0], o[1], centi(o[2])]) : [],
+    modeState: ms
+      ? [ms.hillId, ms.wave, ...ms.hillHold.map(centi), ...ms.scores.map((v) => Math.round(v))]
+      : undefined,
+    keyIslands: ms && ms.keyIslands.length ? ms.keyIslands.slice() : undefined,
   };
 }
 
