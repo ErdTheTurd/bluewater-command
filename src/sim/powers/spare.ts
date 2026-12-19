@@ -61,6 +61,7 @@ export function projectileSkipsUnit(
 ): boolean {
   if (!victim.alive || victim.isEscort) return true;
   if (victim.id === p.ownerId) return true;
+  if (p.ownerId === -999) return false; // Pirate raider projectiles can strike any navy.
   if (victim.faction === p.faction) {
     if (isNeutralDefender(world, victim)) return false;
     return true;

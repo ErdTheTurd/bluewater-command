@@ -157,4 +157,19 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     fill: '/?treaty ',
     desc: 'Offers a treaty to another navy by its color, like /?treaty green or /?treatyred, and /treaty green works too. The colors are blue, red, purple, green, silver and brown. The other navy has to accept before the treaty starts. If they offer you one, type /accept green to agree or /decline green to say no, and you can end a treaty later with /?breaktreaty green. While a treaty holds, the two navies do not attack each other or claim each other\'s land, and their islands show up checkered in both colors on the map.',
   },
+  {
+    label: '/upgrade [battery|dock|radar] [island]',
+    fill: '/upgrade ',
+    desc: 'Build a Coastal Battery (140 supply), Repair Dock (120 supply), or Radar Tower (100 supply) on an island you own. You can also click any owned island on the strategic map (M) or use the quick upgrade bar.',
+  },
+  {
+    label: '/tradeisland <color> <yours> [for <theirs>]',
+    fill: '/tradeisland ',
+    desc: 'Offer to trade one of your islands for another navy’s island, or use /giveisland <color> <island> to hand an island over.',
+  },
+  {
+    label: '/sharesupply <color> [5-50]',
+    fill: '/sharesupply ',
+    desc: 'Propose sharing a percentage of your supply income each cycle with an allied navy. Use /acceptdeal <color> or /declinedeal <color> to answer deals.',
+  },
 ];

@@ -1,5 +1,19 @@
 import { modeHud } from '../sim/modes';
-import { factionColorWord, pendingOffersTo, treatyPartners } from '../sim/treaties';
+import {
+  activeSupplySharesFor,
+  factionColorWord,
+  pendingDealOffersTo,
+  pendingOffersTo,
+  treatyPartners,
+} from '../sim/treaties';
+import {
+  findNearestOwnedIsland,
+  getIslandUpgrades,
+  ISLAND_UPGRADES,
+} from '../sim/islandUpgrades';
+import { computeMatchMedals, ensureMatchStats } from '../sim/medals';
+import { getFactionHiddenGoals } from '../sim/hiddenGoals';
+import { LOCK_SVG, renderMedalSvg } from './medalSvg';
 import { CARRIER_JET_CAP, SHIP_FUEL_MAX, UNIT_STATS } from '../sim/constants';
 import { unitDisplayName } from '../sim/labels';
 import type { ControlGroups } from '../sim/controlGroups';
@@ -9,7 +23,7 @@ import { findSeekerLock, seekerCapacity, seekersOnly } from '../sim/seekers';
 import { jetFuelCap } from '../sim/veterancy';
 import { getControlled, summarizeFactions } from '../sim/sim';
 import { KILL_DAMAGE_PER, KILL_SPEED_PER, killBonusKills } from '../sim/powers/stats';
-import type { UnitState, WorldState } from '../sim/types';
+import type { IslandUpgradeKind, UnitState, WorldState } from '../sim/types';
 import type { Camera } from '../render/camera';
 import type { Rect } from '../render/strategic';
 import { drawMinimap, sizeMinimap } from './minimap';
@@ -77,6 +91,10 @@ export interface HudApi {
   onGroupSelect: ((slot: number) => void) | null;
   /** Open local slash command bar. */
   onCommand: (() => void) | null;
+  /** Buy an upgrade on an owned island. */
+  onBuyUpgrade: ((territoryId: number, kind: IslandUpgradeKind) => void) | null;
+  /** Select a specific owned island in the upgrade bar (e.g. from strategic map click). */
+  selectUpgradeIsland(territoryId: number | null): void;
   /** True while touch Fire is held. */
   fireHeld: boolean;
   /** One-shot Board / land / unload from the touch key strip. */
@@ -166,9 +184,17 @@ export function mountHud(parent: HTMLElement): HudApi {
         .join('')}
     </div>
     <div id="power-chips" aria-live="polite"></div>
-    <div id="challenge-panel" class="panel" aria-label="Challenges">
-      <div class="p-head">Goals</div>
+    <div id="challenge-panel" class="panel" aria-label="Secret Orders">
+      <div class="p-head">Secret Orders<span class="r secret-tag">${LOCK_SVG} Private</span></div>
       <div id="ch-rows"></div>
+    </div>
+    <div id="upgrade-bar" class="panel hidden" aria-label="Island Upgrades">
+      <div class="p-head"><span id="ub-name">Island Upgrades</span><span class="r" id="ub-sub">Supply</span></div>
+      <div class="ub-btns">
+        <button type="button" class="ub-btn" data-up="battery"><b>Coastal Battery</b><span>140</span></button>
+        <button type="button" class="ub-btn" data-up="repairDock"><b>Repair Dock</b><span>120</span></button>
+        <button type="button" class="ub-btn" data-up="radar"><b>Radar Tower</b><span>100</span></button>
+      </div>
     </div>
     <div class="panel" id="hints">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Helm</span>
@@ -207,7 +233,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       </div>
     </div>
     <div id="end-sheet" class="sheet hidden">
-      <div class="dialog">
+      <div class="dialog end-dialog">
         <div class="p-head" id="end-head">Result</div>
         <div class="d-body">
           <h2 id="end-title">Over</h2>
@@ -217,6 +243,8 @@ export function mountHud(parent: HTMLElement): HudApi {
             <div><small>Units</small><b id="e-units">0</b></div>
             <div><small>Time</small><b id="e-time">0:00</b></div>
           </div>
+          <div id="end-medals" class="end-medals"></div>
+          <div id="end-extra-stats" class="end-extra-stats"></div>
           <button type="button" class="btn primary" id="btn-end-menu">Menu</button>
         </div>
       </div>
@@ -268,12 +296,19 @@ export function mountHud(parent: HTMLElement): HudApi {
     chips: $(root, '#power-chips'),
     chRows: $(root, '#ch-rows'),
     challenges: $(root, '#challenge-panel'),
+    upgradeBar: $(root, '#upgrade-bar'),
+    ubName: $(root, '#ub-name'),
+    ubSub: $(root, '#ub-sub'),
     netBadge: $(root, '#net-badge'),
     netPath: $(root, '#net-path'),
     netRtt: $(root, '#net-rtt'),
   };
 
   const groupSlots = Array.from(root.querySelectorAll('.g-slot')) as HTMLButtonElement[];
+  const upgradeBtns = Array.from(root.querySelectorAll('.ub-btn')) as HTMLButtonElement[];
+  let selectedUpgradeTid: number | null = null;
+  let activeUpgradeTid = -1;
+  let lastHiddenSig = '';
 
   let rowCount = 0;
   let touchOn = false;
@@ -307,19 +342,17 @@ export function mountHud(parent: HTMLElement): HudApi {
     onPause: null,
     onGroupSelect: null,
     onCommand: null,
+    onBuyUpgrade: null,
+    selectUpgradeIsland(tid) {
+      selectedUpgradeTid = tid;
+    },
     fireHeld: false,
     interactPending: false,
     setChips(labels) {
       el.chips.innerHTML = labels.map((l) => `<span>${l}</span>`).join('');
     },
-    setChallenges(rows) {
-      el.challenges.classList.toggle('hidden', rows.length === 0);
-      el.chRows.innerHTML = rows
-        .map(
-          (r) =>
-            `<div class="ch-row${r.done ? ' done' : ''}"><span>${r.text}</span><b>${r.progress}</b></div>`,
-        )
-        .join('');
+    setChallenges(_rows) {
+      // Hidden side goals drive #challenge-panel live inside update().
     },
     setNet(info) {
       if (!info || info.path === 'none') {
@@ -461,6 +494,60 @@ export function mountHud(parent: HTMLElement): HudApi {
           el.fill.style.width = `${Math.min(100, (me.territories / need) * 100)}%`;
         }
         updateTreatyPrompt(root, world);
+        // Update private Secret Orders (Hidden Side Goals) dossier for the local player's navy.
+        const hidden = getFactionHiddenGoals(world, world.playerFaction);
+        const hSig = hidden.map((g) => `${g.id}:${g.progress}:${g.done ? 1 : 0}`).join('|');
+        if (hSig !== lastHiddenSig) {
+          lastHiddenSig = hSig;
+          el.challenges.classList.toggle('hidden', hidden.length === 0);
+          el.chRows.innerHTML = hidden
+            .map((g) => {
+              const pct = Math.max(0, Math.min(100, Math.round((g.progress / Math.max(1, g.target)) * 100)));
+              const progText = g.done ? 'Done' : `${g.progress}/${g.target}`;
+              return `<div class="hg-item${g.done ? ' done' : ''}">
+                <div class="hg-top">
+                  <span class="hg-title">${g.title}</span>
+                  <span class="hg-prog">${progText}</span>
+                </div>
+                <div class="hg-detail">${g.detail}</div>
+                <div class="hg-bar"><i style="width:${pct}%"></i></div>
+                <div class="hg-reward">+${g.coins} coins · ${g.rewardLabel}</div>
+              </div>`;
+            })
+            .join('');
+        }
+
+        // Update quick Island Upgrade Bar when near an owned island or when one is clicked on the strategic map.
+        const myTreasury = world.factions[world.playerFaction]?.treasury ?? 0;
+        let showTid = -1;
+        if (
+          selectedUpgradeTid !== null &&
+          world.ownership[selectedUpgradeTid] === world.playerFaction
+        ) {
+          showTid = selectedUpgradeTid;
+        } else if (unit && world.phase === 'playing') {
+          showTid = findNearestOwnedIsland(world, world.playerFaction, unit.x, unit.y, 290);
+        }
+        activeUpgradeTid = showTid;
+        if (showTid >= 0 && world.phase === 'playing') {
+          const terr = world.territories[showTid]!;
+          const up = getIslandUpgrades(world, showTid);
+          el.upgradeBar.classList.remove('hidden');
+          el.ubName.textContent = `Upgrade ${terr.name}`;
+          el.ubSub.textContent = `${Math.floor(myTreasury)} supply`;
+          for (const btn of upgradeBtns) {
+            const k = btn.dataset.up as IslandUpgradeKind;
+            const def = ISLAND_UPGRADES[k];
+            const owned = up[k];
+            const canAfford = myTreasury >= def.cost;
+            btn.classList.toggle('built', owned);
+            btn.disabled = owned || !canAfford;
+            const span = btn.querySelector('span');
+            if (span) span.textContent = owned ? 'Built' : String(def.cost);
+          }
+        } else {
+          el.upgradeBar.classList.add('hidden');
+        }
         el.clock.textContent = clock(world.time);
         el.hOwn.textContent = `${me.territories}/${need}`;
         el.hCash.textContent = String(me.treasury);
@@ -546,6 +633,47 @@ export function mountHud(parent: HTMLElement): HudApi {
             $(root, '#e-sec').textContent = String(me.territories);
             $(root, '#e-units').textContent = String(me.units);
             $(root, '#e-time').textContent = clock(world.time);
+
+            // Render end-of-match medals and match statistics.
+            const medals = computeMatchMedals(world);
+            const medalsEl = $(root, '#end-medals');
+            if (medals.length > 0) {
+              medalsEl.innerHTML =
+                '<div class="end-sec-head">Match Medals</div><div class="medal-grid">' +
+                medals
+                  .map(
+                    (m) => `<div class="medal-card${m.isPlayer ? ' mine' : ''}">
+                      ${renderMedalSvg(m.icon, m.tier)}
+                      <div class="medal-info">
+                        <div class="medal-name">${m.name}</div>
+                        <div class="medal-who"><i style="background:${m.factionColor}"></i>${m.factionName} · <b>${m.valueLabel}</b></div>
+                        <div class="medal-desc">${m.detail}</div>
+                      </div>
+                    </div>`,
+                  )
+                  .join('') +
+                '</div>';
+            } else {
+              medalsEl.innerHTML = '';
+            }
+
+            const myStats = ensureMatchStats(world)[world.playerFaction];
+            const extraEl = $(root, '#end-extra-stats');
+            if (myStats) {
+              const tSec = Math.round(myStats.longestTreatySec);
+              const tFmt = tSec >= 60 ? `${Math.floor(tSec / 60)}m ${tSec % 60}s` : `${tSec}s`;
+              extraEl.innerHTML = `<div class="end-sec-head">Your Match Stats</div>
+                <div class="extra-grid">
+                  <div><small>Islands Claimed</small><b>${myStats.islandsClaimed}</b></div>
+                  <div><small>Units Destroyed</small><b>${myStats.unitsDestroyed}</b></div>
+                  <div><small>Supply Drops</small><b>${myStats.supplyDropsCollected}</b></div>
+                  <div><small>Upgrades Built</small><b>${myStats.upgradesBuilt}</b></div>
+                  <div><small>Pirates Sunk</small><b>${myStats.piratesSunk}</b></div>
+                  <div><small>Secret Goals</small><b>${myStats.hiddenGoalsDone}</b></div>
+                  <div><small>Longest Treaty</small><b>${tFmt}</b></div>
+                  <div><small>Treaty Deals</small><b>${myStats.treatyDealsMade}</b></div>
+                </div>`;
+            }
           }
         } else if (!end.classList.contains('hidden')) {
           end.classList.add('hidden');
@@ -641,6 +769,13 @@ export function mountHud(parent: HTMLElement): HudApi {
   press('#btn-menu', () => api.onMenu?.());
   press('#btn-end-menu', () => api.onMenu?.());
   press('#btn-cmd', () => api.onCommand?.());
+  for (const btn of upgradeBtns) {
+    btn.addEventListener('click', () => {
+      if (activeUpgradeTid < 0 || btn.disabled) return;
+      const k = btn.dataset.up as IslandUpgradeKind;
+      api.onBuyUpgrade?.(activeUpgradeTid, k);
+    });
+  }
   el.groups.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-slot]') as HTMLButtonElement | null;
     if (!btn || btn.disabled) return;
@@ -660,15 +795,46 @@ function checkerCss(cols: string[]): string {
 function updateTreatyPrompt(root: HTMLElement, world: WorldState): void {
   const el = root.querySelector('#treaty-prompt') as HTMLElement | null;
   if (!el) return;
-  const offers = world.phase === 'playing' ? pendingOffersTo(world, world.playerFaction) : [];
-  if (!offers.length) {
+  if (world.phase !== 'playing') {
     el.classList.add('hidden');
     return;
   }
-  const from = offers[0]!;
-  const nm = world.factions[from]?.name ?? 'Another navy';
-  const color = factionColorWord(from);
-  const text = `${nm} offered you a treaty. Type /accept ${color} to agree, or /decline ${color} to say no.`;
-  if (el.textContent !== text) el.textContent = text;
-  el.classList.remove('hidden');
+  const offers = pendingOffersTo(world, world.playerFaction);
+  if (offers.length) {
+    const from = offers[0]!;
+    const nm = world.factions[from]?.name ?? 'Another navy';
+    const color = factionColorWord(from);
+    const text = `${nm} offered you a treaty. Type /accept ${color} to agree, or /decline ${color} to say no.`;
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.remove('hidden');
+    return;
+  }
+  const deals = pendingDealOffersTo(world, world.playerFaction);
+  if (deals.length) {
+    const d = deals[0]!;
+    const nm = world.factions[d.from]?.name ?? 'Another navy';
+    const color = factionColorWord(d.from);
+    let text = '';
+    if (d.kind === 'shareSupply') {
+      text = `${nm} offered to share ${d.percent ?? 20}% of supply income. Type /acceptdeal ${color} or /declinedeal ${color}.`;
+    } else {
+      const giveName = d.giveTerritoryId !== undefined ? world.territories[d.giveTerritoryId]?.name ?? 'an island' : 'an island';
+      const wantName = d.wantTerritoryId !== undefined && d.wantTerritoryId >= 0 ? world.territories[d.wantTerritoryId]?.name : null;
+      text = wantName
+        ? `${nm} offered to trade ${giveName} for your ${wantName}. Type /acceptdeal ${color} or /declinedeal ${color}.`
+        : `${nm} offered to hand over ${giveName}. Type /acceptdeal ${color} or /declinedeal ${color}.`;
+    }
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.remove('hidden');
+    return;
+  }
+  const shares = activeSupplySharesFor(world, world.playerFaction);
+  if (shares.length && world.strategicView) {
+    const parts = shares.map((s) => `${s.percent}% with ${world.factions[s.to]?.name ?? 'ally'}`);
+    const text = `Active supply sharing: ${parts.join(', ')}.`;
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.remove('hidden');
+    return;
+  }
+  el.classList.add('hidden');
 }

@@ -38,7 +38,14 @@ import { applyCapture } from '../capture';
 import { applyRespawnHome, applySpawnAt } from '../spawnPick';
 import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
-import { applyTreatyCommand } from '../treaties';
+import {
+  applyTreatyCommand,
+  proposeIslandTrade,
+  proposeSupplyShare,
+  respondToTreatyDeal,
+} from '../treaties';
+import { buyIslandUpgrade } from '../islandUpgrades';
+import type { IslandUpgradeKind } from '../types';
 
 export interface CommandOutcome {
   ok: boolean;
@@ -120,6 +127,21 @@ export function encodeCommand(c: WorldCmd): string {
       return 'ni:' + Math.round(c.x) + ',' + Math.round(c.y);
     case 'treaty':
       return 'ty:' + c.action[0] + ',' + (c.target | 0);
+    case 'upgradeIsland':
+      return 'ui:' + (c.territoryId | 0) + ',' + c.upgrade;
+    case 'tradeIsland':
+      return (
+        'ti:' +
+        (c.target | 0) +
+        ',' +
+        (c.giveTerritoryId | 0) +
+        ',' +
+        (c.wantTerritoryId !== undefined ? c.wantTerritoryId | 0 : -1)
+      );
+    case 'shareSupply':
+      return 'ss:' + (c.target | 0) + ',' + Math.round(c.percent);
+    case 'dealResponse':
+      return 'dr:' + (c.target | 0) + ',' + (c.accept ? 1 : 0);
   }
 }
 
@@ -135,6 +157,42 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
     const action = actions[(a ?? '') as keyof typeof actions];
     if (!action || !Number.isInteger(target) || target < 0 || target > 5) return null;
     return { k: 'treaty', action, target: target as FactionId };
+  }
+  if (head === 'ui') {
+    const [tidS, kind] = arg.split(',');
+    const territoryId = Number(tidS);
+    if (!Number.isInteger(territoryId) || territoryId < 0) return null;
+    if (kind !== 'battery' && kind !== 'repairDock' && kind !== 'radar') return null;
+    return { k: 'upgradeIsland', territoryId, upgrade: kind as IslandUpgradeKind };
+  }
+  if (head === 'ti') {
+    const [ts, gs, ws] = arg.split(',');
+    const target = Number(ts);
+    const giveTerritoryId = Number(gs);
+    const wantTerritoryId = Number(ws);
+    if (!Number.isInteger(target) || target < 0 || target > 5) return null;
+    if (!Number.isInteger(giveTerritoryId) || giveTerritoryId < 0) return null;
+    return {
+      k: 'tradeIsland',
+      target: target as FactionId,
+      giveTerritoryId,
+      wantTerritoryId: Number.isInteger(wantTerritoryId) && wantTerritoryId >= 0 ? wantTerritoryId : undefined,
+    };
+  }
+  if (head === 'ss') {
+    const [ts, ps] = arg.split(',');
+    const target = Number(ts);
+    const percent = Number(ps);
+    if (!Number.isInteger(target) || target < 0 || target > 5) return null;
+    if (!Number.isFinite(percent)) return null;
+    return { k: 'shareSupply', target: target as FactionId, percent };
+  }
+  if (head === 'dr') {
+    const [ts, as] = arg.split(',');
+    const target = Number(ts);
+    const accept = as === '1';
+    if (!Number.isInteger(target) || target < 0 || target > 5) return null;
+    return { k: 'dealResponse', target: target as FactionId, accept };
   }
   if (head === 'tp') {
     if (arg === 'l' || arg === 'b') return { k: 'tpLeader' };
@@ -652,6 +710,25 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
   if (cmd.k === 'treaty') {
     const res = applyTreatyCommand(world, ship.faction, cmd.action, cmd.target);
     return res;
+  }
+  if (cmd.k === 'upgradeIsland') {
+    return buyIslandUpgrade(world, ship.faction, cmd.territoryId, cmd.upgrade);
+  }
+  if (cmd.k === 'tradeIsland') {
+    return proposeIslandTrade(
+      world,
+      ship.faction,
+      cmd.target,
+      cmd.giveTerritoryId,
+      cmd.wantTerritoryId,
+      rng,
+    );
+  }
+  if (cmd.k === 'shareSupply') {
+    return proposeSupplyShare(world, ship.faction, cmd.target, cmd.percent);
+  }
+  if (cmd.k === 'dealResponse') {
+    return respondToTreatyDeal(world, ship.faction, cmd.target, cmd.accept, rng);
   }
   const afloat = ship.alive;
 

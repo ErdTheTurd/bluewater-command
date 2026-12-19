@@ -72,6 +72,113 @@ export function drawTheaterOverlay(
     ctx.arc(cen.x, cen.y, r, -Math.PI / 2, -Math.PI / 2 + Math.min(1, c.progress) * TAU);
     ctx.stroke();
   }
+  // Active island supply drop beacons on the strategic chart
+  if (world.supplies.length) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+    for (const s of world.supplies) {
+      if (!s.alive) continue;
+      const r = 8 * px;
+      ctx.strokeStyle = `rgba(248, 190, 56, ${(0.45 + 0.4 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 2 * px;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r * (1.35 + pulse * 0.4), 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = '#f5be38';
+      ctx.strokeStyle = '#181e22';
+      ctx.lineWidth = 1.4 * px;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y - r);
+      ctx.lineTo(s.x + r, s.y);
+      ctx.lineTo(s.x, s.y + r);
+      ctx.lineTo(s.x - r, s.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Island upgrade pips (battery / dock / radar) on strategic chart
+  if (world.islandUpgrades) {
+    for (const tidStr of Object.keys(world.islandUpgrades)) {
+      const tid = Number(tidStr);
+      const up = world.islandUpgrades[tid];
+      const t = world.territories[tid];
+      if (!up || !t) continue;
+      const pips: string[] = [];
+      if (up.battery) pips.push('#ef6b5b');
+      if (up.repairDock) pips.push('#5ee89c');
+      if (up.radar) pips.push('#66d4ff');
+      if (!pips.length) continue;
+      const step = 9 * px;
+      const startX = t.depot.x - ((pips.length - 1) * step) / 2;
+      const py = t.depot.y + 26 * px;
+      for (let i = 0; i < pips.length; i++) {
+        ctx.fillStyle = pips[i]!;
+        ctx.strokeStyle = 'rgba(8,14,18,0.85)';
+        ctx.lineWidth = 1.2 * px;
+        ctx.beginPath();
+        ctx.arc(startX + i * step, py, 3.6 * px, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Rich neutral island pulsing gold star & ring
+  if (world.richIsland) {
+    const t = world.territories[world.richIsland.territoryId];
+    if (t) {
+      const pulse = (time * 0.85) % 1;
+      const cx = t.depot.x;
+      const cy = t.depot.y;
+      ctx.strokeStyle = `rgba(255, 210, 64, ${((1 - pulse) * 0.85).toFixed(2)})`;
+      ctx.lineWidth = 3 * px;
+      ctx.beginPath();
+      ctx.arc(cx, cy, (20 + pulse * 44) * px, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd54a';
+      ctx.lineWidth = 2.4 * px;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 18 * px, 0, TAU);
+      ctx.stroke();
+    }
+  }
+
+  // Moving storm fronts on strategic chart
+  if (world.storms && world.storms.length) {
+    for (const s of world.storms) {
+      ctx.fillStyle = 'rgba(26, 48, 76, 0.34)';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.radius, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(154, 198, 238, 0.62)';
+      ctx.lineWidth = 2.2 * px;
+      ctx.setLineDash([10 * px, 8 * px]);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.radius, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Pirate raiders on strategic chart
+  if (world.pirates && world.pirates.length) {
+    for (const p of world.pirates) {
+      if (!p.alive) continue;
+      const r = 7 * px;
+      ctx.fillStyle = '#e03b43';
+      ctx.strokeStyle = '#111418';
+      ctx.lineWidth = 1.6 * px;
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(p.angle) * r * 1.3, p.y + Math.sin(p.angle) * r * 1.3);
+      ctx.lineTo(p.x + Math.cos(p.angle + 2.3) * r, p.y + Math.sin(p.angle + 2.3) * r);
+      ctx.lineTo(p.x + Math.cos(p.angle - 2.3) * r, p.y + Math.sin(p.angle - 2.3) * r);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
   ctx.restore();
 }
 

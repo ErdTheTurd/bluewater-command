@@ -20,6 +20,7 @@ import { ClientInterpolator } from './clientInterp';
 import { LOBBY_MS, NET, ROOM_CAPACITY, makeRoomCode, normalizeRoomCode } from './config';
 import {
   PROTOCOL_VERSION,
+  eventsExtrasFields,
   modeTreatyFields,
   eventToTuple,
   projectileToTuple,
@@ -181,6 +182,7 @@ export class MatchSession {
   private lastSentOwnership: number[] = [];
   private lastSentControls = '';
   private lastSentModeTreaty = '';
+  private lastSentExtras = '';
   private lastSentPhase = '';
   private lastHumanLabelSig = '';
   private prevPosScratch = new Map<number, [number, number, number, number]>();
@@ -778,6 +780,13 @@ export class MatchSession {
     const mtChanged = mtKey !== this.lastSentModeTreaty;
     if (mtChanged) this.lastSentModeTreaty = mtKey;
 
+    const ex = eventsExtrasFields(this.world, undefined, phaseChanged);
+    // Keep hiddenGoals private per peer by omitting other factions' goals from broadcast deltas.
+    const { hiddenGoals: _allHidden, ...publicEx } = ex;
+    const exKey = JSON.stringify(publicEx);
+    const exChanged = exKey !== this.lastSentExtras;
+    if (exChanged) this.lastSentExtras = exKey;
+
     const events = this.pendingEvents.length ? this.pendingEvents.splice(0) : undefined;
 
     const delta: DeltaMsg = {
@@ -796,6 +805,7 @@ export class MatchSession {
       winner: phaseChanged ? (this.world.winner ?? -1) : undefined,
       events,
       ...(mtChanged ? mt : {}),
+      ...(exChanged ? publicEx : {}),
     };
 
     const important = Boolean(ownershipPatch.length || phaseChanged || sendControls);

@@ -138,6 +138,52 @@ export function drawMinimap(canvas: HTMLCanvasElement, world: WorldState, view?:
     ctx.stroke();
   }
 
+  // Storm fronts on minimap
+  if (world.storms && world.storms.length) {
+    for (const s of world.storms) {
+      ctx.fillStyle = 'rgba(32, 62, 98, 0.42)';
+      ctx.strokeStyle = 'rgba(154, 198, 238, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(s.x * sx, s.y * sy, Math.max(4, s.radius * sx), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Rich neutral island pulsing gold ring on minimap
+  if (world.richIsland) {
+    const rt = world.territories[world.richIsland.territoryId];
+    if (rt) {
+      const pulse = 0.5 + 0.5 * Math.sin(world.time * 5);
+      ctx.strokeStyle = '#ffd54a';
+      ctx.lineWidth = Math.max(1.4, dpr);
+      ctx.beginPath();
+      ctx.arc(rt.depot.x * sx, rt.depot.y * sy, (4.5 + pulse * 2.5) * Math.max(1, dpr * 0.7), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Island supply drops on minimap
+  if (world.supplies.length) {
+    for (const s of world.supplies) {
+      if (!s.alive) continue;
+      ctx.fillStyle = '#f5be38';
+      ctx.fillRect(s.x * sx - 1.8, s.y * sy - 1.8, 3.6, 3.6);
+    }
+  }
+
+  // Pirate raiders on minimap
+  if (world.pirates && world.pirates.length) {
+    for (const p of world.pirates) {
+      if (!p.alive) continue;
+      ctx.fillStyle = '#e03b43';
+      ctx.beginPath();
+      ctx.arc(p.x * sx, p.y * sy, 2.2 * Math.max(1, dpr * 0.75), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   if (view && !world.strategicView) {
     const z = view.cam.zoom;
     const vw = view.w / z;
