@@ -62,7 +62,7 @@ export interface HudApi {
   rects(): Rect[];
   /** Player kills this match (ships + jets + tanks). Set from main. */
   kills: number;
-  /** Clear one-shot radio alerts between matches. */
+  /** Clear one-shot alerts between matches. */
   resetAlerts(): void;
   onJump: (() => void) | null;
   /** Jump to a random owned jet (J). */
@@ -109,14 +109,6 @@ const RESUPPLY_LABEL: Record<UnitState['resupply'], string> = {
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => root.querySelector(sel) as T;
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function setBar(el: HTMLElement, frac: number, low: number): void {
   const f = Math.max(0, Math.min(1, frac));
   el.style.setProperty('--p', f.toFixed(3));
@@ -145,10 +137,6 @@ export function mountHud(parent: HTMLElement): HudApi {
       </div>
     </section>
     <div id="toast" class="hidden"></div>
-    <section class="panel" id="team-comms" aria-label="Team radio" aria-live="polite">
-      <div class="p-head">Team radio</div>
-      <div id="comms-rows"></div>
-    </section>
     <section class="panel" id="theater" aria-label="Score">
       <div class="p-head">Score<span class="r" id="t-clock">00:00</span></div>
       <div class="t-win">
@@ -159,7 +147,7 @@ export function mountHud(parent: HTMLElement): HudApi {
       <div id="t-rows"></div>
     </section>
     <section class="panel" id="mini" aria-label="Map">
-      <div class="p-head">Map<span class="r" id="m-pos">---</span></div>
+      <div class="p-head"><span id="m-title">Map</span><span class="r" id="m-pos">---</span></div>
       <canvas id="minimap"></canvas>
       <div class="m-keys">
         <button type="button" id="m-jump"><kbd>Tab</kbd>Next</button>
@@ -259,8 +247,7 @@ export function mountHud(parent: HTMLElement): HudApi {
     kBonus: $(root, '#k-bonus'),
     hCash: $(root, '#h-cash'),
     toast: $(root, '#toast'),
-    teamComms: $(root, '#team-comms'),
-    commsRows: $(root, '#comms-rows'),
+    mTitle: $(root, '#m-title'),
     clock: $(root, '#t-clock'),
     need: $(root, '#t-need'),
     winLabel: $(root, '#t-win-label'),
@@ -451,20 +438,9 @@ export function mountHud(parent: HTMLElement): HudApi {
         el.toast.classList.add('hidden');
       }
 
-      // Team radio: only the local faction's lines, newest last.
-      if (frameN % 4 === 0) {
-        const lines = world.comms.filter((c) => c.faction === world.playerFaction).slice(-5);
-        el.teamComms.classList.toggle('empty', lines.length === 0);
-        if (lines.length) {
-          el.commsRows.innerHTML = lines
-            .map(
-              (c) =>
-                `<div class="comms-line"><span class="comms-who">${escapeHtml(c.name)}</span><span class="comms-text">${escapeHtml(c.text)}</span></div>`,
-            )
-            .join('');
-        } else {
-          el.commsRows.innerHTML = '';
-        }
+      if (frameN % 15 === 0) {
+        const mapLabel = world.config.mapName || 'Map';
+        if (el.mTitle.textContent !== mapLabel) el.mTitle.textContent = mapLabel;
       }
 
       if (frameN % 6 === 1 || rowCount === 0) {

@@ -454,7 +454,7 @@ export function disembarkTank(world: WorldState, tank: UnitState, rng: Rng): boo
   let spotX = ship.x;
   let spotY = ship.y;
   let found = false;
-  let bestD = 90;
+  let bestD = 120;
   for (const t of world.territories) {
     if (!isLandKind(t.kind)) continue;
     const shore = nearestShore(t.poly, ship.x, ship.y);
@@ -472,9 +472,14 @@ export function disembarkTank(world: WorldState, tank: UnitState, rng: Rng): boo
       (t) => t.kind === 'port' && dist(ship.x, ship.y, t.dock.x, t.dock.y) < 200,
     );
     if (port) {
-      spotX = port.quay.x + (rng.next() - 0.5) * 16;
-      spotY = port.quay.y + (rng.next() - 0.5) * 16;
+      spotX = port.quay.x - Math.cos(port.dockAngle) * 20;
+      spotY = port.quay.y - Math.sin(port.dockAngle) * 20;
       found = landAt(world.territories, spotX, spotY) !== null;
+      if (!found) {
+        spotX = port.depot.x;
+        spotY = port.depot.y;
+        found = landAt(world.territories, spotX, spotY) !== null;
+      }
     }
   }
   if (!found || landAt(world.territories, spotX, spotY) === null) {

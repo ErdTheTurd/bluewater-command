@@ -1,7 +1,6 @@
-import { unitDisplayName } from '../labels';
 /**
- * Autodrive brain: sticky control transfer, land conquest, and team radio.
- * Deterministic — no Math.random; uses world.time / unit ids for pacing.
+ * Autodrive brain: sticky control transfer, land conquest, and resupply.
+ * Deterministic - no Math.random; uses world.time / unit ids for pacing.
  */
 import {
   applyCapture,
@@ -26,13 +25,9 @@ import { SHIP_FUEL_MAX } from '../constants';
 import { isLandKind, nearestShore, pointInTerritory } from '../map';
 import { dist, polyCentroid } from '../math';
 import type { Rng } from '../rng';
-import type { FactionId, TeamComm, UnitState, WorldState } from '../types';
+import type { FactionId, UnitState, WorldState } from '../types';
 import { friendlyUnits } from '../units';
 import { wrapBearing, wrapDist } from '../wrap';
-
-const COMMS_CAP = 10;
-const COMMS_TTL = 14;
-const COMMS_COOLDOWN = 4.5;
 
 export type AutodriveHelm = {
   throttle: number;
@@ -66,72 +61,6 @@ export function clearAutodriveIfNoUnits(world: WorldState, faction: FactionId): 
   const alive = friendlyUnits(world, faction);
   if (alive.length > 0) return;
   fac.autoDrive = false;
-}
-
-export function pushTeamComm(
-  world: WorldState,
-  u: UnitState,
-  text: string,
-): void {
-  const label = unitDisplayName(world, u);
-  const entry: TeamComm = {
-    id: world.nextId++,
-    faction: u.faction,
-    unitId: u.id,
-    name: label,
-    text,
-    time: world.time,
-  };
-  world.comms.push(entry);
-  if (world.comms.length > COMMS_CAP) {
-    world.comms.splice(0, world.comms.length - COMMS_CAP);
-  }
-  // Local player toast mirrors the latest friendly radio line.
-  if (u.faction === world.playerFaction) {
-    world.message = `${label}: ${text}`;
-    world.messageT = Math.min(3.2, Math.max(world.messageT, 2.4));
-  }
-}
-
-export function pruneTeamComms(world: WorldState): void {
-  const cutoff = world.time - COMMS_TTL;
-  if (!world.comms.length) return;
-  world.comms = world.comms.filter((c) => c.time >= cutoff);
-}
-
-function recentComm(world: WorldState, u: UnitState): TeamComm | null {
-  for (let i = world.comms.length - 1; i >= 0; i--) {
-    const c = world.comms[i]!;
-    if (c.faction !== u.faction) continue;
-    if (c.unitId === u.id) continue;
-    if (world.time - c.time > COMMS_TTL) continue;
-    return c;
-  }
-  return null;
-}
-
-function canSpeak(
-  u: UnitState,
-  world: WorldState,
-  topic?: string,
-  ignoreUnitId?: number,
-): boolean {
-  if (world.time < u.commReadyAt) return false;
-  if (!topic) return true;
-  // Suppress duplicate answers about the same subject, but ignore the
-  // inbound request (and our own lines, already gated by commReadyAt).
-  for (let i = world.comms.length - 1; i >= 0; i--) {
-    const c = world.comms[i]!;
-    if (c.faction !== u.faction) continue;
-    if (world.time - c.time > COMMS_COOLDOWN) break;
-    if (c.unitId === u.id || c.unitId === ignoreUnitId) continue;
-    if (c.text.includes(topic)) return false;
-  }
-  return true;
-}
-
-function spoke(u: UnitState, world: WorldState): void {
-  u.commReadyAt = world.time + COMMS_COOLDOWN;
 }
 
 /** Enemy / neutral soldiers tied to a land territory. */
@@ -183,8 +112,8 @@ function earlyNeutralBias(
   owner: number,
   d: number,
 ): number {
-  if (earlyJet(world, u) && owner === NEUTRAL_OWNER) return d * 0.35;
-  if (earlyJet(world, u)) return d + 900;
+  if (earlyJet(world, u) && owner === NEUTRAL_OWNER) return d * 0.35 - 4000;
+  if (earlyJet(world, u)) return d + 2000;
   return d;
 }
 
@@ -201,7 +130,7 @@ function findConquestTarget(
     const owner = world.ownership[t.id]!;
     const c = polyCentroid(t.poly);
     const d = wrapDist(u.x, u.y, c.x, c.y);
-    if (d > (earlyJet(world, u) ? 6000 : 2200)) continue;
+    if (d > (earlyJet(world, u) ? 9500 : 2200)) continue;
 
     if (owner === u.faction) {
       // Defend: hostile soldiers somehow still on our ground, or foes nearby.
@@ -276,82 +205,6 @@ function steerTo(
   };
 }
 
-type TeamOrder = {
-  x: number;
-  y: number;
-  text: string;
-  kind: 'help' | 'capture' | 'attack' | 'clear';
-  placeName?: string;
-};
-
-/** Loose match of recent team radio into a place or speaker to move toward. */
-function readTeamOrder(world: WorldState, u: UnitState): TeamOrder | null {
-  const c = recentComm(world, u);
-  if (!c) return null;
-  const lower = c.text.toLowerCase();
-
-  let named: { name: string; x: number; y: number } | null = null;
-  for (const t of world.territories) {
-    if (!isLandKind(t.kind)) continue;
-    if (lower.includes(t.name.toLowerCase())) {
-      const p = polyCentroid(t.poly);
-      named = { name: t.name, x: p.x, y: p.y };
-      break;
-    }
-  }
-
-  const wantsHelp =
-    /need help|help me|help us|backup|could use support|under pressure|assist|join (me|us|the attack)/.test(
-      lower,
-    );
-  const wantsCapture =
-    /please capture|capture |claim |take |go claim|go capture|island is clear/.test(lower);
-  const wantsAttack =
-    /attack |hit |push (to|on|toward|towards) |assault |clear (the |those )?soldiers|wipe (out )?/.test(
-      lower,
-    );
-
-  if (named && (wantsCapture || wantsAttack || wantsHelp)) {
-    const kind: TeamOrder['kind'] = wantsCapture
-      ? 'capture'
-      : wantsAttack
-        ? 'attack'
-        : wantsHelp
-          ? 'help'
-          : 'clear';
-    return {
-      x: named.x,
-      y: named.y,
-      text: c.text,
-      kind,
-      placeName: named.name,
-    };
-  }
-
-  if (wantsHelp || wantsCapture || wantsAttack || lower.includes('island is clear')) {
-    const speaker = world.units.find((x) => x.id === c.unitId && x.alive);
-    if (speaker) {
-      return {
-        x: speaker.x,
-        y: speaker.y,
-        text: c.text,
-        kind: wantsCapture ? 'capture' : wantsAttack ? 'attack' : 'help',
-        placeName: named?.name,
-      };
-    }
-    if (named) {
-      return {
-        x: named.x,
-        y: named.y,
-        text: c.text,
-        kind: wantsCapture ? 'capture' : wantsAttack ? 'attack' : 'help',
-        placeName: named.name,
-      };
-    }
-  }
-  return null;
-}
-
 /**
  * Autodrive helm. Runs whenever the unit flag is on. God mode is optional
  * and never granted by autodrive itself.
@@ -380,106 +233,23 @@ export function autodriveCommand(
     }
   }
 
-  const order = readTeamOrder(world, u);
   const conquest = findConquestTarget(world, u);
 
-  // Answer teammates (human or auto) asking for help, a claim, or an attack.
-  // Early on, a jet with neutral land to go after stays on that instead of following radio calls.
-  const earlyNeutralFocus =
-    earlyJet(world, u) &&
-    !!conquest &&
-    conquest.mode !== 'defend' &&
-    world.ownership[conquest.tid] === NEUTRAL_OWNER;
-  if (
-    order &&
-    !earlyNeutralFocus &&
-    (!conquest || conquest.mode === 'expand' || order.kind !== 'help')
-  ) {
-    const dHelp = wrapDist(u.x, u.y, order.x, order.y);
-    const speakerId = recentComm(world, u)?.unitId;
-    if (
-      canSpeak(u, world, order.placeName ?? 'on my way', speakerId)
-    ) {
-      if (order.kind === 'help') {
-        pushTeamComm(
-          world,
-          u,
-          order.placeName
-            ? `I heard you. I am heading to ${order.placeName} to help.`
-            : `I am on my way to support you. Hang on a moment.`,
-        );
-      } else if (order.kind === 'capture') {
-        pushTeamComm(
-          world,
-          u,
-          order.placeName
-            ? `Understood. I will move on ${order.placeName} and claim it if I can.`
-            : `Understood. I will move in and claim it if I can.`,
-        );
-      } else {
-        pushTeamComm(
-          world,
-          u,
-          order.placeName
-            ? `Copy that. I am pushing toward ${order.placeName} now.`
-            : `Copy that. I am moving to join the attack.`,
-        );
-      }
-      spoke(u, world);
-    }
-    if (dHelp > 140) return steerTo(u, order.x, order.y, 420);
-  }
-
   if (conquest) {
-    const t = world.territories[conquest.tid]!;
     if (conquest.mode === 'clear' || conquest.mode === 'defend') {
       const foe = nearestHostileSoldier(world, u, conquest.tid);
       if (foe) {
-        if (canSpeak(u, world, t.name) && conquest.mode === 'clear') {
-          pushTeamComm(
-            world,
-            u,
-            `I am clearing soldiers on ${t.name}. Call if you can join the attack.`,
-          );
-          spoke(u, world);
-        } else if (canSpeak(u, world, t.name) && conquest.mode === 'defend') {
-          pushTeamComm(
-            world,
-            u,
-            `${t.name} is under pressure. I could use support here.`,
-          );
-          spoke(u, world);
-        }
         return steerTo(u, foe.x, foe.y, 380);
       }
     }
 
     if (conquest.mode === 'claim') {
-      if (canSpeak(u, world, t.name)) {
-        pushTeamComm(
-          world,
-          u,
-          `${t.name} is clear of defenders. Please capture it if you are closer, or I will take it.`,
-        );
-        spoke(u, world);
-      }
       const spot = approachPoint(world, u, conquest.tid);
       return steerTo(u, spot.x, spot.y, 200);
     }
 
     if (conquest.mode === 'expand') {
       const spot = approachPoint(world, u, conquest.tid);
-      if (
-        canSpeak(u, world, t.name) &&
-        wrapDist(u.x, u.y, spot.x, spot.y) > 500
-      ) {
-        pushTeamComm(
-          world,
-          u,
-          `I am pushing toward ${t.name} to expand our hold.`,
-        );
-        spoke(u, world);
-      }
       // Shoot defenders if any appear while closing in.
       const foe = nearestHostileSoldier(world, u, conquest.tid);
       if (foe) return steerTo(u, foe.x, foe.y, 380);
@@ -654,10 +424,6 @@ export function stepAutodriveIcbm(world: WorldState): void {
     if (!(u.godMode || fac.icbmGod)) {
       fac.icbmAutoUsed = (fac.icbmAutoUsed || 0) + 1;
     }
-    if (canSpeak(u, world)) {
-      pushTeamComm(world, u, `I called in an ICBM strike to soften things up ahead of us.`);
-      spoke(u, world);
-    }
   }
 }
 
@@ -683,14 +449,6 @@ export function stepAutodriveCapture(world: WorldState, rng: Rng): void {
           wrapDist(u.x, u.y, t.depot.x, t.depot.y) <= CAPTURE_RANGE * 1.35);
       if (!near) continue;
       if (applyCapture(world, rng, t.id, u.faction)) {
-        if (canSpeak(u, world, t.name)) {
-          pushTeamComm(
-            world,
-            u,
-            `I claimed ${t.name}. A fresh garrison is moving in.`,
-          );
-          spoke(u, world);
-        }
         break;
       }
     }

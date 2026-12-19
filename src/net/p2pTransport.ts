@@ -5,7 +5,7 @@
  */
 
 import { ICE_SERVERS, NET, ROOM_CAPACITY, normalizeRoomCode } from './config';
-import { CHANNEL, type NetMessage, type PeerRole } from './protocol';
+import { CHANNEL, encodeMessage, type NetMessage, type PeerRole } from './protocol';
 import {
   RoomChannel,
   randomPeerId,
@@ -191,7 +191,7 @@ export class P2PTransport implements NetTransport {
         role: 'client',
       };
       try {
-        const payload = env.payload ? (JSON.parse(env.payload) as { role?: PeerRole }) : null;
+        const payload = typeof env.payload === 'string' ? (JSON.parse(env.payload) as { role?: PeerRole }) : null;
         if (payload?.role) peer.role = payload.role;
       } catch {
         /* ignore */
@@ -214,7 +214,7 @@ export class P2PTransport implements NetTransport {
       return;
     }
     if (env.kind === 'pong' && env.payload) {
-      const sent = Number(env.payload);
+      const sent = typeof env.payload === 'string' ? Number(env.payload) : NaN;
       if (Number.isFinite(sent) && sent === this.pingSentAt) {
         this.lastRtt = Math.max(0, Date.now() - sent);
       }
@@ -293,10 +293,18 @@ export class P2PTransport implements NetTransport {
       void this.room?.relay(msg);
       return;
     }
+    // Encode once for all direct WebRTC peers instead of running JSON.stringify per peer.
+    let preEncoded: string | undefined;
     for (const id of this.peers.keys()) {
       const link = this.links.get(id);
-      if (link) link.send(msg, reliable);
-      else void this.room?.relay(msg, id);
+      if (link) {
+        if (preEncoded === undefined && link.connectionPath === 'direct') {
+          preEncoded = encodeMessage(msg);
+        }
+        link.send(msg, reliable, preEncoded);
+      } else {
+        void this.room?.relay(msg, id);
+      }
     }
   }
 

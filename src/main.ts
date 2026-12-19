@@ -5,11 +5,11 @@ import type { SessionStatus } from './net/session';
 import { addShake, createCamera, strategicRot, strategicZoom, tacticalZoom, updateCamera } from './render/camera';
 import { createQuality, noteFps, setQualityLevel } from './render/quality';
 import { renderWorld, resizeRenderer, type RenderContext } from './render/renderer';
-import { bakeNewIsland, buildTerrain, getTerrain, rebakeIsland } from './render/terrain';
+import { bakeNewIsland, buildTerrain, clearTerrain, getTerrain, rebakeIsland } from './render/terrain';
 import { clearTheaterChart } from './render/theaterChart';
 import { clearTrails } from './render/trails';
 import { clearSpriteCache } from './render/unitArt';
-import { isLandKind } from './sim/map';
+import { DEFAULT_MAP_ID, isLandKind } from './sim/map';
 import { wrapDist } from './sim/wrap';
 import {
   assignGroup,
@@ -322,19 +322,6 @@ function main(): void {
     queueWorldCmd(u.id, { k: 'weather', kind: w });
     return { ok: true, message: 'Weather updated.' };
   };
-  cmdBar.onRadio = (text) => {
-    const u = world && getControlled(world);
-    if (!world || world.phase !== 'playing' || !u) {
-      return { ok: false, message: 'Start a match before using team radio.' };
-    }
-    const cmd = { k: 'teamRadio' as const, text };
-    if (online && lastNetStatus?.phase === 'playing') {
-      const r = online.requestWorldCmd(u.id, cmd);
-      return { ok: r.ok, message: r.message || 'Sent on team radio.' };
-    }
-    queueWorldCmd(u.id, cmd);
-    return { ok: true, message: 'Sent on team radio.' };
-  };
   cmdBar.onCommand = (cmd, args) => {
     const u = world && getControlled(world);
     const flags = {
@@ -550,8 +537,26 @@ function main(): void {
     applyPlaceAt(input.pointerWorld.x, input.pointerWorld.y);
   });
 
+  let bakedMapId = DEFAULT_MAP_ID;
+  let terrainBuildPromise: Promise<void> | null = null;
+
+  async function ensureMapTerrain(w: WorldState): Promise<void> {
+    const nextId = w.config.mapId ?? DEFAULT_MAP_ID;
+    if (getTerrain() && bakedMapId === nextId) return;
+    if (terrainBuildPromise) await terrainBuildPromise;
+    if (getTerrain() && bakedMapId === nextId) return;
+    bakedMapId = nextId;
+    clearTerrain();
+    clearTheaterChart();
+    clearMinimapLandCache();
+    terrainBuildPromise = buildTerrain(w.territories).then(() => {
+      terrainBuildPromise = null;
+    });
+    await terrainBuildPromise;
+  }
+
   function newDemo(): void {
-    demo = createWorld((Math.random() * 0xffffffff) >>> 0, 'war');
+    demo = createWorld((Math.random() * 0xffffffff) >>> 0, 'war', 2, 'standard', bakedMapId);
     clearTrails();
     demoFocus = 0;
     demoPickT = 0;
@@ -562,7 +567,7 @@ function main(): void {
     }
   }
 
-  void buildTerrain(createWorld(1, 'fleet').territories, (f) => menu.setProgress(f)).then(() => {
+  void buildTerrain(createWorld(1, 'fleet', 2, 'standard', DEFAULT_MAP_ID).territories, (f) => menu.setProgress(f)).then(() => {
     menu.setProgress(1);
     newDemo();
   });
@@ -691,7 +696,12 @@ function main(): void {
     w.factionHumans = { [w.playerFaction]: [name] };
   }
 
-  function startGame(difficulty: DifficultyId, seedOverride?: number, mode: GameModeId = 'standard'): void {
+  function startGame(
+    difficulty: DifficultyId,
+    seedOverride?: number,
+    mode: GameModeId = 'standard',
+    mapIdOverride?: string,
+  ): void {
     if (!getTerrain()) return;
     sfx.resume();
     clearTrails();
@@ -699,8 +709,16 @@ function main(): void {
     hud.setNet(null);
     const seed =
       seedOverride !== undefined ? seedOverride >>> 0 : (Math.random() * 0xffffffff) >>> 0;
-    const w = createWorld(seed, difficulty, 2, mode);
+    const w = createWorld(seed, difficulty, 2, mode, mapIdOverride);
     syncSoloLabels(w);
+    if (w.config.mapId && w.config.mapId !== bakedMapId) {
+      menu.setBusy(true, `Charting ${w.config.mapName ?? 'theater'}...`);
+      void ensureMapTerrain(w).then(() => {
+        menu.setBusy(false);
+        enterMatch(w);
+      });
+      return;
+    }
     enterMatch(w);
   }
 
@@ -716,6 +734,15 @@ function main(): void {
       onStart: (w) => {
         sfx.resume();
         clearTrails();
+        if (w.config.mapId && w.config.mapId !== bakedMapId) {
+          menu.setBusy(true, `Charting ${w.config.mapName ?? 'theater'}...`);
+          void ensureMapTerrain(w).then(() => {
+            enterMatch(w);
+            menu.setBusy(false);
+            menu.setError(null);
+          });
+          return;
+        }
         enterMatch(w);
         menu.setBusy(false);
         menu.setError(null);
@@ -894,7 +921,7 @@ function main(): void {
 
   window.__BWC = {
     world: () => (running ? world : demo),
-    start: (d = 'fleet', seed) => startGame(d, seed),
+    start: (d: DifficultyId = 'fleet', seed?: number, mode: GameModeId = 'standard', mapId?: string) => startGame(d, seed, mode, mapId),
     setQuality: (q) => {
       setQualityLevel(quality, q);
       clearSpriteCache();

@@ -379,7 +379,7 @@ run('ammo is consumed per shot and an empty magazine cannot fire', () => {
 });
 
 run('landing ships unload armor onto hostile shore', () => {
-  const w = createWorld(11, 'fleet');
+  const w = createWorld(11, 'fleet', 2, 'standard', 'bluewater-archipelago');
   const enemyLand = w.territories.find(
     (t) => t.kind === 'land' && w.ownership[t.id] !== 0 && w.ownership[t.id] !== NEUTRAL_OWNER,
   )!;
@@ -406,7 +406,7 @@ run('ships never enter land at speed, after jumps, or when spawned inland', () =
   for (const name of islands) {
     for (const kind of kinds) {
       for (const lock of [0, 0.4]) {
-        const w = createWorld(42, 'patrol');
+        const w = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
         const isl = w.territories.find((t) => t.name === name)!;
         const cx = (isl.bbox.x0 + isl.bbox.x1) / 2;
         const cy = (isl.bbox.y0 + isl.bbox.y1) / 2;
@@ -446,7 +446,7 @@ run('ships never enter land at speed, after jumps, or when spawned inland', () =
   }
 
   // Deep inland spawn must eject into water, not stick with a dead bounce.
-  const w = createWorld(7, 'fleet');
+  const w = createWorld(7, 'fleet', 2, 'standard', 'bluewater-archipelago');
   const grey = w.territories.find((t) => t.name === 'Grey Spine')!;
   const stuck = createUnit(
     w,
@@ -467,7 +467,7 @@ run('ships never enter land at speed, after jumps, or when spawned inland', () =
 });
 
 run('ships can still reach the pier edge at ports', () => {
-  const w = createWorld(42, 'patrol');
+  const w = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
   const port = w.territories.find((t) => t.name === 'Port Halloran')!;
   const ship = createUnit(w, new Rng(2), 0, 'destroyer', port.dock.x, port.dock.y, port.dockAngle + Math.PI);
   w.units.push(ship);
@@ -487,7 +487,7 @@ run('ships can still reach the pier edge at ports', () => {
 });
 
 run('tanks stay on land; jets ignore terrain', () => {
-  const w = createWorld(42, 'patrol');
+  const w = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
   const hills = w.territories.find((t) => t.name === 'Halloran Reach')!;
   const tank = createUnit(w, new Rng(3), 0, 'tank', hills.depot.x, hills.depot.y, Math.PI / 2);
   w.units.push(tank);
@@ -515,7 +515,7 @@ run('tanks stay on land; jets ignore terrain', () => {
 });
 
 run('tank entering water sinks and counts as a loss', () => {
-  const w = createWorld(42, 'patrol');
+  const w = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
   const hills = w.territories.find((t) => t.name === 'Halloran Reach')!;
   w.ownership[hills.id] = 0;
   // Soft-cap room for the rebuild that should follow the drowning.
@@ -577,9 +577,9 @@ run('tanks never spawn or rebuild in water', () => {
 });
 
 run('tank sink stays deterministic across the map seam', () => {
-  const hills = createWorld(42, 'patrol').territories.find((t) => t.name === 'Halloran Reach')!;
-  const a = createWorld(42, 'patrol');
-  const b = createWorld(42, 'patrol');
+  const hills = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago').territories.find((t) => t.name === 'Halloran Reach')!;
+  const a = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
+  const b = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
   for (const world of [a, b]) {
     for (const u of world.units) u.alive = false;
     world.units = world.units.filter((u) => u.alive);
@@ -657,7 +657,7 @@ run('LocalTransport connects without peers', async () => {
 });
 
 run('tanks reach cruise speed on land', () => {
-  const w = createWorld(42, 'patrol');
+  const w = createWorld(42, 'patrol', 2, 'standard', 'bluewater-archipelago');
   const hills = w.territories.find((t) => t.name === 'Halloran Reach')!;
   const tank = createUnit(w, new Rng(3), 0, 'tank', hills.depot.x, hills.depot.y, 0);
   w.units.push(tank);

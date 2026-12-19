@@ -11,7 +11,7 @@ import {
   SUPABASE_URL,
   normalizeRoomCode,
 } from './config';
-import { decodeMessage, encodeMessage, type NetMessage } from './protocol';
+import { decodeMessage, type NetMessage } from './protocol';
 
 export type SignalKind = 'hello' | 'offer' | 'answer' | 'ice' | 'relay' | 'leave' | 'ping' | 'pong';
 
@@ -22,8 +22,8 @@ export interface SignalEnvelope {
   to?: string; // omitted = broadcast to room
   room: string;
   name?: string;
-  /** SDP / ICE / NetMessage JSON payload. */
-  payload?: string;
+  /** SDP / ICE string or direct NetMessage object on relay path (avoids double JSON encoding). */
+  payload?: string | NetMessage;
   t?: number;
 }
 
@@ -148,14 +148,15 @@ export class RoomChannel {
     await this.channel.send({ type: 'broadcast', event: 'sig', payload: envelope });
   }
 
-  /** Relay a game NetMessage through Realtime (fallback path). */
+  /** Relay a game NetMessage through Realtime (fallback path) without double JSON encoding. */
   async relay(net: NetMessage, to?: string): Promise<void> {
-    await this.send({ kind: 'relay', to, payload: encodeMessage(net) });
+    await this.send({ kind: 'relay', to, payload: net });
   }
 
   decodeRelay(env: SignalEnvelope): NetMessage | null {
     if (env.kind !== 'relay' || !env.payload) return null;
-    return decodeMessage(env.payload);
+    if (typeof env.payload === 'string') return decodeMessage(env.payload);
+    return typeof env.payload.kind === 'string' ? env.payload : null;
   }
 
   async disconnect(): Promise<void> {
