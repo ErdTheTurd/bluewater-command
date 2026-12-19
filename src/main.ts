@@ -39,7 +39,7 @@ import {
 import { parseGunsCount, parseMultiplierText, parseWeather } from './sim/powers/parse';
 import { DT, createWorld, getControlled, queueWorldCmd, stepWorld } from './sim/sim';
 import { UNIT_STATS } from './sim/constants';
-import type { DifficultyId, GameModeId, UnitCommand, WorldState } from './sim/types';
+import type { DifficultyId, GameModeId, UnitCommand, WorldCmd, WorldState } from './sim/types';
 import { ownedJets, pickRandomOwnedJet } from './sim/units';
 import { CommandBar } from './ui/commandBar';
 import { mountHelpPanel } from './ui/helpPanel';
@@ -213,7 +213,12 @@ function main(): void {
     queueWorldCmd(u.id, { k: 'tpLeader' });
   };
 
-  icbmChart.onLaunch = (targetId) => {
+  const sendWorld = (unitId: number, cmd: WorldCmd): void => {
+    if (online && lastNetStatus?.phase === 'playing') online.requestWorldCmd(unitId, cmd);
+    else queueWorldCmd(unitId, cmd);
+  };
+
+  icbmChart.onLaunch = (target) => {
     const u = world && getControlled(world);
     if (!u || !world) return;
     if (!u.godMode) {
@@ -223,7 +228,57 @@ function main(): void {
         return;
       }
     }
-    queueWorldCmd(u.id, { k: 'icbm', targetId });
+    sendWorld(u.id, { k: 'icbm', targetId: target.id, island: target.island });
+  };
+
+  /**
+   * Keep the sim told about this player's stored ICBM launches and god mode, so
+   * autodrive jets on the host spend the same launches /icbm would. When an
+   * autodrive jet fires one, pay for it here and acknowledge it.
+   */
+  let lastStockKey = '';
+  /** Autodrive launches already paid for locally whose ack the host has not confirmed yet. */
+  let autoPaidPending = 0;
+  let stockWorld: WorldState | null = null;
+  const syncAutodriveIcbm = (): void => {
+    if (!world || world.phase !== 'playing') {
+      lastStockKey = '';
+      return;
+    }
+    if (stockWorld !== world) {
+      // A new match starts with fresh faction state, so report the stock again.
+      stockWorld = world;
+      lastStockKey = '';
+      autoPaidPending = 0;
+    }
+    const u = getControlled(world);
+    if (!u) return;
+    const fac = world.factions[u.faction];
+    if (!fac) return;
+    const net = !!(online && lastNetStatus?.phase === 'playing');
+    const owed = fac.icbmAutoUsed || 0;
+    if (owed < autoPaidPending) autoPaidPending = owed;
+    const unpaid = owed - autoPaidPending;
+    if (unpaid > 0) {
+      for (let i = 0; i < unpaid; i++) consumeIcbmUse();
+      autoPaidPending = owed;
+      if (net && !onlineHost) {
+        for (let i = 0; i < unpaid; i++) online!.requestWorldCmd(u.id, { k: 'icbmAutoAck' });
+      } else {
+        fac.icbmAutoUsed = 0;
+      }
+      lastStockKey = '';
+    }
+    const uses = loadCoins().icbmUses;
+    const god = !!u.godMode;
+    const key = `${world.tick > 0 ? 1 : 0}:${u.faction}:${uses}:${god ? 1 : 0}`;
+    if (key === lastStockKey) return;
+    lastStockKey = key;
+    if (net && !onlineHost) online!.requestWorldCmd(u.id, { k: 'icbmStock', n: uses, god });
+    else {
+      fac.icbmStock = uses;
+      fac.icbmGod = god;
+    }
   };
 
   cmdBar.onOpenChange = (open) => {
@@ -335,6 +390,23 @@ function main(): void {
       }
       queueWorldCmd(u.id, action.cmd);
       return action.res;
+    }
+    if (action.kind === 'icbmDirect') {
+      if (!world || !u) return { ok: false, message: 'Start a match first.' };
+      if (!u.godMode && loadCoins().icbmUses < 1) {
+        return { ok: false, message: 'Buy ICBM packs in the shop first.' };
+      }
+      let island = action.island;
+      if (!island) {
+        const unit = world.units.find((x) => x.id === action.targetId && x.alive);
+        const t = world.territories[action.targetId];
+        if (!unit && t) island = true;
+      }
+      if (!u.godMode && !consumeIcbmUse()) {
+        return { ok: false, message: "You're out of ICBM launches." };
+      }
+      sendWorld(u.id, { k: 'icbm', targetId: action.targetId, island });
+      return { ok: true, message: 'ICBM launch ordered.' };
     }
     return action.res;
   };
@@ -1088,6 +1160,7 @@ function main(): void {
             syncSoloLabels(world);
           }
           pruneControlGroups(groups, world);
+          syncAutodriveIcbm();
           handleEvents(world);
           acc -= DT;
           steps++;

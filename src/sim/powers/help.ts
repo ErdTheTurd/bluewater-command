@@ -110,7 +110,7 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
   {
     label: '/icbm',
     fill: '/icbm',
-    desc: 'Open the chart, lock a target, and launch one missile. Unlimited in god mode. Otherwise buy 5 for 1M coins.',
+    desc: 'Opens the strike chart, where you can lock onto an enemy unit or an enemy or neutral island and launch one missile. A strike on an island hits the garrison and any enemy units on or near it, and your own units are never hurt. You can also type /icbm <id> for a unit or /icbm island <id> for an island. Launches are unlimited in god mode, and otherwise you can buy 5 for 1M coins. Jets on autodrive use the same launches to call down strikes on their own, with a pause between launches.',
   },
   {
     label: '/mines [1-8|clear]',

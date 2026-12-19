@@ -27,6 +27,7 @@ import {
   autodriveCommand as runAutodrive,
   pruneTeamComms,
   stepAutodriveCapture,
+  stepAutodriveIcbm,
 } from './autodrive';
 
 export function stepPowers(world: WorldState, rng: Rng): void {
@@ -106,6 +107,7 @@ export function stepPowers(world: WorldState, rng: Rng): void {
   stepBossAuto(world, rng);
   stepUpgrades(world, rng);
   stepAutodriveCapture(world, rng);
+  stepAutodriveIcbm(world);
   pruneTeamComms(world);
 }
 
