@@ -24,6 +24,13 @@ import { drawContestedFlash, ensureTheaterChart } from './theaterChart';
 import { getTerrain } from './terrain';
 import { drawContrails, drawTankTrails, drawWakes, updateTrails } from './trails';
 import { drawUnitCosmetics } from './cosmeticArt';
+import {
+  drawIslandUpgrades,
+  drawPirateRaider,
+  drawRichIslandBeacon,
+  drawStormFront,
+  drawSupplyDrop,
+} from './eventsArt';
 import { getSprite, setSpriteResolution, shadeUnit, type Sprite } from './unitArt';
 
 export interface RenderContext {
@@ -142,6 +149,11 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
         } else {
           drawFacility(ctx, a.t, ownerColor, time, zoom);
         }
+        const up = world.islandUpgrades?.[a.t.id];
+        if (up) drawIslandUpgrades(ctx, a.t, up, ownerColor, time, zoom);
+        if (world.richIsland && world.richIsland.territoryId === a.t.id) {
+          drawRichIslandBeacon(ctx, a.t, time);
+        }
         ctx.restore();
       }
     }
@@ -160,6 +172,17 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
 
   if (!icons) {
     drawWakes(ctx, time, view);
+    if (world.pirates && world.pirates.length) {
+      for (const p of world.pirates) {
+        if (!p.alive) continue;
+        for (const { ox, oy } of wrapDrawOffsets(p.x, p.y, 40, 40, view)) {
+          ctx.save();
+          ctx.translate(ox, oy);
+          drawPirateRaider(ctx, p, time);
+          ctx.restore();
+        }
+      }
+    }
     drawGroundUnits(rc, world, view, 'sea', fancy);
     drawDeckCargo(rc, world, view, fancy);
     drawTankTrails(ctx, time, view);
@@ -195,6 +218,17 @@ export function renderWorld(rc: RenderContext, world: WorldState, opts: RenderOp
       ctx.restore();
     }
   }
+  if (!useChart && world.storms && world.storms.length) {
+    for (const s of world.storms) {
+      for (const { ox, oy } of wrapDrawOffsets(s.x, s.y, s.radius + 40, s.radius + 40, view)) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        drawStormFront(ctx, s, time);
+        ctx.restore();
+      }
+    }
+  }
+
   if (!icons && quality.effects) {
     for (const u of world.units) {
       if (!u.alive || u.kind === 'soldier') continue;
@@ -240,14 +274,11 @@ function drawPowerOverlays(
 ): void {
   for (const s of world.supplies) {
     if (!s.alive) continue;
-    for (const { ox, oy } of wrapDrawOffsets(s.x, s.y, 12, 12, view)) {
-      ctx.fillStyle = s.kind === 'coins' ? '#f5a524' : s.kind === 'repair' ? '#3aa57f' : '#8ec1d8';
-      ctx.beginPath();
-      ctx.rect(s.x + ox - 5, s.y + oy - 5, 10, 10);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(230,235,239,0.5)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+    for (const { ox, oy } of wrapDrawOffsets(s.x, s.y, 45, 45, view)) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      drawSupplyDrop(ctx, s, time);
+      ctx.restore();
     }
   }
   for (const m of world.mines) {

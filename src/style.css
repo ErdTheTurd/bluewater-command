@@ -2240,3 +2240,247 @@ body.sheet-open #challenge-panel {
     font-size: 34px;
   }
 }
+
+/* === Secret Orders (Hidden Side Goals) Dossier === */
+#challenge-panel {
+  width: 268px;
+  border-color: rgba(245, 184, 52, 0.32);
+}
+#challenge-panel .secret-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: #f5be38;
+}
+#challenge-panel .hg-item {
+  padding: 7px 10px 8px;
+  border-top: 1px solid var(--line);
+}
+#challenge-panel .hg-item:first-child {
+  border-top: 0;
+}
+#challenge-panel .hg-item.done {
+  background: rgba(94, 232, 156, 0.08);
+}
+#challenge-panel .hg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+#challenge-panel .hg-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #eef4f8;
+}
+#challenge-panel .hg-item.done .hg-title {
+  color: #6be8a5;
+}
+#challenge-panel .hg-prog {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #f5be38;
+}
+#challenge-panel .hg-item.done .hg-prog {
+  color: #6be8a5;
+}
+#challenge-panel .hg-detail {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--mut);
+  line-height: 1.28;
+}
+#challenge-panel .hg-bar {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+#challenge-panel .hg-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #d98e1e, #f5c542);
+  transition: width 180ms ease;
+}
+#challenge-panel .hg-item.done .hg-bar i {
+  background: #5ee89c;
+}
+#challenge-panel .hg-reward {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #f3d27a;
+}
+
+/* === Island Upgrade Quick Bar === */
+#dock-prompt,
+#capture-prompt {
+  bottom: calc(var(--pad) + 132px) !important;
+}
+#upgrade-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--pad) + 52px);
+  transform: translateX(-50%);
+  z-index: 14;
+  min-width: 340px;
+  pointer-events: auto;
+}
+body.cmd-open #upgrade-bar,
+body.sheet-open #upgrade-bar {
+  visibility: hidden;
+}
+#upgrade-bar .ub-btns {
+  display: flex;
+  gap: 6px;
+  padding: 7px 8px;
+}
+#upgrade-bar .ub-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(16, 28, 40, 0.88);
+  color: #edf4fa;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+#upgrade-bar .ub-btn:hover:not(:disabled) {
+  background: rgba(245, 165, 36, 0.18);
+  border-color: rgba(245, 165, 36, 0.6);
+}
+#upgrade-bar .ub-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#upgrade-bar .ub-btn.built {
+  opacity: 0.88;
+  border-color: rgba(94, 232, 156, 0.55);
+  background: rgba(22, 54, 42, 0.72);
+}
+#upgrade-bar .ub-btn b {
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#upgrade-bar .ub-btn span {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #f5be38;
+}
+#upgrade-bar .ub-btn.built span {
+  color: #6be8a5;
+}
+
+/* === End-of-Match Medals & Stats Screen === */
+.end-dialog {
+  width: min(640px, calc(100vw - 24px)) !important;
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+}
+.end-dialog .d-body {
+  overflow-y: auto;
+}
+.end-sec-head {
+  margin: 14px 0 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--acc);
+  text-align: left;
+}
+.medal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+  text-align: left;
+}
+.medal-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(14, 24, 34, 0.78);
+  border: 1px solid var(--line);
+}
+.medal-card.mine {
+  border-color: rgba(245, 197, 66, 0.55);
+  background: rgba(245, 197, 66, 0.08);
+}
+.medal-svg {
+  flex: 0 0 auto;
+}
+.medal-info {
+  min-width: 0;
+}
+.medal-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f6fa;
+}
+.medal-who {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #cbd8e3;
+}
+.medal-who i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.medal-desc {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--mut);
+  line-height: 1.25;
+}
+.extra-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.extra-grid > div {
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: rgba(14, 24, 34, 0.65);
+  border: 1px solid var(--line);
+  text-align: center;
+}
+.extra-grid small {
+  display: block;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--mut);
+}
+.extra-grid b {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: #eef5fa;
+}
+@media (max-width: 560px) {
+  .extra-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  #upgrade-bar {
+    min-width: 280px;
+    width: calc(100vw - 24px);
+  }
+}

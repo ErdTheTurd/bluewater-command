@@ -9,16 +9,20 @@
 import type { CommandTuple } from '../sim/commands';
 import type {
   DifficultyId,
-  GameModeId,
   FactionId,
+  FactionMatchStats,
+  GameModeId,
   GamePhase,
+  HiddenGoal,
   SimEvent,
   UnitKind,
   WorldState,
 } from '../sim/types';
+import { upgradeBitmask } from '../sim/islandUpgrades';
+import { hiddenGoalsForPeer } from '../sim/hiddenGoals';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 9 as const;
+export const PROTOCOL_VERSION = 10 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -139,6 +143,15 @@ export interface SnapshotMsg {
   /** Mode progress: [hillId, wave, ...hillHold centiseconds, ...scores]. */
   modeState?: number[];
   keyIslands?: number[];
+  supplies?: number[][];
+  islandUpgrades?: number[];
+  storms?: number[][];
+  pirates?: number[][];
+  richIsland?: number[] | null;
+  supplyShares?: number[];
+  dealOffers?: number[][];
+  hiddenGoals?: Partial<Record<FactionId, HiddenGoal[]>>;
+  matchStats?: FactionMatchStats[];
 }
 
 /** Periodic host broadcast — true delta (only changed units and newly spawned projectiles). */
@@ -170,6 +183,15 @@ export interface DeltaMsg {
   /** Mode progress: [hillId, wave, ...hillHold centiseconds, ...scores]. */
   modeState?: number[];
   keyIslands?: number[];
+  supplies?: number[][];
+  islandUpgrades?: number[];
+  storms?: number[][];
+  pirates?: number[][];
+  richIsland?: number[] | null;
+  supplyShares?: number[];
+  dealOffers?: number[][];
+  hiddenGoals?: Partial<Record<FactionId, HiddenGoal[]>>;
+  matchStats?: FactionMatchStats[];
 }
 
 export type TerritoryEventKind = 'capture' | 'income' | 'spawn' | 'eliminated' | 'win';
@@ -468,6 +490,7 @@ export function worldToSnapshot(
   world: WorldState,
   controlIds: number[] = [],
   peerControls?: Record<string, number>,
+  forFaction?: FactionId,
 ): SnapshotMsg {
   const patches = landPatchesFromWorld(world);
   return {
@@ -509,6 +532,103 @@ export function worldToSnapshot(
     ],
     builtIslands: world.builtIslands,
     ...modeTreatyFields(world),
+    ...eventsExtrasFields(world, forFaction, true),
+  };
+}
+
+const SUPPLY_KINDS = ['supply', 'ammo', 'repair', 'coins'] as const;
+
+export function eventsExtrasFields(
+  world: WorldState,
+  forFaction?: FactionId,
+  includeStats = false,
+): {
+  supplies?: number[][];
+  islandUpgrades?: number[];
+  storms?: number[][];
+  pirates?: number[][];
+  richIsland?: number[] | null;
+  supplyShares?: number[];
+  dealOffers?: number[][];
+  hiddenGoals?: Partial<Record<FactionId, HiddenGoal[]>>;
+  matchStats?: FactionMatchStats[];
+} {
+  const supplies = world.supplies
+    .filter((s) => s.alive)
+    .map((s) => [
+      s.id,
+      Math.round(s.x),
+      Math.round(s.y),
+      Math.max(0, SUPPLY_KINDS.indexOf(s.kind)),
+      Math.round(s.value),
+      s.territoryId ?? -1,
+      centi(s.chute ?? 1),
+    ]);
+
+  const islandUpgrades: number[] = [];
+  if (world.islandUpgrades) {
+    for (const k of Object.keys(world.islandUpgrades)) {
+      const tid = Number(k);
+      const mask = upgradeBitmask(world.islandUpgrades[tid]);
+      if (mask > 0) islandUpgrades.push(tid, mask);
+    }
+  }
+
+  const storms = (world.storms ?? []).map((s) => [
+    s.id,
+    Math.round(s.x),
+    Math.round(s.y),
+    Math.round(s.radius),
+    q1(s.vx),
+    q1(s.vy),
+    centi(s.flash),
+    s.spin,
+  ]);
+
+  const pirates = (world.pirates ?? [])
+    .filter((p) => p.alive)
+    .map((p) => [
+      p.id,
+      q1(p.x),
+      q1(p.y),
+      q1(p.vx),
+      q1(p.vy),
+      centi(p.angle),
+      Math.round(p.hp),
+      Math.round(p.maxHp),
+    ]);
+
+  const richIsland = world.richIsland
+    ? [world.richIsland.territoryId, centi(world.richIsland.expiresAt), world.richIsland.claimedBy]
+    : null;
+
+  const supplyShares = (world.treaties?.supplyShares ?? []).flatMap((d) => [d.from, d.to, d.percent]);
+
+  const dealOffers = (world.treaties?.dealOffers ?? []).map((o) => [
+    o.id,
+    o.kind === 'shareSupply' ? 1 : 0,
+    o.from,
+    o.to,
+    o.giveTerritoryId ?? -1,
+    o.wantTerritoryId ?? -1,
+    o.percent ?? 0,
+  ]);
+
+  const hiddenGoals =
+    forFaction !== undefined
+      ? hiddenGoalsForPeer(world, forFaction)
+      : world.hiddenGoals;
+
+  return {
+    supplies,
+    islandUpgrades,
+    storms,
+    pirates,
+    richIsland,
+    supplyShares,
+    dealOffers,
+    hiddenGoals,
+    matchStats: includeStats || world.phase === 'victory' || world.phase === 'defeat' ? world.matchStats : undefined,
   };
 }
 

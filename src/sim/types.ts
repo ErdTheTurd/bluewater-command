@@ -355,9 +355,132 @@ export interface SupplyDrop {
   id: number;
   x: number;
   y: number;
-  kind: 'ammo' | 'repair' | 'coins';
+  kind: 'supply' | 'ammo' | 'repair' | 'coins';
   alive: boolean;
   value: number;
+  /** Territory id of the island this drop landed on (-1 if at sea). */
+  territoryId?: number;
+  /** Parachute descent progress 0..1 (1 = landed on the island). */
+  chute?: number;
+  /** World time when this drop spawned. */
+  bornAt?: number;
+}
+
+export type IslandUpgradeKind = 'battery' | 'repairDock' | 'radar';
+
+export interface IslandUpgradeState {
+  battery: boolean;
+  repairDock: boolean;
+  radar: boolean;
+}
+
+export interface StormFront {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  /** Current lightning flash intensity 0..1. */
+  flash: number;
+  /** Swirl direction +1 or -1. */
+  spin: number;
+}
+
+export interface PirateRaider {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  reload: number;
+  alive: boolean;
+  aiTimer: number;
+  patrolAngle: number;
+}
+
+export interface RichIslandEvent {
+  territoryId: number;
+  startedAt: number;
+  expiresAt: number;
+  /** Faction that first claimed the rich island during this event, or -1. */
+  claimedBy: OwnerId;
+  /** Bonus supply paid on claim. */
+  claimBonus: number;
+  /** Bonus coins paid to a human who claims it. */
+  coinBonus: number;
+}
+
+export type HiddenGoalKind =
+  | 'claimTarget'
+  | 'collectDrops'
+  | 'buildUpgrades'
+  | 'sinkCapital'
+  | 'holdTreaty'
+  | 'huntPirates'
+  | 'claimRich'
+  | 'navalAce'
+  | 'sharePact';
+
+export type HiddenRewardKind = 'supply' | 'fighter' | 'cruiser' | 'icbm' | 'repair';
+
+export interface HiddenGoal {
+  id: string;
+  kind: HiddenGoalKind;
+  title: string;
+  detail: string;
+  target: number;
+  progress: number;
+  /** Optional territory id when kind === 'claimTarget'. */
+  territoryId?: number;
+  coins: number;
+  rewardKind: HiddenRewardKind;
+  rewardAmount: number;
+  rewardLabel: string;
+  done: boolean;
+  /** True once coins and strategic reward have been paid. */
+  paid: boolean;
+}
+
+export interface FactionMatchStats {
+  faction: FactionId;
+  islandsClaimed: number;
+  unitsDestroyed: number;
+  unitsLost: number;
+  supplyDropsCollected: number;
+  upgradesBuilt: number;
+  piratesSunk: number;
+  longestTreatySec: number;
+  treatyDealsMade: number;
+  hiddenGoalsDone: number;
+  richIslandsClaimed: number;
+  damageDealt: number;
+}
+
+export interface SupplyShareDeal {
+  from: FactionId;
+  to: FactionId;
+  /** Percentage 5..50 of supply income shared each income tick. */
+  percent: number;
+}
+
+export interface TreatyDealOffer {
+  id: number;
+  kind: 'tradeIsland' | 'shareSupply';
+  from: FactionId;
+  to: FactionId;
+  /** Island offered by 'from' (-1 if none). */
+  giveTerritoryId?: number;
+  /** Optional island requested from 'to' (-1 means gift/cede). */
+  wantTerritoryId?: number;
+  /** Percentage 5..50 for shareSupply deals. */
+  percent?: number;
+  offeredAt: number;
 }
 
 export interface BossGroup {
@@ -414,7 +537,11 @@ export type WorldCmd =
   | { k: 'newIsland'; x: number; y: number }
   | { k: 'spawnAt'; territoryId: number }
   | { k: 'respawnHome' }
-  | { k: 'treaty'; action: TreatyAction; target: FactionId };
+  | { k: 'treaty'; action: TreatyAction; target: FactionId }
+  | { k: 'upgradeIsland'; territoryId: number; upgrade: IslandUpgradeKind }
+  | { k: 'tradeIsland'; target: FactionId; giveTerritoryId: number; wantTerritoryId?: number }
+  | { k: 'shareSupply'; target: FactionId; percent: number }
+  | { k: 'dealResponse'; target: FactionId; accept: boolean };
 
 export interface CaptureProgress {
   territoryId: number;
@@ -441,7 +568,12 @@ export interface SimEvent {
     | 'challenge'
     | 'upgrade'
     | 'landgrow'
-    | 'landnew';
+    | 'landnew'
+    | 'islandUpgrade'
+    | 'pirateKill'
+    | 'richIsland'
+    | 'hiddenGoal'
+    | 'treatyDeal';
   x: number;
   y: number;
   unitId?: number;
@@ -562,6 +694,28 @@ export interface WorldState {
   treaties?: TreatyState;
   /** Progress for the current game mode. */
   modeState?: ModeState;
+  /** Installed upgrades per territory id. */
+  islandUpgrades?: Record<number, IslandUpgradeState>;
+  /** Cooldown seconds per territory id for coastal battery shots. */
+  batteryTimers?: Record<number, number>;
+  /** Active moving storm fronts. */
+  storms?: StormFront[];
+  /** Seconds until next storm front spawns. */
+  stormTimer?: number;
+  /** Active independent pirate raiders. */
+  pirates?: PirateRaider[];
+  /** Seconds until next pirate raid spawns. */
+  pirateTimer?: number;
+  /** Active rich neutral island race event, or null. */
+  richIsland?: RichIslandEvent | null;
+  /** Seconds until next rich island event spawns. */
+  richIslandTimer?: number;
+  /** Secret hidden side goals per faction (clients only receive their own faction's goals). */
+  hiddenGoals?: Partial<Record<FactionId, HiddenGoal[]>>;
+  /** Per-faction match statistics for end-of-match medals and scoreboard. */
+  matchStats?: FactionMatchStats[];
+  /** Set when a faction completes all of its hidden goals for the grand bonus. */
+  hiddenGrandBonusPaid?: Partial<Record<FactionId, boolean>>;
 }
 
 export interface TreatyState {
@@ -571,6 +725,12 @@ export interface TreatyState {
   offers: Array<[FactionId, FactionId, number]>;
   /** Recent breaks, so the same pair does not instantly re-offer: [a, b, time]. */
   broken: Array<[FactionId, FactionId, number]>;
+  /** World time when each active treaty pair ("a-b") started, for medal tracking. */
+  activeSince?: Record<string, number>;
+  /** Active supply income sharing deals between allied navies. */
+  supplyShares?: SupplyShareDeal[];
+  /** Open island-trade or supply-share deal proposals. */
+  dealOffers?: TreatyDealOffer[];
 }
 
 export interface ModeState {

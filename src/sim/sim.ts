@@ -27,6 +27,11 @@ import { factionDisplayName } from './labels';
 import { checkVictory, countOwned, tickTerritory } from './territory';
 import { initModeState } from './modes';
 import { tickTreaties } from './treaties';
+import { nextSupplyDropDelay } from './supplyDrops';
+import { tickIslandUpgrades } from './islandUpgrades';
+import { createMatchStats } from './medals';
+import { initHiddenGoals, tickHiddenGoals } from './hiddenGoals';
+import { initMapEvents, stepMapEvents } from './mapEvents';
 import {
   applyUnitCommand,
   createUnit,
@@ -239,13 +244,16 @@ export function createWorld(
     shopRockets: Math.max(0, Math.min(2, Math.floor(coins.upgrades?.rockets ?? 0))),
     shopJetStock: Math.max(0, Math.min(4, Math.floor(coins.upgrades?.jetStock ?? 0))),
     challengeIds,
-    supplyTimer: 4,
+    supplyTimer: nextSupplyDropDelay(rng),
     upgradeTimer: 35 + rng.range(0, 20),
     builds: [],
     aaTimer: new Array(territories.length).fill(0),
     materials,
     builtIslands: 0,
     capturePromptId: -1,
+    islandUpgrades: {},
+    batteryTimers: {},
+    matchStats: createMatchStats(factionCount),
   };
 
   // Spawn starting fleets, then island garrisons.
@@ -253,6 +261,8 @@ export function createWorld(
     spawnStartingForce(world, rng, f as FactionId);
   }
   seedStartingGarrisons(world, rng);
+  initMapEvents(world, rng);
+  initHiddenGoals(world, rng);
 
   const playerUnits = friendlyUnits(world, 0);
   world.controlId = playerUnits[0]?.id ?? 0;
@@ -813,8 +823,11 @@ export function stepWorld(
   // After powers so mine / aura losses also queue rebuilds.
   noteLosses(world, aliveBefore);
   tickEffects(world);
+  tickIslandUpgrades(world, rng);
+  stepMapEvents(world, rng);
   tickTerritory(world, rng);
   tickTreaties(world, rng, DT);
+  tickHiddenGoals(world, rng);
   checkVictory(world, rng);
 
   if (world.messageT > 0) world.messageT -= DT;

@@ -5,6 +5,8 @@ import type { Rng } from '../rng';
 import type { Branch, UnitState, WorldState } from '../types';
 import { sparedByOwner } from './spare';
 import { effectiveStats } from './stats';
+import { statFor } from '../medals';
+import { noteCapitalKill } from '../hiddenGoals';
 
 /**
  * Apply damage with spare list, god invuln, and angel mitigation.
@@ -42,6 +44,10 @@ export function damageUnit(
 
   victim.hp -= dmg;
   victim.sinceHit = 0;
+  if (attacker) {
+    const aStat = statFor(world, attacker.faction);
+    if (aStat) aStat.damageDealt += dmg;
+  }
   world.events.push({
     type: 'hit',
     x: victim.x,
@@ -57,6 +63,15 @@ export function damageUnit(
 
   victim.alive = false;
   victim.hp = 0;
+  const vStat = statFor(world, victim.faction);
+  if (vStat) vStat.unitsLost += 1;
+  if (attacker && attacker.faction !== victim.faction) {
+    const aStat = statFor(world, attacker.faction);
+    if (aStat) aStat.unitsDestroyed += 1;
+    if (victim.kind === 'carrier' || victim.kind === 'cruiser') {
+      noteCapitalKill(world, attacker.faction);
+    }
+  }
   if (victim.branch === 'sea') loseEmbarkedWithHost(world, victim);
   const big = UNIT_STATS[victim.kind].radius / 24;
   world.effects.push({

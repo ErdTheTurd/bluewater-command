@@ -1,11 +1,10 @@
 /** Continuous power effects: aura, mines, weather, magnet, escorts, supplies, boss, regen. */
-import { DT, MAP_H, MAP_W, UNIT_STATS } from '../constants';
+import { DT } from '../constants';
 import { wrapDelta } from '../wrap';
 import { dist } from '../math';
-import { landAt } from '../map';
 import type { Rng } from '../rng';
 import type { UnitState, WorldState } from '../types';
-import { grantCoins } from './coins';
+import { stepSupplyDrops } from '../supplyDrops';
 import { syncEscorts } from './escorts';
 import { sparedByOwner } from './spare';
 import {
@@ -101,7 +100,7 @@ export function stepPowers(world: WorldState, rng: Rng): void {
   stepGodAura(world, rng);
   stepMines(world, rng);
   stepMagnet(world);
-  stepSupplies(world, rng);
+  stepSupplyDrops(world, rng);
   stepRegen(world);
   stepBossAuto(world, rng);
   stepUpgrades(world, rng);
@@ -182,55 +181,6 @@ function stepMagnet(world: WorldState): void {
       s.x += ((u.x - s.x) / d) * step;
       s.y += ((u.y - s.y) / d) * step;
     }
-  }
-  // Pickup
-  for (const u of world.units) {
-    if (!u.alive) continue;
-    for (const s of world.supplies) {
-      if (!s.alive) continue;
-      const r = UNIT_STATS[u.kind].radius * (u.cmdSize || 1) + 14;
-      if (dist(u.x, u.y, s.x, s.y) > r) continue;
-      s.alive = false;
-      if (s.kind === 'ammo') u.ammo = Math.min(u.maxAmmo, u.ammo + s.value);
-      else if (s.kind === 'repair') u.hp = Math.min(u.maxHp, u.hp + s.value);
-      else if (s.kind === 'coins' && u.faction === world.playerFaction) {
-        grantCoins(s.value);
-        world.message = 'Picked up ' + s.value + ' coins.';
-        world.messageT = 1.4;
-      }
-      world.events.push({
-        type: 'supply',
-        x: s.x,
-        y: s.y,
-        unitId: u.id,
-        faction: u.faction,
-        value: s.value,
-      });
-    }
-  }
-  world.supplies = world.supplies.filter((s) => s.alive);
-}
-
-function stepSupplies(world: WorldState, rng: Rng): void {
-  world.supplyTimer -= DT;
-  if (world.supplyTimer > 0) return;
-  world.supplyTimer = 8 + rng.range(0, 6);
-  if (world.supplies.length > 18) return;
-  for (let tries = 0; tries < 12; tries++) {
-    const x = rng.range(0, MAP_W);
-    const y = rng.range(0, MAP_H);
-    if (landAt(world.territories, x, y)) continue;
-    const roll = rng.range(0, 1);
-    const kind = roll < 0.45 ? 'ammo' : roll < 0.8 ? 'repair' : 'coins';
-    world.supplies.push({
-      id: world.nextId++,
-      x,
-      y,
-      kind,
-      alive: true,
-      value: kind === 'coins' ? 40 + rng.int(0, 80) : kind === 'ammo' ? 12 : 28,
-    });
-    break;
   }
 }
 

@@ -20,6 +20,7 @@ import { createUnit, findSpawn } from './units';
 import { Rng } from './rng';
 import { checkModeVictory } from './modes';
 import { hasTreaty } from './treaties';
+import { RICH_ISLAND_INCOME_MULT } from './mapEvents';
 
 export function tickTerritory(world: WorldState, rng: Rng): void {
   // Land conquest is now garrison-clear + explicit capture (player key / AI).
@@ -100,14 +101,21 @@ export function tickTerritory(world: WorldState, rng: Rng): void {
 
 function payIncome(world: WorldState, rng: Rng): void {
   const diff = DIFFICULTIES[world.config.difficulty];
+  const baseGained: number[] = new Array(world.factions.length).fill(0);
   for (const f of world.factions) {
     if (!f.alive) continue;
     let income = 0;
     for (let i = 0; i < world.ownership.length; i++) {
-      if (world.ownership[i] === f.id) income += world.territories[i]!.income;
+      if (world.ownership[i] === f.id) {
+        const base = world.territories[i]!.income;
+        const richMult =
+          world.richIsland && world.richIsland.territoryId === i ? RICH_ISLAND_INCOME_MULT : 1;
+        income += base * richMult;
+      }
     }
     const mult = f.isPlayer ? diff.playerIncomeMult : diff.aiIncomeMult;
     const gained = Math.round(income * mult);
+    baseGained[f.id] = gained;
     f.treasury += gained;
     world.events.push({
       type: 'income',
@@ -116,6 +124,23 @@ function payIncome(world: WorldState, rng: Rng): void {
       faction: f.id,
       value: gained,
     });
+  }
+  const shares = world.treaties?.supplyShares;
+  if (shares && shares.length) {
+    for (const deal of shares) {
+      const fromFac = world.factions[deal.from];
+      const toFac = world.factions[deal.to];
+      if (!fromFac?.alive || !toFac?.alive) continue;
+      if (!hasTreaty(world, deal.from, deal.to)) continue;
+      const amt = Math.round((baseGained[deal.from] ?? 0) * (deal.percent / 100));
+      if (amt <= 0) continue;
+      const paid = Math.min(fromFac.treasury, amt);
+      fromFac.treasury -= paid;
+      toFac.treasury += paid;
+    }
+  }
+  for (const f of world.factions) {
+    if (!f.alive) continue;
     tryBuyReinforcement(world, rng, f.id);
   }
 }

@@ -6,6 +6,7 @@ import { updateCapturePrompt } from '../sim/capture';
 import { commandFromTuple, type CommandTuple } from '../sim/commands';
 import { UNIT_STATS } from '../sim/constants';
 import { recomputeTerritoryGeom } from '../sim/map';
+import { upgradeFromBitmask } from '../sim/islandUpgrades';
 import { createWorld } from '../sim/sim';
 import type {
   FactionId,
@@ -375,6 +376,7 @@ export function applySnapshot(
     world.controlId = snap.controlId;
   }
   applyModeTreaty(world, snap);
+  applyEventsExtras(world, snap);
   if (snap.mode) world.config.mode = snap.mode;
   updateCapturePrompt(world);
 }
@@ -390,6 +392,7 @@ export function applyDelta(
 
   if (delta.phase) world.phase = delta.phase;
   applyModeTreaty(world, delta);
+  applyEventsExtras(world, delta);
   if (delta.mode) world.config.mode = delta.mode;
   if (delta.winner !== undefined) {
     world.winner = delta.winner < 0 ? null : (delta.winner as FactionId);
@@ -509,5 +512,119 @@ export function applyModeTreaty(
     };
   } else if (msg.keyIslands) {
     if (world.modeState) world.modeState.keyIslands = msg.keyIslands.slice();
+  }
+}
+
+
+const SUPPLY_KIND_LIST = ['supply', 'ammo', 'repair', 'coins'] as const;
+
+export function applyEventsExtras(
+  world: WorldState,
+  msg: Pick<
+    DeltaMsg,
+    | 'supplies'
+    | 'islandUpgrades'
+    | 'storms'
+    | 'pirates'
+    | 'richIsland'
+    | 'supplyShares'
+    | 'dealOffers'
+    | 'hiddenGoals'
+    | 'matchStats'
+  >,
+): void {
+  if (msg.supplies !== undefined) {
+    world.supplies = msg.supplies.map((s) => ({
+      id: s[0]!,
+      x: s[1]!,
+      y: s[2]!,
+      kind: SUPPLY_KIND_LIST[s[3]! | 0] ?? 'supply',
+      alive: true,
+      value: s[4] ?? 80,
+      territoryId: s[5] ?? -1,
+      chute: (s[6] ?? 100) / 100,
+    }));
+  }
+  if (msg.islandUpgrades !== undefined) {
+    const map: Record<number, { battery: boolean; repairDock: boolean; radar: boolean }> = {};
+    for (let i = 0; i + 1 < msg.islandUpgrades.length; i += 2) {
+      map[msg.islandUpgrades[i]!] = upgradeFromBitmask(msg.islandUpgrades[i + 1]!);
+    }
+    world.islandUpgrades = map;
+  }
+  if (msg.storms !== undefined) {
+    world.storms = msg.storms.map((s) => ({
+      id: s[0]!,
+      x: s[1]!,
+      y: s[2]!,
+      radius: s[3]!,
+      vx: s[4]!,
+      vy: s[5]!,
+      life: 30,
+      maxLife: 45,
+      flash: (s[6] ?? 0) / 100,
+      spin: s[7] ?? 1,
+    }));
+  }
+  if (msg.pirates !== undefined) {
+    world.pirates = msg.pirates.map((p) => ({
+      id: p[0]!,
+      x: p[1]!,
+      y: p[2]!,
+      vx: p[3]!,
+      vy: p[4]!,
+      angle: (p[5] ?? 0) / 100,
+      hp: p[6] ?? 65,
+      maxHp: p[7] ?? 65,
+      reload: 0,
+      alive: true,
+      aiTimer: 0,
+      patrolAngle: 0,
+    }));
+  }
+  if (msg.richIsland !== undefined) {
+    if (msg.richIsland === null) {
+      world.richIsland = null;
+    } else {
+      world.richIsland = {
+        territoryId: msg.richIsland[0]!,
+        startedAt: 0,
+        expiresAt: (msg.richIsland[1] ?? 0) / 100,
+        claimedBy: (msg.richIsland[2] ?? -1) as OwnerId,
+        claimBonus: 250,
+        coinBonus: 180,
+      };
+    }
+  }
+  if (msg.supplyShares !== undefined) {
+    if (!world.treaties) world.treaties = { active: [], offers: [], broken: [] };
+    const shares = [];
+    for (let i = 0; i + 2 < msg.supplyShares.length; i += 3) {
+      shares.push({
+        from: msg.supplyShares[i] as FactionId,
+        to: msg.supplyShares[i + 1] as FactionId,
+        percent: msg.supplyShares[i + 2]!,
+      });
+    }
+    world.treaties.supplyShares = shares;
+  }
+  if (msg.dealOffers !== undefined) {
+    if (!world.treaties) world.treaties = { active: [], offers: [], broken: [] };
+    world.treaties.dealOffers = msg.dealOffers.map((o) => ({
+      id: o[0]!,
+      kind: o[1] === 1 ? 'shareSupply' : 'tradeIsland',
+      from: o[2] as FactionId,
+      to: o[3] as FactionId,
+      giveTerritoryId: o[4],
+      wantTerritoryId: o[5],
+      percent: o[6],
+      offeredAt: world.time,
+    }));
+  }
+  if (msg.hiddenGoals !== undefined) {
+    world.hiddenGoals = msg.hiddenGoals;
+  }
+  if (msg.matchStats !== undefined) {
+    world.matchStats = msg.matchStats;
   }
 }

@@ -182,6 +182,17 @@ function main(): void {
     hud.setPaused(paused);
   };
   hud.onCommand = () => openCommand('/');
+  hud.onBuyUpgrade = (territoryId, upgrade) => {
+    if (!world || world.phase !== 'playing') return;
+    const u = getControlled(world);
+    if (!u) return;
+    const cmd = { k: 'upgradeIsland' as const, territoryId, upgrade };
+    if (online && lastNetStatus?.phase === 'playing') {
+      online.requestWorldCmd(u.id, cmd);
+    } else {
+      queueWorldCmd(u.id, cmd);
+    }
+  };
 
   shop.onChange = (s) => {
     if (world) {
@@ -333,7 +344,7 @@ function main(): void {
       magnet: !!u?.cmdMagnet,
       fleet: !!u?.fleetOn,
     };
-    const action = resolveSlash(cmd, args, flags);
+    const action = resolveSlash(cmd, args, flags, world ?? undefined);
     if (action.kind === 'help') return { ok: true, message: '', prompt: 'help' };
     if (action.kind === 'prompt') return action.res;
     if (action.kind === 'openTp') {
@@ -533,8 +544,19 @@ function main(): void {
       pickSpawnAtPointer();
       return;
     }
-    if (!placeMode || !world || paused || cmdBar.isOpen()) return;
-    applyPlaceAt(input.pointerWorld.x, input.pointerWorld.y);
+    if (!world || paused || cmdBar.isOpen()) return;
+    if (placeMode) {
+      applyPlaceAt(input.pointerWorld.x, input.pointerWorld.y);
+      return;
+    }
+    if (world.strategicView && world.phase === 'playing') {
+      const hit = spawnTargetAt(input.pointerWorld.x, input.pointerWorld.y);
+      if (hit >= 0 && world.ownership[hit] === world.playerFaction) {
+        hud.selectUpgradeIsland(hit);
+      } else {
+        hud.selectUpgradeIsland(null);
+      }
+    }
   });
 
   let bakedMapId = DEFAULT_MAP_ID;

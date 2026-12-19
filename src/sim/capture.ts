@@ -1,4 +1,6 @@
 import { hasTreaty } from './treaties';
+import { statFor } from './medals';
+import { onTerritoryCapturedForEvents } from './mapEvents';
 import { CAPTURE_RANGE, NEUTRAL_OWNER } from './constants';
 import { ejectRunwayIntruders } from './embark';
 import { reseatGarrison } from './garrison';
@@ -138,6 +140,8 @@ export function applyCapture(
   const t = world.territories[tid]!;
   const prev = world.ownership[tid]!;
   world.ownership[tid] = taker;
+  const takerStat = statFor(world, taker);
+  if (takerStat) takerStat.islandsClaimed += 1;
   const cap = world.captures.find((c) => c.territoryId === tid);
   if (cap) {
     cap.progress = 0;
@@ -167,6 +171,7 @@ export function applyCapture(
         : `${fname} took ${name}.`;
   }
   world.messageT = 3.5;
+  onTerritoryCapturedForEvents(world, tid, taker);
   return true;
 }
 

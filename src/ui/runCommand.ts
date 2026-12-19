@@ -24,8 +24,10 @@ import {
   parseWeather,
   parseWindArgs,
 } from '../sim/powers/parse';
-import type { WorldCmd } from '../sim/types';
-import { factionColorWord, parseTreatyCommand } from '../sim/treaties';
+import type { IslandUpgradeKind, WorldCmd, WorldState } from '../sim/types';
+import { factionByColorWord, factionColorWord, parseTreatyCommand, pendingDealOffersTo, pendingOffersTo } from '../sim/treaties';
+import { findNearestOwnedIsland, ISLAND_UPGRADES } from '../sim/islandUpgrades';
+import { isLandKind } from '../sim/map';
 import type { CommandResult } from './commandBar';
 
 export type CommandAction =
@@ -40,6 +42,23 @@ export type CommandAction =
   | { kind: 'placeIsland' }
   | { kind: 'help' };
 
+function matchTerritoryByName(world: WorldState, query: string, ownerFilter?: number): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return -1;
+  // Exact match first, then substring match.
+  for (const t of world.territories) {
+    if (!isLandKind(t.kind)) continue;
+    if (ownerFilter !== undefined && world.ownership[t.id] !== ownerFilter) continue;
+    if (t.name.toLowerCase() === q) return t.id;
+  }
+  for (const t of world.territories) {
+    if (!isLandKind(t.kind)) continue;
+    if (ownerFilter !== undefined && world.ownership[t.id] !== ownerFilter) continue;
+    if (t.name.toLowerCase().includes(q)) return t.id;
+  }
+  return -1;
+}
+
 export function resolveSlash(
   cmd: string,
   args: string[],
@@ -52,11 +71,155 @@ export function resolveSlash(
     magnet: boolean;
     fleet: boolean;
   },
+  world?: WorldState,
 ): CommandAction {
   if (cmd === 'help' || cmd === '?') return { kind: 'help' };
 
+  // Island upgrades: /upgrade battery|dock|radar [island], or /battery, /repairdock, /radar
+  if (cmd === 'upgrade' || cmd === 'battery' || cmd === 'repairdock' || cmd === 'dock' || cmd === 'radar') {
+    const rawKind = cmd === 'upgrade' ? (args[0] ?? '').toLowerCase() : cmd;
+    const islandArgs = cmd === 'upgrade' ? args.slice(1) : args;
+    let kind: IslandUpgradeKind | null = null;
+    if (rawKind === 'battery' || rawKind === 'coastal' || rawKind === 'turret') kind = 'battery';
+    else if (rawKind === 'dock' || rawKind === 'repairdock' || rawKind === 'repair') kind = 'repairDock';
+    else if (rawKind === 'radar' || rawKind === 'tower') kind = 'radar';
+    if (!kind) {
+      return {
+        kind: 'notice',
+        res: {
+          ok: false,
+          message: 'Use /upgrade battery, /upgrade dock, or /upgrade radar, optionally followed by an island name.',
+        },
+      };
+    }
+    if (!world) {
+      return { kind: 'notice', res: { ok: false, message: 'Start a match before upgrading an island.' } };
+    }
+    let tid = -1;
+    if (islandArgs.length > 0) {
+      tid = matchTerritoryByName(world, islandArgs.join(' '), world.playerFaction);
+    } else {
+      const u = world.units.find((x) => x.id === world.controlId && x.alive);
+      if (u) tid = findNearestOwnedIsland(world, world.playerFaction, u.x, u.y, 1200);
+      if (tid < 0) {
+        const anyOwned = world.territories.find(
+          (t) => isLandKind(t.kind) && world.ownership[t.id] === world.playerFaction,
+        );
+        if (anyOwned) tid = anyOwned.id;
+      }
+    }
+    if (tid < 0) {
+      return {
+        kind: 'notice',
+        res: { ok: false, message: 'Could not find an owned island matching that name.' },
+      };
+    }
+    const def = ISLAND_UPGRADES[kind];
+    return {
+      kind: 'world',
+      cmd: { k: 'upgradeIsland', territoryId: tid, upgrade: kind },
+      res: { ok: true, message: `Building a ${def.name} on ${world.territories[tid]!.name}.` },
+    };
+  }
+
+  // Treaty deals: /giveisland <color> <island>, /tradeisland <color> <yours> [for <theirs>]
+  if (cmd === 'giveisland' || cmd === 'tradeisland') {
+    if (!world) {
+      return { kind: 'notice', res: { ok: false, message: 'Start a match before trading islands.' } };
+    }
+    const target = args[0] ? factionByColorWord(args[0]) : null;
+    if (target === null) {
+      return {
+        kind: 'notice',
+        res: {
+          ok: false,
+          message: 'Try /giveisland green <island> or /tradeisland green <your island> for <their island>.',
+        },
+      };
+    }
+    const rest = args.slice(1).join(' ').trim();
+    const parts = rest.split(/\s+for\s+/i);
+    const giveName = (parts[0] ?? '').trim();
+    const wantName = (parts[1] ?? '').trim();
+    const giveId = giveName
+      ? matchTerritoryByName(world, giveName, world.playerFaction)
+      : (() => {
+          const u = world.units.find((x) => x.id === world.controlId && x.alive);
+          return u ? findNearestOwnedIsland(world, world.playerFaction, u.x, u.y, 1200) : -1;
+        })();
+    if (giveId < 0) {
+      return { kind: 'notice', res: { ok: false, message: 'Could not find an island you own with that name.' } };
+    }
+    let wantId: number | undefined;
+    if (wantName) {
+      const found = matchTerritoryByName(world, wantName, target);
+      if (found < 0) {
+        return { kind: 'notice', res: { ok: false, message: 'That navy does not own an island with that name.' } };
+      }
+      wantId = found;
+    }
+    return {
+      kind: 'world',
+      cmd: { k: 'tradeIsland', target, giveTerritoryId: giveId, wantTerritoryId: wantId },
+      res: {
+        ok: true,
+        message: wantId !== undefined
+          ? `Offering to trade ${world.territories[giveId]!.name} for ${world.territories[wantId]!.name}.`
+          : `Offering ${world.territories[giveId]!.name} to the ${factionColorWord(target)} navy.`,
+      },
+    };
+  }
+
+  // Supply sharing: /sharesupply <color> [percent]
+  if (cmd === 'sharesupply' || cmd === 'share') {
+    const target = args[0] ? factionByColorWord(args[0]) : null;
+    if (target === null) {
+      return {
+        kind: 'notice',
+        res: { ok: false, message: 'Try /sharesupply green 20 to share 20% of your supply income with an ally.' },
+      };
+    }
+    const rawPct = args[1] ? Number(args[1].replace('%', '')) : 20;
+    const pct = Number.isFinite(rawPct) ? Math.max(5, Math.min(50, Math.round(rawPct))) : 20;
+    return {
+      kind: 'world',
+      cmd: { k: 'shareSupply', target, percent: pct },
+      res: { ok: true, message: `Proposing a ${pct}% supply sharing pact with the ${factionColorWord(target)} navy.` },
+    };
+  }
+
+  // Accept/decline treaty deals: /acceptdeal <color> or /declinedeal <color>
+  if (cmd === 'acceptdeal' || cmd === 'declinedeal') {
+    const target = args[0] ? factionByColorWord(args[0]) : null;
+    if (target === null) {
+      return { kind: 'notice', res: { ok: false, message: 'Add the color of the navy, like /acceptdeal green.' } };
+    }
+    const accept = cmd === 'acceptdeal';
+    return {
+      kind: 'world',
+      cmd: { k: 'dealResponse', target, accept },
+      res: { ok: true, message: accept ? 'Accepting the treaty deal.' : 'Turning down the treaty deal.' },
+    };
+  }
+
   const treaty = parseTreatyCommand(cmd, args);
   if (treaty) {
+    // If /accept <color> or /decline <color> is typed when a deal offer (not a treaty offer) is pending, answer the deal.
+    if (
+      !('error' in treaty) &&
+      treaty.target !== null &&
+      (treaty.action === 'accept' || treaty.action === 'decline') &&
+      world &&
+      !pendingOffersTo(world, world.playerFaction).includes(treaty.target) &&
+      pendingDealOffersTo(world, world.playerFaction).some((o) => o.from === treaty.target)
+    ) {
+      const accept = treaty.action === 'accept';
+      return {
+        kind: 'world',
+        cmd: { k: 'dealResponse', target: treaty.target, accept },
+        res: { ok: true, message: accept ? 'Accepting the treaty deal.' : 'Turning down the treaty deal.' },
+      };
+    }
     if ('error' in treaty) return { kind: 'notice', res: { ok: false, message: treaty.error } };
     if (treaty.target === null) {
       return {
