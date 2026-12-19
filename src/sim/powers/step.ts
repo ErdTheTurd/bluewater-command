@@ -25,7 +25,6 @@ import { spawnBoss } from './worldCmd';
 import { damageUnit } from './damage';
 import {
   autodriveCommand as runAutodrive,
-  pruneTeamComms,
   stepAutodriveCapture,
   stepAutodriveIcbm,
 } from './autodrive';
@@ -108,7 +107,6 @@ export function stepPowers(world: WorldState, rng: Rng): void {
   stepUpgrades(world, rng);
   stepAutodriveCapture(world, rng);
   stepAutodriveIcbm(world);
-  pruneTeamComms(world);
 }
 
 function stepGodAura(world: WorldState, rng: Rng): void {
@@ -313,7 +311,7 @@ function stepUpgrades(world: WorldState, rng: Rng): void {
   });
 }
 
-/** Autodrive helm — conquest, team radio, then supply hunt. */
+/** Autodrive helm - conquest, then supply hunt. */
 export function autodriveCommand(
   world: WorldState,
   u: UnitState,

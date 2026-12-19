@@ -134,8 +134,11 @@ function tupleChanged(prev: SentUnit | undefined, b: UnitTuple, nowTime: number)
   ) {
     return true;
   }
+  const moving = a[5] !== 0 || a[6] !== 0 || b[5] !== 0 || b[6] !== 0;
   const dt = Math.max(0, nowTime - prev.time);
-  if (dt >= 1.1) return true;
+  // Stagger periodic heartbeats for moving units so all units never burst on the same tick;
+  // stationary units (like island garrisons) only resend when their state actually changes.
+  if (moving && dt >= 1.2 + (b[0] % 10) * 0.14) return true;
   const ex = wrapCoord(a[3] + a[5] * dt, MAP_W);
   const ey = wrapCoord(a[4] + a[6] * dt, MAP_H);
   if (
@@ -177,8 +180,11 @@ export class MatchSession {
   private sentProjIds = new Set<number>();
   private lastSentOwnership: number[] = [];
   private lastSentControls = '';
-  private lastSentCommsId = 0;
+  private lastSentModeTreaty = '';
   private lastSentPhase = '';
+  private lastHumanLabelSig = '';
+  private prevPosScratch = new Map<number, [number, number, number, number]>();
+  private updatedIdsScratch = new Set<number>();
   private pendingEvents: NetEventTuple[] = [];
   private pendingWorldCmds: Array<{ peerId: string; unitId: number; cmd: WorldCmd }> = [];
   private lastInputSentAt = 0;
@@ -392,6 +398,13 @@ export class MatchSession {
   }
 
   private syncHumanLabels(world: WorldState): void {
+    let sig = this.localName;
+    for (const seat of this.seats.values()) {
+      if (seat.ai) continue;
+      sig += `|${seat.peerId}:${seat.faction}:${seat.controlId}:${seat.name}`;
+    }
+    if (sig === this.lastHumanLabelSig && world.humanDrivers && world.factionHumans) return;
+    this.lastHumanLabelSig = sig;
     const drivers: Record<number, string> = {};
     const byFaction: Partial<Record<FactionId, string[]>> = {};
     for (const seat of this.seats.values()) {
@@ -454,6 +467,7 @@ export class MatchSession {
       cheats: this.cheats,
       allHumansOneTeam: this.allHumansOneTeam,
       mode: this.gameMode,
+      mapId: world.config.mapId,
       assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
       snapshot: worldToSnapshot(
         world,
@@ -477,7 +491,7 @@ export class MatchSession {
     this.sentProjIds = new Set(world.projectiles.map((p) => p.id));
     this.lastSentOwnership = world.ownership.slice();
     this.lastSentControls = JSON.stringify(this.peerControlsMap());
-    this.lastSentCommsId = world.comms.length ? world.comms[world.comms.length - 1]!.id : 0;
+    this.lastSentModeTreaty = JSON.stringify(modeTreatyFields(world));
     this.lastSentPhase = `${world.phase}:${world.winner ?? -1}`;
     this.pendingEvents = [];
     this.deltaSeq = 0;
@@ -534,6 +548,7 @@ export class MatchSession {
       if (seat.ai) continue;
       const stale = !seat.lastCmd || now - seat.lastInputAt > NET.inputStaleMs;
       remotes.push({
+        peerId: seat.peerId,
         faction: seat.faction,
         controlId: seat.controlId,
         cmd: stale ? null : seat.lastCmd,
@@ -758,11 +773,10 @@ export class MatchSession {
     const phaseChanged = phaseKey !== this.lastSentPhase;
     if (phaseChanged) this.lastSentPhase = phaseKey;
 
-    const newestCommId = this.world.comms.length
-      ? this.world.comms[this.world.comms.length - 1]!.id
-      : 0;
-    const commsChanged = newestCommId !== this.lastSentCommsId;
-    if (commsChanged) this.lastSentCommsId = newestCommId;
+    const mt = modeTreatyFields(this.world);
+    const mtKey = JSON.stringify(mt);
+    const mtChanged = mtKey !== this.lastSentModeTreaty;
+    if (mtChanged) this.lastSentModeTreaty = mtKey;
 
     const events = this.pendingEvents.length ? this.pendingEvents.splice(0) : undefined;
 
@@ -781,18 +795,7 @@ export class MatchSession {
       phase: phaseChanged ? this.world.phase : undefined,
       winner: phaseChanged ? (this.world.winner ?? -1) : undefined,
       events,
-      mode: this.world.config.mode ?? 'standard',
-      ...modeTreatyFields(this.world),
-      comms: commsChanged
-        ? this.world.comms.slice(-8).map((c) => [
-            c.id,
-            c.faction,
-            c.unitId,
-            Math.round(c.time * 100),
-            c.name.slice(0, 40),
-            c.text.slice(0, 160),
-          ])
-        : undefined,
+      ...(mtChanged ? mt : {}),
     };
 
     const important = Boolean(ownershipPatch.length || phaseChanged || sendControls);
@@ -844,6 +847,7 @@ export class MatchSession {
                 cheats: this.cheats,
                 allHumansOneTeam: this.allHumansOneTeam,
                 mode: this.gameMode,
+                mapId: this.world.config.mapId,
                 assignments: [...this.seats.values()].map((s) => [s.peerId, s.faction]),
                 snapshot: worldToSnapshot(
                   this.world,
@@ -929,23 +933,30 @@ export class MatchSession {
       case 'delta':
         if (!this.isHost && this.world && this.transport) {
           if (msg.tick < this.world.tick) break;
-          // Preserve smooth rendered positions while updating authoritative targets.
-          const prevPos = new Map<number, [number, number, number, number]>();
-          for (const u of this.world.units) {
-            prevPos.set(u.id, [u.x, u.y, u.angle, u.turret]);
+          // Preserve smooth rendered positions only for units touched by this delta.
+          const updatedIds = this.updatedIdsScratch;
+          updatedIds.clear();
+          for (let i = 0; i < msg.units.length; i++) updatedIds.add(msg.units[i]![0]);
+          const prevPos = this.prevPosScratch;
+          prevPos.clear();
+          if (updatedIds.size > 0) {
+            for (const u of this.world.units) {
+              if (updatedIds.has(u.id)) prevPos.set(u.id, [u.x, u.y, u.angle, u.turret]);
+            }
           }
-          const updatedIds = new Set<number>(msg.units.map((t) => t[0]));
           applyDelta(this.world, msg, this.transport.id);
           this.applyPeerControls(msg.peerControls);
           this.syncHumanLabels(this.world);
           this.interp.ingest(this.world, updatedIds);
-          for (const u of this.world.units) {
-            const p = prevPos.get(u.id);
-            if (p) {
-              u.x = p[0];
-              u.y = p[1];
-              u.angle = p[2];
-              u.turret = p[3];
+          if (prevPos.size > 0) {
+            for (const u of this.world.units) {
+              const p = prevPos.get(u.id);
+              if (p) {
+                u.x = p[0];
+                u.y = p[1];
+                u.angle = p[2];
+                u.turret = p[3];
+              }
             }
           }
           this.handlers.onWorld?.(this.world);
@@ -1037,6 +1048,7 @@ export class MatchSession {
     const me = localId ? this.seats.get(localId) : undefined;
     if (me && !me.controlId) me.controlId = this.world.controlId;
     this.syncHumanLabels(this.world);
+    this.lastHumanLabelSig = '';
     this.interp.clear();
     this.interp.ingest(this.world);
     this.phase = 'playing';

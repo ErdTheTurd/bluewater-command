@@ -116,7 +116,6 @@ export function createUnit(
     nukeReadyAt: 0,
     mineReadyAt: 0,
     swapReadyAt: 0,
-    commReadyAt: 0,
     sinceHit: 99,
     isBoss: false,
     isEscort: false,
@@ -593,10 +592,12 @@ export function cycleControl(
   currentId: number,
   dir: 1 | -1,
   skip?: ReadonlySet<number>,
+  strictSkip = false,
 ): number {
   const all = friendlyUnits(world, faction).sort((a, b) => a.id - b.id);
   if (all.length === 0) return 0;
   const free = skip && skip.size > 0 ? all.filter((u) => u.id === currentId || !skip.has(u.id)) : all;
+  if (strictSkip && free.length === 0) return 0;
   const list = free.length > 0 ? free : all;
   const idx = list.findIndex((u) => u.id === currentId);
   const next = list[(idx + dir + list.length) % list.length]!;

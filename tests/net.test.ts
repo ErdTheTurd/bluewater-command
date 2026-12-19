@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { commandFromTuple, commandToTuple, emptyCommand } from '../src/sim/commands';
 import { ClientInterpolator } from '../src/net/clientInterp';
 import { factionDisplayName, unitDisplayName } from '../src/sim/labels';
-import { createWorld, stepWorld } from '../src/sim/sim';
+import { createWorld, queueWorldCmd, stepWorld, type RemoteHumanInput } from '../src/sim/sim';
 import { encodeCommand, decodeCommand } from '../src/sim/powers/worldCmd';
 import {
   CHANNEL_PREFIX,
@@ -196,7 +196,7 @@ run('labels tag bots with [BOT] and show plain usernames for humans', () => {
 });
 
 run('protocol v8 snapshot and delta sync unit kills for kill scaling', () => {
-  assert.equal(PROTOCOL_VERSION, 8);
+  assert.equal(PROTOCOL_VERSION, 9);
   const world = createWorld(77, 'patrol');
   const u = world.units.find((x) => x.alive && x.kind !== 'soldier')!;
   u.kills = 3;
@@ -256,6 +256,110 @@ run('snapshot and delta carry jet upgrades, ship docking and seekers without tou
   assert.equal(dj.kills, 4);
   assert.equal(ds.shipDock, 0);
   assert.equal(ds.kills, 2);
+});
+
+run('protocol v9 snapshot syncs mapId and game mode cleanly to client', () => {
+  const koth = createWorld(42, 'fleet', 2, 'kinghill');
+  assert.equal(koth.config.mapId, 'koth-giant');
+  const snap = worldToSnapshot(koth, [koth.controlId], { host: koth.controlId });
+  assert.equal(snap.mapId, 'koth-giant');
+  const client = worldFromSnapshot(snap, 0, 'host');
+  assert.equal(client.config.mapId, 'koth-giant');
+  assert.equal(client.config.mode, 'kinghill');
+  assert.equal(client.territories.length, koth.territories.length);
+
+  const custom = createWorld(19, 'fleet', 2, 'standard', 'crescent-atoll');
+  const cSnap = worldToSnapshot(custom, [custom.controlId], { host: custom.controlId });
+  const cClient = worldFromSnapshot(cSnap, 0, 'host');
+  assert.equal(cClient.config.mapId, 'crescent-atoll');
+  assert.equal(cClient.territories[0]!.name, custom.territories[0]!.name);
+});
+
+run('compact unit tuples trim trailing defaults and restore cleanly on applyDelta', () => {
+  const world = createWorld(11, 'fleet');
+  const soldier = world.units.find((u) => u.alive && u.kind === 'soldier')!;
+  const tuple = unitToTuple(soldier);
+  assert.equal(tuple.length, 14, 'default soldier tuple should trim trailing zeros');
+  const snap = worldToSnapshot(world);
+  const client = worldFromSnapshot(snap, 0);
+  const cs = client.units.find((u) => u.id === soldier.id)!;
+  assert.equal(cs.runwayId, -1);
+  assert.equal(cs.kills, 0);
+  assert.equal(cs.cargo, 0);
+});
+
+run('simultaneous kill on the same team never swaps places or shares controls', () => {
+  const w = createWorld(77, 'fleet', 2, 'standard', 'bluewater-archipelago');
+  // Put two humans on Navy 0: host in a fighter, remote peer in a destroyer.
+  const hostJet = w.units.find((u) => u.alive && u.faction === 0 && u.kind === 'fighter')!;
+  const peerShip = w.units.find(
+    (u) => u.alive && u.faction === 0 && u.kind === 'destroyer' && u.id !== hostJet.id,
+  )!;
+  assert.ok(hostJet && peerShip);
+  w.controlId = hostJet.id;
+  const remote: RemoteHumanInput = {
+    peerId: 'peer-b',
+    faction: 0,
+    controlId: peerShip.id,
+    cmd: null,
+  };
+  // Tick once so both drivers record their own drivenKind.
+  stepWorld(w, emptyCommand(w.controlId), { remotes: [remote] });
+  assert.equal(w.controlId, hostJet.id);
+  assert.equal(remote.controlId, peerShip.id);
+
+  // Kill BOTH human units on the exact same tick!
+  hostJet.alive = false;
+  peerShip.alive = false;
+  stepWorld(w, emptyCommand(w.controlId), { remotes: [remote] });
+
+  assert.ok(w.controlId > 0, 'host should be reassigned to a live unit');
+  assert.ok(remote.controlId > 0, 'remote should be reassigned to a live unit');
+  assert.notEqual(w.controlId, remote.controlId, 'two humans must never share a unit after simultaneous death');
+
+  // Now both players request respawnHome on the exact same tick!
+  queueWorldCmd(w.controlId, { k: 'respawnHome' });
+  queueWorldCmd(remote.controlId, { k: 'respawnHome' });
+  stepWorld(w, emptyCommand(w.controlId), { remotes: [remote] });
+
+  assert.notEqual(w.controlId, remote.controlId, 'two humans must remain on distinct units after simultaneous respawn');
+  const hostAfter = w.units.find((u) => u.id === w.controlId && u.alive)!;
+  const peerAfter = w.units.find((u) => u.id === remote.controlId && u.alive)!;
+  assert.equal(hostAfter.kind, 'fighter', 'host should respawn in their own kind (fighter), not swapped to destroyer');
+  assert.equal(peerAfter.kind, 'destroyer', 'remote should respawn in their own kind (destroyer), not swapped to fighter');
+
+  // Verify independent controls: steering host does not steer remote's unit.
+  const peerAngleBefore = peerAfter.angle;
+  const hostCmd = { ...emptyCommand(w.controlId), steer: 1, throttle: 1 };
+  stepWorld(w, hostCmd, { remotes: [{ ...remote, cmd: emptyCommand(remote.controlId) }] });
+  assert.notEqual(hostAfter.angle, peerAfter.angle);
+  assert.ok(Math.abs(peerAfter.angle - peerAngleBefore) < 0.01, 'host steering must not move remote unit');
+});
+
+run('simultaneous kill on different teams keeps each player on their own distinct unit', () => {
+  const w = createWorld(88, 'fleet', 2, 'standard', 'iron-strait');
+  const u0 = w.units.find((u) => u.alive && u.faction === 0 && u.kind === 'cruiser') ?? w.units.find((u) => u.alive && u.faction === 0 && u.kind !== 'soldier')!;
+  const u1 = w.units.find((u) => u.alive && u.faction === 1 && u.kind === 'fighter') ?? w.units.find((u) => u.alive && u.faction === 1 && u.kind !== 'soldier')!;
+  w.controlId = u0.id;
+  const remote: RemoteHumanInput = { peerId: 'peer-1', faction: 1, controlId: u1.id, cmd: null };
+  stepWorld(w, emptyCommand(w.controlId), { remotes: [remote] });
+
+  u0.alive = false;
+  u1.alive = false;
+  stepWorld(w, emptyCommand(w.controlId), { remotes: [remote] });
+  assert.notEqual(w.controlId, remote.controlId);
+
+  queueWorldCmd(w.controlId, { k: 'respawnHome' });
+  queueWorldCmd(remote.controlId, { k: 'respawnHome' });
+  stepWorld(w, emptyCommand(w.controlId), { remotes: [remote] });
+
+  assert.notEqual(w.controlId, remote.controlId);
+  const a0 = w.units.find((u) => u.id === w.controlId && u.alive)!;
+  const a1 = w.units.find((u) => u.id === remote.controlId && u.alive)!;
+  assert.equal(a0.faction, 0);
+  assert.equal(a1.faction, 1);
+  assert.equal(a0.kind, u0.kind);
+  assert.equal(a1.kind, u1.kind);
 });
 
 console.log('net tests passed');

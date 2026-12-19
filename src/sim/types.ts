@@ -108,16 +108,6 @@ export interface FactionState {
   icbmAutoReadyAt?: number;
 }
 
-/** Short team radio line shown in the HUD comms feed. */
-export interface TeamComm {
-  id: number;
-  faction: FactionId;
-  unitId: number;
-  name: string;
-  text: string;
-  time: number;
-}
-
 export interface UnitState {
   id: number;
   faction: FactionId;
@@ -238,8 +228,6 @@ export interface UnitState {
   nukeReadyAt: number;
   mineReadyAt: number;
   swapReadyAt: number;
-  /** Next time this unit may post a team radio line. */
-  commReadyAt: number;
   /** Seconds since last hit (angel regen). */
   sinceHit: number;
   /** Boss group member. */
@@ -414,7 +402,6 @@ export type WorldCmd =
   | { k: 'allGod'; on: boolean }
   | { k: 'allAutodrive'; on: boolean }
   | { k: 'allNuke' }
-  | { k: 'teamRadio'; text: string }
   | { k: 'speed'; v: number }
   | { k: 'size'; v: number }
   | { k: 'icbm'; targetId: number; island?: boolean }
@@ -491,6 +478,10 @@ export interface WorldConfig {
   winShare: number; // 0..1 territory share to win
   /** Game mode. Missing means the standard hold-37 mode. */
   mode?: GameModeId;
+  /** Selected theater map id (deterministic from seed or dedicated KOTH map). */
+  mapId?: string;
+  /** Display name of the active theater map. */
+  mapName?: string;
   mapWidth: number;
   mapHeight: number;
 }
@@ -527,8 +518,6 @@ export interface WorldState {
   incomeTimer: number;
   message: string;
   messageT: number;
-  /** Recent team radio lines (per-faction feed; HUD filters to the local side). */
-  comms: TeamComm[];
   weather: WeatherKind;
   wind: WindState;
   whirlpools: Whirlpool[];
@@ -561,6 +550,12 @@ export interface WorldState {
   humanDrivers?: Record<number, string>;
   /** Map of factionId -> list of human usernames on that faction. */
   factionHumans?: Partial<Record<FactionId, string[]>>;
+  /** Per-driver last-driven / pending-respawn unit kind so simultaneous kills never swap or clobber. */
+  driverKinds?: Record<string, { driven?: UnitKind; respawn?: UnitKind | null }>;
+  /** Map of current unitId -> driverKey for active human drivers on the host. */
+  unitToDriver?: Record<number, string>;
+  /** Pending per-unit respawn redirect (oldControlUnitId -> newRespawnedUnitId). */
+  respawnRedirects?: Record<number, number>;
   /** Local player display name (used in solo and multiplayer). */
   playerName?: string;
   /** Active treaties and open offers. */

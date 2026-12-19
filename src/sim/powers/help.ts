@@ -25,17 +25,12 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
   {
     label: '/autodrive [on|off]',
     fill: '/autodrive',
-    desc: 'Your unit drives itself, hunts supplies, clears and claims land, and talks on team radio. Works without god mode. Stays on across unit jumps until you turn it off.',
+    desc: 'Your unit drives itself, hunts supplies, and clears and claims land. Works without god mode and stays on across unit jumps until you turn it off.',
   },
   {
     label: '/all-auto-drive [on|off]',
     fill: '/all-auto-drive',
     desc: 'Turns autodrive on or off for every unit on your team so the whole navy can conquer and coordinate together.',
-  },
-  {
-    label: 'Team radio',
-    fill: '',
-    desc: 'Type a message without a leading slash to talk on team radio. Autodrive teammates read it and can respond.',
   },
   {
     label: 'E · Board',

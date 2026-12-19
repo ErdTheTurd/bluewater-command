@@ -3,7 +3,7 @@
 interface Window {
   __BWC?: BwcSpawnDebug & {
     world: () => import('./sim/types').WorldState | null;
-    start: (difficulty?: import('./sim/types').DifficultyId, seed?: number) => void;
+    start: (difficulty?: import('./sim/types').DifficultyId, seed?: number, mode?: import('./sim/types').GameModeId, mapId?: string) => void;
     setQuality: (q: import('./render/quality').QualityLevel) => void;
     ready: () => boolean;
     camera: () => import('./render/camera').Camera;

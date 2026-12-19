@@ -6,7 +6,7 @@
 
 import { ICE_SERVERS, NET } from './config';
 import type { RoomChannel, SignalEnvelope } from './signaling';
-import { decodeMessage, encodeMessage, type NetMessage } from './protocol';
+import { PROTOCOL_VERSION, decodeMessage, encodeMessage, type NetMessage } from './protocol';
 
 export type LinkPath = 'direct' | 'relay' | 'none';
 
@@ -140,7 +140,7 @@ export class WebrtcLink {
     if (this.closed || env.from !== this.remoteId) return;
     this.ensurePc();
     const pc = this.pc!;
-    if (env.kind === 'offer' && env.payload) {
+    if (env.kind === 'offer' && typeof env.payload === 'string') {
       const offer = JSON.parse(env.payload) as RTCSessionDescriptionInit;
       const readyForOffer =
         !this.makingOffer && (pc.signalingState === 'stable' || this.polite);
@@ -154,13 +154,13 @@ export class WebrtcLink {
         to: this.remoteId,
         payload: JSON.stringify(pc.localDescription),
       });
-    } else if (env.kind === 'answer' && env.payload) {
+    } else if (env.kind === 'answer' && typeof env.payload === 'string') {
       if (pc.signalingState === 'have-local-offer') {
         const answer = JSON.parse(env.payload) as RTCSessionDescriptionInit;
         await pc.setRemoteDescription(answer);
         await this.flushIce();
       }
-    } else if (env.kind === 'ice' && env.payload) {
+    } else if (env.kind === 'ice' && typeof env.payload === 'string') {
       const cand = JSON.parse(env.payload) as RTCIceCandidateInit;
       if (pc.remoteDescription) {
         try {
@@ -174,7 +174,12 @@ export class WebrtcLink {
     } else if (env.kind === 'relay' && env.payload) {
       // Always deliver relay messages so messages in flight during direct cutover are never dropped.
       if (this.path === 'none') this.setPath('relay');
-      const msg = decodeMessage(env.payload);
+      const msg =
+        typeof env.payload === 'string'
+          ? decodeMessage(env.payload)
+          : env.payload.v === PROTOCOL_VERSION && typeof env.payload.kind === 'string'
+            ? env.payload
+            : null;
       if (msg) this.handlers.onMessage?.(msg);
     } else if (env.kind === 'leave') {
       this.close();
@@ -212,9 +217,8 @@ export class WebrtcLink {
     this.handlers.onPath?.(path);
   }
 
-  send(msg: NetMessage, reliable = true): void {
+  send(msg: NetMessage, reliable = true, preEncoded?: string): void {
     if (this.closed) return;
-    const raw = encodeMessage(msg);
     if (this.path === 'direct') {
       const dc =
         !reliable && this.gameDc && this.gameDc.readyState === 'open'
@@ -222,9 +226,9 @@ export class WebrtcLink {
           : this.ctrlDc;
       if (dc && dc.readyState === 'open') {
         try {
-          // Drop unreliable packets if the send buffer is backed up rather than adding latency.
-          if (!reliable && dc.bufferedAmount > 64 * 1024) return;
-          dc.send(raw);
+          // Drop unreliable packets if >16KB is already queued so stale deltas never cause bufferbloat.
+          if (!reliable && dc.bufferedAmount > 16 * 1024) return;
+          dc.send(preEncoded ?? encodeMessage(msg));
           return;
         } catch {
           this.useRelay();

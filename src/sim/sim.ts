@@ -16,7 +16,7 @@ import {
 } from './constants';
 import { clampCommand, emptyCommand } from './commands';
 import { seedStartingGarrisons } from './garrison';
-import { buildTheater, isLandKind, landAt } from './map';
+import { buildTheater, getMapDef, isLandKind, landAt, pickMapId } from './map';
 import { angleDiff, clamp, dist } from './math';
 import { wrapBearing, wrapDist, wrapPos } from './wrap';
 import { Rng } from './rng';
@@ -87,22 +87,26 @@ export function createWorld(
   difficulty: DifficultyId = 'fleet',
   minFactions = 2,
   mode: GameModeId = 'standard',
+  mapId?: string,
 ): WorldState {
   const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES.fleet;
   const rivals = Math.min(FACTION_NAMES.length - 1, Math.max(diff.rivalCount, minFactions - 1));
+  const mapDef = getMapDef(mapId ?? pickMapId(seed, mode));
   const config: WorldConfig = {
     seed,
     difficulty,
     rivalCount: rivals,
     winShare: WIN_SHARE,
     mode,
+    mapId: mapDef.id,
+    mapName: mapDef.name,
     mapWidth: MAP_W,
     mapHeight: MAP_H,
   };
 
   const rng = new Rng(seed);
   // Clone so runtime coast edits never mutate the shared buildTheater() cache.
-  const territories = cloneTheater();
+  const territories = cloneTheater(mapDef.id);
   const factionCount = rivals + 1;
 
   const factions = [];
@@ -119,49 +123,66 @@ export function createWorld(
     });
   }
 
-  // Assign starting territories — each hub claims itself + neighbors, rest → nearest hub
-  const ownership = new Array<OwnerId>(territories.length);
-  for (let i = 0; i < territories.length; i++) ownership[i] = 0;
-  const hubs = pickStartingHubs(territories, factionCount, rng);
-  const claimed = new Set<number>();
-  for (let f = 0; f < factionCount; f++) {
-    const hub = hubs[f]!;
-    ownership[hub] = f as FactionId;
-    claimed.add(hub);
-    for (const n of territories[hub]!.neighbors) {
-      if (claimed.has(n)) continue;
-      if (rng.chance(0.75)) {
-        ownership[n] = f as FactionId;
-        claimed.add(n);
-      }
-    }
-  }
-  for (let i = 0; i < territories.length; i++) {
-    if (claimed.has(i)) continue;
-    let bestF = 0 as FactionId;
-    let bestD = Infinity;
-    const cx =
-      territories[i]!.poly.reduce((s, p) => s + p.x, 0) / territories[i]!.poly.length;
-    const cy =
-      territories[i]!.poly.reduce((s, p) => s + p.y, 0) / territories[i]!.poly.length;
+  const ownership = new Array<OwnerId>(territories.length).fill(NEUTRAL_OWNER);
+  const landTerrs = territories.filter((t) => isLandKind(t.kind));
+  if (landTerrs.length === 1) {
+    // Dedicated single-island King of the Hill map: keep the central island neutral
+    // and assign the surrounding open-ocean approach zones evenly to the navies.
+    const seas = territories.filter((t) => t.kind === 'sea');
+    const step = seas.length / Math.max(1, factionCount);
     for (let f = 0; f < factionCount; f++) {
-      const h = territories[hubs[f]!]!;
-      const hx = h.poly.reduce((s, p) => s + p.x, 0) / h.poly.length;
-      const hy = h.poly.reduce((s, p) => s + p.y, 0) / h.poly.length;
-      const d = wrapDist(cx, cy, hx, hy);
-      if (d < bestD) {
-        bestD = d;
-        bestF = f as FactionId;
+      const sea = seas[Math.floor(f * step) % seas.length];
+      if (sea) ownership[sea.id] = f as FactionId;
+    }
+    for (let i = 0; i < seas.length; i++) {
+      if (ownership[seas[i]!.id] === NEUTRAL_OWNER) {
+        ownership[seas[i]!.id] = (i % factionCount) as FactionId;
       }
     }
-    ownership[i] = bestF;
+  } else {
+    // Standard multi-island theater: each hub claims itself + neighbors, rest -> nearest hub.
+    for (let i = 0; i < territories.length; i++) ownership[i] = 0;
+    const hubs = pickStartingHubs(territories, factionCount, rng);
+    const claimed = new Set<number>();
+    for (let f = 0; f < factionCount; f++) {
+      const hub = hubs[f]!;
+      ownership[hub] = f as FactionId;
+      claimed.add(hub);
+      for (const n of territories[hub]!.neighbors) {
+        if (claimed.has(n)) continue;
+        if (rng.chance(0.75)) {
+          ownership[n] = f as FactionId;
+          claimed.add(n);
+        }
+      }
+    }
+    for (let i = 0; i < territories.length; i++) {
+      if (claimed.has(i)) continue;
+      let bestF = 0 as FactionId;
+      let bestD = Infinity;
+      const cx =
+        territories[i]!.poly.reduce((s, p) => s + p.x, 0) / territories[i]!.poly.length;
+      const cy =
+        territories[i]!.poly.reduce((s, p) => s + p.y, 0) / territories[i]!.poly.length;
+      for (let f = 0; f < factionCount; f++) {
+        const h = territories[hubs[f]!]!;
+        const hx = h.poly.reduce((s, p) => s + p.x, 0) / h.poly.length;
+        const hy = h.poly.reduce((s, p) => s + p.y, 0) / h.poly.length;
+        const d = wrapDist(cx, cy, hx, hy);
+        if (d < bestD) {
+          bestD = d;
+          bestF = f as FactionId;
+        }
+      }
+      ownership[i] = bestF;
+    }
+    balanceStart(territories, ownership, hubs, factionCount);
+    for (let f = 0; f < factionCount; f++) {
+      ensureStarterAssets(territories, ownership, f as FactionId, rng);
+    }
+    ensureAirbaseCoverage(territories, ownership, factionCount);
+    assignNeutralIslands(territories, ownership, hubs, factionCount, rng);
   }
-  balanceStart(territories, ownership, hubs, factionCount);
-  for (let f = 0; f < factionCount; f++) {
-    ensureStarterAssets(territories, ownership, f as FactionId, rng);
-  }
-  ensureAirbaseCoverage(territories, ownership, factionCount);
-  assignNeutralIslands(territories, ownership, hubs, factionCount, rng);
 
   const coins =
     typeof localStorage !== 'undefined'
@@ -196,7 +217,9 @@ export function createWorld(
     message:
       'The match has started. Clear the soldiers on an island, then press Shift+C to claim it.',
     messageT: 4.5,
-    comms: [],
+    driverKinds: {},
+    unitToDriver: {},
+    respawnRedirects: {},
     weather: 'calm',
     wind: {
       angle: rng.range(0, Math.PI * 2),
@@ -249,8 +272,8 @@ function materialsFromUpgrades(up: Record<string, number>): MaterialStock {
   return m;
 }
 
-function cloneTheater(): TerritoryDef[] {
-  return buildTheater().map((t) => ({
+function cloneTheater(mapId: string): TerritoryDef[] {
+  return buildTheater(mapId).map((t) => ({
     ...t,
     poly: t.poly.map((p) => ({ x: p.x, y: p.y })),
     neighbors: t.neighbors.slice(),
@@ -291,12 +314,14 @@ function assignNeutralIslands(
     if (made >= want) break;
     const owner = ownership[t.id]!;
     if (owner === NEUTRAL_OWNER) continue;
-    // Never strip a navy of its last land tile.
+    // Never strip a navy of its last land tile or last plain land island.
     let landN = 0;
+    let plainLandN = 0;
     for (let i = 0; i < ownership.length; i++) {
       if (ownership[i] === owner && isLandKind(territories[i]!.kind)) landN++;
+      if (ownership[i] === owner && territories[i]!.kind === 'land') plainLandN++;
     }
-    if (landN <= 2) continue;
+    if (landN <= 2 || plainLandN <= 1) continue;
     ownership[t.id] = NEUTRAL_OWNER;
     made++;
   }
@@ -467,21 +492,31 @@ function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): vo
   const lands = world.territories.filter(
     (t) => isLandKind(t.kind) && world.ownership[t.id] === faction,
   );
-  const port = ports[0] ?? lands[0];
+  const seas = world.territories.filter(
+    (t) => t.kind === 'sea' && world.ownership[t.id] === faction,
+  );
+  const seaOnly = lands.length === 0;
+  const port = ports[0] ?? lands[0] ?? seas[0];
   if (!port) return;
 
-  // Bigger theater: denser starting fleets so the map does not feel empty.
-  const seaKinds: UnitKind[] =
-    faction === 0
+  // On single-island KOTH maps every navy starts at sea with a carrier and extra amphibs for beach landings.
+  const seaKinds: UnitKind[] = seaOnly
+    ? faction === 0
+      ? ['carrier', 'cruiser', 'destroyer', 'destroyer', 'frigate', 'frigate', 'amphib', 'amphib', 'amphib']
+      : ['carrier', 'cruiser', 'destroyer', 'frigate', 'frigate', 'amphib', 'amphib', 'amphib']
+    : faction === 0
       ? ['cruiser', 'destroyer', 'destroyer', 'frigate', 'frigate', 'frigate', 'amphib', 'amphib']
       : ['destroyer', 'destroyer', 'frigate', 'frigate', 'amphib'];
-  // Carriers more often so jets have decks to rearm.
-  if (rng.chance(faction === 0 ? 0.85 : 0.65)) seaKinds.unshift('carrier');
-  if (faction !== 0 && rng.chance(0.35)) seaKinds.push('cruiser');
+  if (!seaOnly) {
+    if (rng.chance(faction === 0 ? 0.85 : 0.65)) seaKinds.unshift('carrier');
+    if (faction !== 0 && rng.chance(0.35)) seaKinds.push('cruiser');
+  }
 
-  const heading = port.dockAngle;
+  const heading = seaOnly
+    ? wrapBearing(port.dock.x, port.dock.y, MAP_W / 2, MAP_H / 2)
+    : port.dockAngle;
   for (const kind of seaKinds) {
-    const at = findSpawn(world, rng, kind, port.dock.x, port.dock.y, 180);
+    const at = findSpawn(world, rng, kind, port.dock.x, port.dock.y, seaOnly ? 320 : 180);
     world.units.push(createUnit(world, rng, faction, kind, at.x, at.y, heading + rng.range(-0.5, 0.5)));
   }
 
@@ -489,17 +524,19 @@ function spawnStartingForce(world: WorldState, rng: Rng, faction: FactionId): vo
   const fighterCount = (faction === 0 ? 6 : 3) + (faction === 0 ? world.shopJetStock : 0);
   const base = airs[0] ? air.depot : port.dock;
   for (let i = 0; i < fighterCount; i++) {
-    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 140);
+    const at = findSpawn(world, rng, 'fighter', base.x, base.y, 180);
     world.units.push(
-      createUnit(world, rng, faction, 'fighter', at.x, at.y, air.axis + (i % 2 ? Math.PI : 0)),
+      createUnit(world, rng, faction, 'fighter', at.x, at.y, heading + (i % 2 ? 0.25 : -0.25)),
     );
   }
 
-  const tankCount = faction === 0 ? 7 : 4;
-  const landDepot = lands.find((t) => t.kind === 'land') ?? lands[0] ?? port;
-  for (let i = 0; i < tankCount; i++) {
-    const at = findSpawn(world, rng, 'tank', landDepot.depot.x, landDepot.depot.y, 90);
-    world.units.push(createUnit(world, rng, faction, 'tank', at.x, at.y, rng.range(0, Math.PI * 2)));
+  if (!seaOnly) {
+    const tankCount = faction === 0 ? 7 : 4;
+    const landDepot = lands.find((t) => t.kind === 'land') ?? lands[0] ?? port;
+    for (let i = 0; i < tankCount; i++) {
+      const at = findSpawn(world, rng, 'tank', landDepot.depot.x, landDepot.depot.y, 90);
+      world.units.push(createUnit(world, rng, faction, 'tank', at.x, at.y, rng.range(0, Math.PI * 2)));
+    }
   }
 }
 
@@ -517,6 +554,8 @@ export function queueWorldCmd(unitId: number, cmd: WorldCmd): void {
 
 /** Extra human drivers for host-authoritative multiplayer. */
 export interface RemoteHumanInput {
+  /** Stable peer identifier so per-driver respawn state never collides on shared teams. */
+  peerId?: string;
   faction: FactionId;
   /** Mutable control id for this human; updated by jump intents. */
   controlId: number;
@@ -534,16 +573,30 @@ function driveHuman(
   playerCmd: UnitCommand | null,
   rng: Rng,
   isLocal: boolean,
+  driverKey: string,
   skip?: ReadonlySet<number>,
 ): number {
   let cmd = playerCmd ? clampCommand(playerCmd) : emptyCommand(controlId);
   let nextControl = controlId;
   const fac = world.factions[faction];
-  // A respawn command earlier this tick may have put this driver in a new unit.
-  if (fac?.respawnControlId) {
-    const fresh = world.units.find((u) => u.id === fac.respawnControlId && u.alive);
+  world.driverKinds ??= {};
+  const dState = (world.driverKinds[driverKey] ??= {});
+
+  // Per-driver respawn redirect: only this specific driver consumes its own respawned unit.
+  const redirectId = world.respawnRedirects?.[controlId];
+  if (redirectId && redirectId > 0) {
+    delete world.respawnRedirects![controlId];
+    const fresh = world.units.find((u) => u.id === redirectId && u.alive && (!skip || !skip.has(u.id)));
+    if (fresh) nextControl = fresh.id;
+    if (fac && fac.respawnControlId === redirectId) fac.respawnControlId = 0;
+  } else if (isLocal && fac?.respawnControlId) {
+    const fresh = world.units.find((u) => u.id === fac.respawnControlId && u.alive && (!skip || !skip.has(u.id)));
     fac.respawnControlId = 0;
     if (fresh) nextControl = fresh.id;
+  }
+  // Never allow this driver to stay bound to a unit already claimed by another human.
+  if (nextControl > 0 && skip?.has(nextControl)) {
+    nextControl = 0;
   }
   const prevControl = controlId;
   if (cmd.jumpNext) {
@@ -590,18 +643,42 @@ function driveHuman(
     }
   }
 
-  let controlled = world.units.find((u) => u.id === nextControl && u.alive);
+  let controlled = world.units.find((u) => u.id === nextControl && u.alive && (!skip || !skip.has(u.id)));
   if (!controlled) {
-    // Remember what they were driving so the respawn brings back the same kind.
-    if (fac && fac.drivenKind) fac.respawnKind = fac.drivenKind;
-    // Controlled unit died or vanished — keep autodrive sticky on the next hull.
-    nextControl = cycleControl(world, faction, 0, 1, skip);
+    // Remember what THIS driver was driving so respawn brings back their own unit kind.
+    const lastKind = dState.driven ?? (isLocal ? fac?.drivenKind : undefined);
+    if (lastKind) {
+      dState.respawn = lastKind;
+      if (isLocal && fac) fac.respawnKind = lastKind;
+    }
+    // Strictly exclude units claimed by other humans so two players never share controls.
+    nextControl = cycleControl(world, faction, 0, 1, skip, Boolean(skip && skip.size > 0));
     controlled = world.units.find((u) => u.id === nextControl && u.alive);
+    if (!controlled && skip && skip.size > 0 && fac?.alive) {
+      // Every existing friendly unit is already driven by another human on this team:
+      // roll out a dedicated replacement hull so controls are never shared.
+      const fallbackKind: UnitKind = lastKind && lastKind !== 'soldier' ? lastKind : 'destroyer';
+      const baseTerr =
+        world.territories.find((t) => t.kind === 'port' && world.ownership[t.id] === faction) ??
+        world.territories.find((t) => isLandKind(t.kind) && world.ownership[t.id] === faction) ??
+        world.territories.find((t) => world.ownership[t.id] === faction);
+      if (baseTerr) {
+        const anchor = fallbackKind === 'tank' ? baseTerr.depot : baseTerr.dock;
+        const spot = findSpawn(world, rng, fallbackKind, anchor.x, anchor.y, 140);
+        const fresh = createUnit(world, rng, faction, fallbackKind, spot.x, spot.y, baseTerr.dockAngle);
+        world.units.push(fresh);
+        controlled = fresh;
+        nextControl = fresh.id;
+      }
+    }
     if (controlled) transferAutodrive(world, faction, prevControl, controlled);
     else clearAutodriveIfNoUnits(world, faction);
   }
 
-  if (controlled && fac && controlled.kind !== 'soldier') fac.drivenKind = controlled.kind;
+  if (controlled && controlled.kind !== 'soldier') {
+    dState.driven = controlled.kind;
+    if (isLocal && fac) fac.drivenKind = controlled.kind;
+  }
   if (controlled) {
     const auto = autodriveCommand(world, controlled);
     if (auto) {
@@ -645,22 +722,65 @@ export function stepWorld(
   // Rebuild after world cmds and before human fire so tryFire / nearestEnemy see new units.
   getSpatialHash().rebuild(world.units);
 
-  const skip = new Set<number>();
-  if (opts?.remotes) {
-    for (const remote of opts.remotes) {
-      if (remote.controlId > 0) skip.add(remote.controlId);
-    }
-  }
-  world.controlId = driveHuman(world, world.playerFaction, world.controlId, playerCmd, rng, true, skip);
-  skip.add(world.controlId);
+  // Build a conflict-free ownership set so two humans can never claim or un-skip the same unit.
+  const liveIds = new Set<number>();
+  for (const u of world.units) if (u.alive) liveIds.add(u.id);
 
-  if (opts?.remotes) {
-    for (const remote of opts.remotes) {
-      skip.delete(remote.controlId);
-      remote.controlId = driveHuman(world, remote.faction, remote.controlId, remote.cmd, rng, false, skip);
-      skip.add(remote.controlId);
+  const remotes = opts?.remotes ?? [];
+  // Pre-seed remote live controls excluding the host's own live controlId.
+  const hostLive = world.controlId > 0 && liveIds.has(world.controlId) ? world.controlId : 0;
+  const skipForHost = new Set<number>();
+  for (const r of remotes) {
+    if (r.controlId > 0 && r.controlId !== hostLive && liveIds.has(r.controlId)) {
+      skipForHost.add(r.controlId);
     }
   }
+
+  const unitToDriver: Record<number, string> = {};
+  const finalClaimed = new Set<number>();
+
+  world.controlId = driveHuman(
+    world,
+    world.playerFaction,
+    world.controlId,
+    playerCmd,
+    rng,
+    true,
+    'local',
+    skipForHost,
+  );
+  if (world.controlId > 0) {
+    finalClaimed.add(world.controlId);
+    unitToDriver[world.controlId] = 'local';
+  }
+
+  for (let i = 0; i < remotes.length; i++) {
+    const remote = remotes[i]!;
+    const key = remote.peerId ?? `remote-${i}`;
+    const skipForRemote = new Set<number>(finalClaimed);
+    for (let j = i + 1; j < remotes.length; j++) {
+      const other = remotes[j]!;
+      if (other.controlId > 0 && other.controlId !== remote.controlId && liveIds.has(other.controlId)) {
+        skipForRemote.add(other.controlId);
+      }
+    }
+    remote.controlId = driveHuman(
+      world,
+      remote.faction,
+      remote.controlId,
+      remote.cmd,
+      rng,
+      false,
+      key,
+      skipForRemote,
+    );
+    if (remote.controlId > 0) {
+      finalClaimed.add(remote.controlId);
+      unitToDriver[remote.controlId] = key;
+    }
+  }
+  world.unitToDriver = unitToDriver;
+  const skip = finalClaimed;
 
   tickAi(
     world,

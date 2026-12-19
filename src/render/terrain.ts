@@ -205,16 +205,19 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
   const y0 = Math.floor(t.bbox.y0) - pad;
   const w = Math.ceil(t.bbox.x1 - x0) + pad;
   const h = Math.ceil(t.bbox.y1 - y0) + pad;
-  const pw = Math.ceil(w * RES);
-  const ph = Math.ceil(h * RES);
+  const maxDim = Math.max(w, h);
+  const res = maxDim > 2400 ? Math.min(RES, 2600 / maxDim) : RES;
+  const giant = maxDim > 3400;
+  const pw = Math.ceil(w * res);
+  const ph = Math.ceil(h * res);
   const seed = 31 + t.id * 7;
-  const flat = t.kind !== 'land';
+  const flat = !giant && t.kind !== 'land';
 
   const mc = document.createElement('canvas');
   mc.width = pw;
   mc.height = ph;
   const mx = mc.getContext('2d', { willReadFrequently: true })!;
-  mx.setTransform(RES, 0, 0, RES, -x0 * RES, -y0 * RES);
+  mx.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
   mx.fillStyle = '#fff';
   mx.fill(path);
   const md = mx.getImageData(0, 0, pw, ph).data;
@@ -228,8 +231,8 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
   for (let y = 0; y < ph; y++) {
     for (let x = 0; x < pw; x++) {
       const i = y * pw + x;
-      const wx = x0 + x / RES;
-      const wy = y0 + y / RES;
+      const wx = x0 + x / res;
+      const wy = y0 + y / res;
       const e0 = Math.pow(dist[i]! / maxD, 0.85);
       const edgeFade = smoothstep(0, 0.32, e0);
       const n1 = fbm(wx * 0.011, wy * 0.011, seed, 4);
@@ -258,16 +261,16 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
   for (let y = 0; y < ph; y++) {
     for (let x = 0; x < pw; x++) {
       const i = y * pw + x;
-      const wx = x0 + x / RES;
-      const wy = y0 + y / RES;
-      const d = dist[i]! / RES;
+      const wx = x0 + x / res;
+      const wy = y0 + y / res;
+      const d = dist[i]! / res;
       const e = H[i]!;
       const xm = x > 0 ? H[i - 1]! : e;
       const xp = x < pw - 1 ? H[i + 1]! : e;
       const ym = y > 0 ? H[i - pw]! : e;
       const yp = y < ph - 1 ? H[i + pw]! : e;
-      const gx = ((xp - xm) * Hs * RES) / 2;
-      const gy = ((yp - ym) * Hs * RES) / 2;
+      const gx = ((xp - xm) * Hs * res) / 2;
+      const gy = ((yp - ym) * Hs * res) / 2;
       const len = Math.sqrt(gx * gx + gy * gy + 1);
       const lambert = (-gx * sunX - gy * sunY + sunZ) / len;
       const shade = Math.max(0.6, Math.min(1.42, 1 + (lambert / sunZ - 1) * 1.7));
@@ -311,20 +314,20 @@ function buildIsland(t: TerritoryDef, path: Path2D): IslandArt {
   cx.putImageData(img, 0, 0);
 
   // Trees: soft canopies with a drop shadow, placed by forest density.
-  cx.setTransform(RES, 0, 0, RES, -x0 * RES, -y0 * RES);
+  cx.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
   const holes = clearings(t);
-  const step = 8.5;
+  const step = giant ? 18 : 8.5;
   const shadows: Array<[number, number, number]> = [];
   const crowns: Array<[number, number, number, number]> = [];
   for (let gy = t.bbox.y0; gy < t.bbox.y1; gy += step) {
     for (let gx = t.bbox.x0; gx < t.bbox.x1; gx += step) {
       const jx = gx + hash2(gx | 0, gy | 0, seed) * step;
       const jy = gy + hash2(gx | 0, gy | 0, seed + 1) * step;
-      const px_ = Math.floor((jx - x0) * RES);
-      const py_ = Math.floor((jy - y0) * RES);
+      const px_ = Math.floor((jx - x0) * res);
+      const py_ = Math.floor((jy - y0) * res);
       if (px_ < 0 || py_ < 0 || px_ >= pw || py_ >= ph) continue;
       const i = py_ * pw + px_;
-      const d = dist[i]! / RES;
+      const d = dist[i]! / res;
       if (d < 20) continue;
       const e = H[i]!;
       if (e > 0.82) continue;

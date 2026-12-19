@@ -255,37 +255,10 @@ run('all-god-mode and all-auto-drive hit teammates only', () => {
   assert.equal(decodeCommand(encodeCommand({ k: 'allGod', on: true }))?.k, 'allGod');
 });
 
-run('human team radio syncs and autodrive answers', () => {
+run('team radio is removed and wire tr: commands are ignored', () => {
+  assert.equal(decodeCommand('tr:hello'), null);
   const w = createWorld(66, 'patrol');
-  const me = w.units.find((u) => u.id === w.controlId)!;
-  const buddy = w.units.find(
-    (u) => u.alive && u.faction === me.faction && u.id !== me.id && u.kind !== 'soldier',
-  );
-  assert.ok(buddy);
-  const land = w.territories.find(
-    (t) => t.kind === 'land' && w.ownership[t.id] !== me.faction,
-  );
-  assert.ok(land);
-  const rng = new Rng(9);
-  applyWorldCmd(w, buddy!.id, { k: 'autodrive', on: true }, rng);
-  assert.equal(buddy!.godMode, false);
-  const msg = `I need help at ${land!.name}. Please capture it if you can.`;
-  const sent = applyWorldCmd(w, me.id, { k: 'teamRadio', text: msg }, rng);
-  assert.equal(sent.ok, true);
-  assert.ok(w.comms.some((c) => c.unitId === me.id && c.text === msg));
-  const wire = encodeCommand({ k: 'teamRadio', text: msg });
-  assert.equal(decodeCommand(wire)?.k, 'teamRadio');
-
-  // Autodrive buddy should acknowledge and start moving toward the named island.
-  const x0 = buddy!.x;
-  const y0 = buddy!.y;
-  for (let i = 0; i < 90; i++) stepWorld(w, emptyCommand(w.controlId));
-  const replied = w.comms.some(
-    (c) => c.unitId === buddy!.id && /heading|Understood|pushing|move/i.test(c.text),
-  );
-  assert.ok(replied, 'autodrive should answer the human radio call');
-  const moved = Math.hypot(buddy!.x - x0, buddy!.y - y0) > 5 || buddy!.autoDrive;
-  assert.ok(moved, 'autodrive unit should keep acting after the radio call');
+  assert.equal('comms' in w, false);
 });
 
 run('all-nuke only spares same faction', () => {
@@ -328,7 +301,6 @@ run('autodrive captures a cleared island', () => {
   assert.equal(tank.autoDrive, true);
   for (let i = 0; i < 20; i++) stepWorld(w, emptyCommand(w.controlId));
   assert.equal(w.ownership[land!.id], me.faction, 'autodrive should claim the clear island');
-  assert.ok(w.comms.some((c) => c.faction === me.faction), 'team radio should speak');
 });
 
 run('coin persistence round-trip', () => {

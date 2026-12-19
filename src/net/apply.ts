@@ -104,7 +104,6 @@ function blankUnit(t: UnitTuple): UnitState {
     nukeReadyAt: 0,
     mineReadyAt: 0,
     swapReadyAt: 0,
-    commReadyAt: 0,
     sinceHit: 99,
     isBoss: false,
     isEscort: false,
@@ -113,7 +112,7 @@ function blankUnit(t: UnitTuple): UnitState {
 }
 
 function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
-  const base = prev ? { ...prev } : blankUnit(t);
+  const base = prev ?? blankUnit(t);
   const kind = unitKindFromCode(t[2]);
   base.id = t[0];
   base.faction = t[1] as FactionId;
@@ -167,23 +166,7 @@ function unitFromTuple(t: UnitTuple, prev?: UnitState): UnitState {
   }
   base.kills = t[18] ?? 0;
   if (base.homeTerritory === undefined) base.homeTerritory = -1;
-  if (base.commReadyAt === undefined) base.commReadyAt = 0;
   return base;
-}
-
-function applyComms(
-  world: WorldState,
-  rows: Array<[number, number, number, number, string, string]> | undefined,
-): void {
-  if (!rows) return;
-  world.comms = rows.map((r) => ({
-    id: r[0],
-    faction: r[1] as FactionId,
-    unitId: r[2],
-    time: r[3] / 100,
-    name: r[4],
-    text: r[5],
-  }));
 }
 
 function applyEvents(world: WorldState, tuples: NetEventTuple[] | undefined): void {
@@ -256,12 +239,25 @@ function projectileFromTuple(t: ProjectileTuple): Projectile {
 }
 
 /** Build a fresh world from a full join snapshot (keeps theater layout from seed). */
+const unitIndexCache = new WeakMap<WorldState, Map<number, UnitState>>();
+
+function getUnitIndex(world: WorldState): Map<number, UnitState> {
+  let map = unitIndexCache.get(world);
+  if (!map || map.size !== world.units.length) {
+    map = new Map<number, UnitState>();
+    for (const u of world.units) map.set(u.id, u);
+    unitIndexCache.set(world, map);
+  }
+  return map;
+}
+
+/** Build a fresh world from a full join snapshot (keeps theater layout from mapId/seed). */
 export function worldFromSnapshot(
   snap: SnapshotMsg,
   localFaction: FactionId,
   localPeerId?: string,
 ): WorldState {
-  const world = createWorld(snap.seed, snap.difficulty);
+  const world = createWorld(snap.seed, snap.difficulty, 2, snap.mode ?? 'standard', snap.mapId);
   applySnapshot(world, snap, localFaction, localPeerId);
   return world;
 }
@@ -352,8 +348,17 @@ export function applySnapshot(
     };
   }
   if (snap.builtIslands != null) world.builtIslands = snap.builtIslands;
-  const prev = new Map(world.units.map((u) => [u.id, u]));
-  world.units = snap.units.map((t) => unitFromTuple(t, prev.get(t[0])));
+  const prev = getUnitIndex(world);
+  const nextUnits: UnitState[] = new Array(snap.units.length);
+  const nextMap = new Map<number, UnitState>();
+  for (let i = 0; i < snap.units.length; i++) {
+    const t = snap.units[i]!;
+    const u = unitFromTuple(t, prev.get(t[0]));
+    nextUnits[i] = u;
+    nextMap.set(u.id, u);
+  }
+  world.units = nextUnits;
+  unitIndexCache.set(world, nextMap);
   world.projectiles = snap.projectiles.map(projectileFromTuple);
 
   const explicitControl = localPeerId && snap.peerControls ? snap.peerControls[localPeerId] : undefined;
@@ -369,7 +374,6 @@ export function applySnapshot(
   } else if (snap.controlId) {
     world.controlId = snap.controlId;
   }
-  applyComms(world, snap.comms);
   applyModeTreaty(world, snap);
   if (snap.mode) world.config.mode = snap.mode;
   updateCapturePrompt(world);
@@ -411,14 +415,32 @@ export function applyDelta(
     }
   }
 
-  const prev = new Map(world.units.map((u) => [u.id, u]));
+  const index = getUnitIndex(world);
   if (delta.removedUnits?.length) {
-    for (const id of delta.removedUnits) prev.delete(id);
+    let removedAny = false;
+    for (const id of delta.removedUnits) {
+      if (index.delete(id)) removedAny = true;
+    }
+    if (removedAny) {
+      let write = 0;
+      for (let i = 0; i < world.units.length; i++) {
+        const u = world.units[i]!;
+        if (index.has(u.id)) world.units[write++] = u;
+      }
+      world.units.length = write;
+    }
   }
-  for (const t of delta.units) {
-    prev.set(t[0], unitFromTuple(t, prev.get(t[0])));
+  for (let i = 0; i < delta.units.length; i++) {
+    const t = delta.units[i]!;
+    const existing = index.get(t[0]);
+    if (existing) {
+      unitFromTuple(t, existing);
+    } else {
+      const created = unitFromTuple(t);
+      index.set(created.id, created);
+      world.units.push(created);
+    }
   }
-  world.units = [...prev.values()];
 
   if (delta.removedProjectiles?.length) {
     const kill = new Set(delta.removedProjectiles);
@@ -438,7 +460,6 @@ export function applyDelta(
   } else if (delta.controlId != null && !localPeerId) {
     world.controlId = delta.controlId;
   }
-  applyComms(world, delta.comms);
   applyEvents(world, delta.events);
   updateCapturePrompt(world);
 }
@@ -458,16 +479,20 @@ export function applyModeTreaty(
   },
 ): void {
   if (!world.treaties) world.treaties = { active: [], offers: [], broken: [] };
-  const active: Array<[FactionId, FactionId]> = [];
-  for (let i = 0; msg.treaties && i + 1 < msg.treaties.length; i += 2) {
-    active.push([msg.treaties[i] as FactionId, msg.treaties[i + 1] as FactionId]);
+  if (msg.treaties !== undefined) {
+    const active: Array<[FactionId, FactionId]> = [];
+    for (let i = 0; i + 1 < msg.treaties.length; i += 2) {
+      active.push([msg.treaties[i] as FactionId, msg.treaties[i + 1] as FactionId]);
+    }
+    world.treaties.active = active;
   }
-  world.treaties.active = active;
-  const offers: Array<[FactionId, FactionId, number]> = [];
-  for (let i = 0; msg.treatyOffers && i + 2 < msg.treatyOffers.length; i += 3) {
-    offers.push([msg.treatyOffers[i] as FactionId, msg.treatyOffers[i + 1] as FactionId, msg.treatyOffers[i + 2]! / 100]);
+  if (msg.treatyOffers !== undefined) {
+    const offers: Array<[FactionId, FactionId, number]> = [];
+    for (let i = 0; i + 2 < msg.treatyOffers.length; i += 3) {
+      offers.push([msg.treatyOffers[i] as FactionId, msg.treatyOffers[i + 1] as FactionId, msg.treatyOffers[i + 2]! / 100]);
+    }
+    world.treaties.offers = offers;
   }
-  world.treaties.offers = offers;
   if (msg.modeState && msg.modeState.length >= 2) {
     const n = world.factions.length;
     const arr = msg.modeState;

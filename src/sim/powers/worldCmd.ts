@@ -38,7 +38,6 @@ import { applyCapture } from '../capture';
 import { applyRespawnHome, applySpawnAt } from '../spawnPick';
 import { applyGrowLand, applyNewIsland } from '../landworks';
 import { countOwned } from '../territory';
-import { pushTeamComm } from './autodrive';
 import { applyTreatyCommand } from '../treaties';
 
 export interface CommandOutcome {
@@ -98,8 +97,6 @@ export function encodeCommand(c: WorldCmd): string {
       return 'aad:' + (c.on ? 1 : 0);
     case 'allNuke':
       return 'ank';
-    case 'teamRadio':
-      return 'tr:' + c.text.slice(0, 120);
     case 'speed':
       return 'sp:' + c.v;
     case 'size':
@@ -187,11 +184,6 @@ export function decodeCommand(raw: unknown): WorldCmd | null {
   if (head === 'agd') return { k: 'allGod', on: arg === '1' };
   if (head === 'aad') return { k: 'allAutodrive', on: arg === '1' };
   if (head === 'ank') return { k: 'allNuke' };
-  if (head === 'tr') {
-    const text = arg.trim().slice(0, 120);
-    if (!text) return null;
-    return { k: 'teamRadio', text };
-  }
   if (head === 'sp') {
     const v = Number(arg);
     if (!Number.isFinite(v)) return null;
@@ -747,12 +739,6 @@ export function applyWorldCmd(world: WorldState, unitId: number, cmd: WorldCmd, 
             ? `Autodrive is off for your whole team (${n} units).`
             : 'No teammates to update.',
       };
-    }
-    case 'teamRadio': {
-      const text = cmd.text.trim().slice(0, 120);
-      if (!text) return { ok: false, message: 'Say something on team radio.' };
-      pushTeamComm(world, ship, text);
-      return { ok: true, message: 'Sent on team radio.' };
     }
     case 'allNuke': {
       // Each living controllable teammate fires its own nuke salvo at enemies.

@@ -18,7 +18,7 @@ import type {
 } from '../sim/types';
 
 /** Bump when snapshot layout or channel semantics change. */
-export const PROTOCOL_VERSION = 8 as const;
+export const PROTOCOL_VERSION = 9 as const;
 
 /** Signaling / data-channel label namespace. */
 export const CHANNEL = {
@@ -46,23 +46,23 @@ export type UnitTuple = [
   reloadCenti: number,
   fuelCenti: number,
   flags: number, // bit0 alive, bit1 godMode, bit2 autoDrive, bit3 angel, bit4 ghost
-  cargo: number,
+  cargo?: number,
   /** Carrier / ship host id while parked or embarked; 0 = free. */
-  embarkedOn: number,
+  embarkedOn?: number,
   /** Takeoff boost or landing progress centiseconds (fighters). */
-  boostCenti: number,
+  boostCenti?: number,
   /** Island runway territory id while parked, or -1. */
-  runwayId: number,
+  runwayId?: number,
   /** Enemy units destroyed by this unit since it spawned (kill scaling). */
-  kills: number,
+  kills?: number,
   /** Fighter service upgrade level (completed land-and-takeoff cycles). */
-  vetLevel: number,
+  vetLevel?: number,
   /** Fighter extra fuel seconds from service upgrades, in centiseconds. */
-  vetFuelCenti: number,
+  vetFuelCenti?: number,
   /** Docked ship berth code: 0 under way, territory id + 1, or -carrier id. */
-  shipDock: number,
+  shipDock?: number,
   /** Heat seekers left on a fighter. */
-  seekers: number,
+  seekers?: number,
 ];
 
 export type ProjectileTuple = [
@@ -110,6 +110,8 @@ export interface SnapshotMsg {
   difficulty: DifficultyId;
   /** Game mode chosen by the host. Missing means standard. */
   mode?: GameModeId;
+  /** Theater map id chosen by the host so clients build the exact same map. */
+  mapId?: string;
   playerFaction: FactionId;
   controlId: number;
   nextId: number;
@@ -130,8 +132,6 @@ export interface SnapshotMsg {
   landPatches?: number[][];
   materials?: number[]; // sand, rock, metal, concrete, water
   builtIslands?: number;
-  /** Recent team radio lines: [id, faction, unitId, timeCenti, name, text] */
-  comms?: Array<[number, number, number, number, string, string]>;
   /** Active treaties as flat [a, b, ...] pairs. */
   treaties?: number[];
   /** Open treaty offers as flat [from, to, timeCenti, ...]. */
@@ -162,8 +162,6 @@ export interface DeltaMsg {
   winner?: number;
   /** Compact combat/capture events since last delta for client VFX & audio. */
   events?: NetEventTuple[];
-  /** Optional team radio sync for clients. */
-  comms?: Array<[number, number, number, number, string, string]>;
   mode?: GameModeId;
   /** Active treaties as flat [a, b, ...] pairs. */
   treaties?: number[];
@@ -248,6 +246,8 @@ export interface StartMsg {
   cheats: boolean;
   allHumansOneTeam?: boolean;
   mode?: GameModeId;
+  /** Theater map id chosen by the host. */
+  mapId?: string;
   /** peerId → faction */
   assignments: Array<[string, FactionId]>;
   snapshot: SnapshotMsg;
@@ -384,7 +384,7 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     if (u.takeoffBoost > 0) boost = u.takeoffBoost + 10;
     else if (u.embarkedOn <= 0) boost = u.landingProgress;
   }
-  return [
+  const t: UnitTuple = [
     u.id,
     u.faction,
     unitKindCode(u.kind),
@@ -409,6 +409,14 @@ export function unitToTuple(u: WorldState['units'][number]): UnitTuple {
     u.branch === 'sea' ? u.shipDock || 0 : 0,
     u.kind === 'fighter' ? u.seekers || 0 : 0,
   ];
+  // Trim trailing default fields (0, or -1 for runwayId at index 17) to keep packets compact.
+  while (t.length > 14) {
+    const idx = t.length - 1;
+    const def = idx === 17 ? -1 : 0;
+    if (t[idx] === def) t.pop();
+    else break;
+  }
+  return t;
 }
 
 export function projectileToTuple(p: WorldState['projectiles'][number]): ProjectileTuple {
@@ -471,6 +479,7 @@ export function worldToSnapshot(
     seed: world.config.seed,
     difficulty: world.config.difficulty,
     mode: world.config.mode ?? 'standard',
+    mapId: world.config.mapId,
     playerFaction: world.playerFaction,
     controlId: world.controlId,
     nextId: world.nextId,
@@ -499,14 +508,6 @@ export function worldToSnapshot(
       world.materials.water,
     ],
     builtIslands: world.builtIslands,
-    comms: world.comms.slice(-8).map((c) => [
-      c.id,
-      c.faction,
-      c.unitId,
-      centi(c.time),
-      c.name.slice(0, 40),
-      c.text.slice(0, 160),
-    ]),
     ...modeTreatyFields(world),
   };
 }
